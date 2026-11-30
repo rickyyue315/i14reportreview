@@ -1,5 +1,118 @@
 # 版本記錄
 
+## v1.121.0 (2026-12-01)
+
+照 KiLo 30 模式文件的建議次序補上 **A4 → B（強制清貨清單）→ A3／A5**。A4、A3、A5 為「ND 清貨轉貨（同 OM）」的新增開關；B 為全新模式。
+
+### A4：Shop Nature 保護與接收優先
+
+- 新增「**不作來源的 Shop Nature**」（多選，預設不選）：只作用於來源側，被選的 Nature 即使有庫存亦不轉出（最常用是 Tourist 遊客店只收不出），但仍可作為接收店；被排除的列數與件數列 warning，候選店舖清單亦不計入
+- 新增「**接收優先次序 Tourist → Mix → Non Tourist**」（勾選，預設關）：只在「緊急缺貨」「潛在缺貨」同級之內生效（對應 E1b「先補遊客區」），同 Nature 仍按 `Sold Qty (P90D)` 降序；關閉時沿用銷量降序
+- A4 的 Nature 排除同樣套用於 A1 的 RF 過剩來源；Excel 說明頁新增「不作來源的 Shop Nature（A4）」與「接收優先次序（A4）」兩列
+
+### B：新模式「強制清貨（全 SKU）」
+
+對應 E 家族「強制清貨清單」，退倉／換季／轉陳列時全數清走指定店舖的貨：
+
+- **清單＝上載的整份 I14 檔**（每個 Site Code × SKU 一列），不需要額外 `ALL` 欄或清單檔；程式另留 `sku_list` 選填參數，日後要收窄只需加一行 UI
+- **來源**：不限 RP Type——ND 全數清出（不看銷量）、RF 只出「`Shop Stock Qty (CM)` − `Adj. Safety Stock`」以上（保留 Safety，空白視為 0）；來源次序 ND 無銷量 → ND 有銷量 → RF
+- **接收**：RP Type＝RF、非清貨店舖、未達上限即可，**不必有 Safety 缺口**；每間上限 `max(Safety Stock × 2, 3)` 件
+- **配對範圍**：可切換同一個 OM（預設）／跨 OM
+- **接收次序**：無貨優先 → 低於 Safety → 容量內接收，同級按 `Sold Qty (P90D)` 降序
+- 輸出六個工作表（說明、轉貨單、轉出店舖彙總、接收店舖彙總、SKU 轉貨彙總、MCH1 分類彙總），欄位與 ND 清貨轉貨相同
+
+### A3：優化版接收上限的倍數與最少件數
+
+- 「最多 2 間（優化版）」可再設 **倍數 1×／1.5×／2×**（預設 2×）與 **最少 3 件**（預設關）
+- 上限改為 `max(需求 × 倍數, 最少件數)`；1.5× 遇 0.5 件向上取整（需求 5 → 8 件）
+- 兩者只在優化版生效；「不限」「最多 2 間」一律以需求為上限
+- 新增 `clear_receiver_cap_label()` 統一顯示（例：「最多 2 間（優化版：每間可收 max(需求 × 1.5, 3) 件）」）
+
+### A5：合併轉貨單
+
+- 新增 `build_merged_plan()`：同一接收店、同一 SKU 的多條來源線合併成一行，`轉出明細（Site Code:件）` 以「HA301:2；HA303:3」列出各來源，並附 `轉出店數`
+- 介面勾選後另出「合併轉貨單」工作表（主表「轉貨單」保留逐個來源明細，兩表數量合計相同），說明頁工作表導讀同步加一行
+
+### 實作
+
+- `modes/transfer_nd_clear.py`：A4 `_normalize_natures`／`_nature_labels`／`_excluded_source_warning`、A3 `_normalize_receiver_mult`／`_normalize_receiver_floor`／`clear_receiver_cap_label`、A5 `build_merged_plan`；`transform_nd_clear_transfer` 與 `generate_excel_nd_clear_transfer` 加對應參數與說明頁
+- 新增 `modes/transfer_force_clear.py`（`build_force_clear_candidates`／`transform_force_clear_transfer`／`generate_excel_force_clear_transfer`／`force_scope_label`／`force_capacity_label`），以 `import modes.transfer_nd_clear as _ndclr` 重用欄位定義與來源清理
+- `transformer.py` 加墊片；`views/analyzer_page.py` 加模式選單／說明／參數（配對範圍、候選店舖、MCH 篩選、接收上限）、session、執行分支與結果儀表板；`views/usage_page.py`、`README.md`、`README.public.md` 同步
+- 測試：`tests/test_transfer_force_clear.py` 19 個；`tests/test_transfer_nd_clear.py` 37 → 46 個（A4 六個、A3 六個、A5 三個）
+
+### 驗證
+
+- `python -m pytest tests` → 2005 passed、4 skipped
+- `python scripts/modtools/check_modes.py` → 41 errors（全部為改動前已存在的引用缺口，新增模組零錯誤）
+- 分析頁 bare mode 可完整執行
+
+
+## v1.120.0 (2026-11-30)
+
+「ND 清貨轉貨（同 OM）」新增兩個可選開關，把 KiLo 30 模式文件裏 D／B 家族的兩個關鍵規則補上（改動集中於 `modes/transfer_nd_clear.py`，UI 只加兩個勾選框）。
+
+### A1：RF 過剩作來源（預設關，只在「全部 ND」時有效）
+
+- 已選店舖中的 RF 店若**總庫存 > Safety Stock** 亦可作來源，來源類型標示「RF過剩轉出」
+- 可轉量按 B 規則：`min(總庫存 − Safety, max(總庫存 × 50%, 2), 淨庫存)`（下限 2 件只作用於比例項，不會令可轉量超過 總 − Safety）
+- 同組（SKU × OM）銷量最高的 RF 店受保護；同組銷量全部相同或全為 0 時保護失效（與 D／B 一致）
+- 配對次序：ND 清貨 → ND 轉出 → RF 過剩；「避免來源剩 1 件」只適用 ND 來源
+- 候選轉出店舖清單新增「RF 過剩 SKU 數」欄，並把 RF 過剩店舖一併列出供勾選
+- 「只清無銷量 ND」（D2）模式下自動停用（RF 只收不出）
+
+### A2：缺貨判定改用總庫存（預設開）
+
+- 接收需求與「幾乎無貨」判定改用 **總庫存 = `Shop Stock Qty (CM)` + `Shop On Order PO Qty (CM)` + `Shop Pending Receive`**，避免向已在補貨途中的店重複補貨（對應 B／C／E 的「總 < Safety」口徑）
+- 來源檔沒有在途欄時總庫存＝淨庫存，行為與只用淨庫存完全相同，並列 warning
+- 可取消勾選，回到只看淨庫存（`use_total_stock=False`）
+
+### 輸出
+
+- 轉貨單新增 `轉出店總庫存 (件)`、`轉出店可轉出量 (件)`、`接收店總庫存 (件)` 三欄（RF 來源的「淨 ≠ 可轉量」可直接核對）
+- 說明頁與結果頁標示本次的缺貨口徑、RF 來源設定與 RF 過剩轉出件數
+
+### 實作
+
+- `modes/transfer_nd_clear.py`：新增 `_top_rf_sellers`／`_rf_source_rows`、`_prepare_clear_base` 加在途欄、`_demand_table` 加 `use_total`、`transform_nd_clear_transfer` 加 `allow_rf_source`／`use_total_stock`、候選清單加 `include_rf`
+- `views/analyzer_page.py`：兩個勾選框、候選清單按開關重算、結果頁口徑說明
+- `views/usage_page.py`、`README.md`、`README.public.md`：同步規則
+- `tests/test_transfer_nd_clear.py`：18 → 31 個測試（A1 七個、A2 四個、欄位一個）
+
+### 說明文件
+
+- `README.md`／`README.public.md`：章節步驟重排為「清貨範圍 → 缺貨判定口徑（A2）→ 候選店舖 → MCH 篩選 → 接收 → RF 過剩作來源（A1）→ 配對 → 接收店數 → 剩 1 件 → 檢核」，接收需求、配對次序與候選清單描述改為總／淨庫存雙口徑並補上 RF 來源；輸出說明加入三欄稽核欄與說明頁內容
+- `views/usage_page.py`：同步重排（兩個開關緊接清貨範圍之後）、補「在途欄選填、缺欄退回淨庫存」與「RF 轉出量受 50%／2 件上限，核對以可轉出量為準」
+- `views/analyzer_page.py`：模式卡片說明加入兩個開關一句；Excel「說明」工作表已列 A1／A2 參數與口徑
+
+### 驗證
+
+- `python -m pytest tests` → 1971 passed、4 skipped
+
+## v1.119.0 (2026-11-30)
+
+新增模式 **ND 清貨轉貨（同 OM）**：參照「D 清貨轉貨／D2 清貨轉貨（ND 限定）」的邏輯，由指定 ND 店舖清往**同一個 OM** 的 RF 缺貨店，接收量按該店的 **Safety Stock 缺口**決定。輸入、步驟與六個工作表結構與 ND SKU with Stock Review（轉貨模式）相同，只換配對準則。
+
+### 規則
+
+- **清貨範圍（二選一，預設「只清無銷量 ND」）**：「只清無銷量 ND」＝D2 邏輯（RP Type＝ND、`Sold Qty (P90D)` ≤ 0、`Shop Stock Qty (CM)` > 0）；「全部 ND」＝D 邏輯（ND 淨庫存 > 0 全轉，無銷量者先清、有銷量者隨後照轉，來源類型分別為「ND清貨轉出」／「ND轉出」）
+- **接收（需求方）**：同 SKU、非轉出店舖、同一個 OM、RP Type＝RF，且有以下兩級缺口——緊急缺貨（淨 0 且有銷量）→ 補 `max(Safety Stock, 2)`；潛在缺貨（淨 < Safety Stock）→ 補至 Safety Stock；緊急先於潛在，同級按 `Sold Qty (P90D)` 降序再按 Site Code
+- **配對**：逐個來源清貨（無銷量先、有銷量後），把該來源的貨按接收店優先次序填滿；轉出量＝淨庫存全數，只受接收需求限制
+- **每個來源的接收店數（三選一，預設不限）**：不限／最多 2 間／最多 2 間（優化版：每間可收需求 ×2），對應 D2 的「接收店數」參數
+- **避免來源剩 1 件**：轉出後只剩 1 件時先試多轉 1 件（全數轉出），接收店已無缺口時少轉 1 件（保留 2 件）並列 warning
+- `RP Type` 與 `Adj. Safety Stock`（Safety Stock (現時)）為必要欄位；`OM` 選填（缺欄時全部店舖視為同一組並列 warning）；MCH 篩選、`Site Code × SKU` 重複列停止計算與其他轉貨模式一致
+- 本模式不做周轉天數／14 日線判斷，也不按銷售比例分配或設 14 日封頂
+
+### 實作
+
+- 新增 `modes/transfer_nd_clear.py`（`build_nd_clear_candidates`／`transform_nd_clear_transfer`／`generate_excel_nd_clear_transfer`），沿用 `modes/transfer_p90d.py` 的清理、MCH 篩選、彙總與寫表工具；`transformer.py` 加墊片 re-export
+- `views/analyzer_page.py`：模式選單與說明、四步參數（清貨範圍／指定轉出店舖／MCH 篩選／每個來源的接收店數）、Session State、執行分支與共用結果儀表板（轉貨單不再顯示銷售佔比欄）
+- `views/usage_page.py`、`README.md`、`README.public.md`：新增模式說明與必要欄位
+- 新增 `tests/test_transfer_nd_clear.py`（18 個測試）
+
+### 驗證
+
+- `python -m pytest tests` → 1958 passed、4 skipped
+
 ## v1.118.1 (2026-11-30)
 
 全系統用語檢視：清除簡體字及非香港書面語，只改顯示文字、註釋與文件；計算邏輯、欄名、工作表名與資料契約完全不變。

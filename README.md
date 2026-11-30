@@ -8,7 +8,7 @@
 |------|------|
 | 檔案上傳與驗證 | 上傳 By SKUxShop Excel (.xlsx)，自動檢核必要欄位 |
 | 資料清理 | 全部模式共用：剔除表格尾部的 `Total` 合計列與 `Applied filters` 註腳（以 Column A 判定，不依賴第一欄標題）、`117 - Marketing` 列與 Buyer 空白列；首屏「有效資料行數」顯示剔除後行數及剔除數量，Total 列不參與任何統計與分配 |
-| 模式選擇 | Overstock Review / OOS Review / Carry SKU Review / SKU 精簡 Review / 店舖精簡SKU模式 / 店舖精簡SKU模式（指定店舖） / NDRF 月份對比 / Safety Stock Review / Stock Impact Analysis / Stock Impact Analysis（簡化）/ Past 90 Days 0 Sales / P90D 0 Sales Review(Shop回覆) / P90D 0 Sales Review(個別店舖) / P90D 0 Sales Review（轉貨模式） / ND SKU with Stock Review（轉貨模式） / Stock Checking / Safety Stock x NetStock Review / Safety Stock 月度變化分析 / Forecast Review / RAW 明細轉化 / RAW 明細轉化 (不含 Value) |
+| 模式選擇 | Overstock Review / OOS Review / Carry SKU Review / SKU 精簡 Review / 店舖精簡SKU模式 / 店舖精簡SKU模式（指定店舖） / NDRF 月份對比 / Safety Stock Review / Stock Impact Analysis / Stock Impact Analysis（簡化）/ Past 90 Days 0 Sales / P90D 0 Sales Review(Shop回覆) / P90D 0 Sales Review(個別店舖) / P90D 0 Sales Review（轉貨模式） / ND SKU with Stock Review（轉貨模式） / ND 清貨轉貨（同 OM） / 強制清貨（全 SKU） / Stock Checking / Safety Stock x NetStock Review / Safety Stock 月度變化分析 / Forecast Review / RAW 明細轉化 / RAW 明細轉化 (不含 Value) |
 | Overstock 分析 | 篩選 P90D 零銷售及超過月均兩倍之庫存過賸品項 |
 | OOS 分析 | 篩選缺貨（0 Stock）、潛在缺貨（Turnday < 7）及 Safety Qty 不足 |
 | SKU 精簡分析 | 針對 RP Type = ND 的 SKU 建議退倉（Warehouse 可退倉、Vendor 另有安排），依 Supply Source × Shop Stock Status 雙層分類 |
@@ -291,6 +291,65 @@ SUMMARY 工作表統計 Safety Qty Change 分類（增加 / 減少 / 不變）�
 8. **資料粒度** — 「Site Code × SKU」重複列一律停止計算（重複列會重複計算庫存與銷售），與 P90D 模式及調貨段同一準則（v1.94.0 起，過往為合併加總並列 warning）
 
 輸出六個工作表：說明（ND 模式措辭）、轉貨單（欄位按分組著色：黃色＝轉出店與轉貨數量、淺藍色＝接收店相關欄位；附 `Adj. MCH1` 與 `Supply Source` 欄）、轉出店舖彙總、接收店舖彙總、SKU 轉貨彙總、MCH1 分類彙總（按 Adj. MCH1；無 RAW）。
+
+### ND 清貨轉貨（同 OM）
+
+參照「D 清貨轉貨／D2 清貨轉貨（ND 限定）」的邏輯新增：同樣由指定 ND 店舖清往 RF 缺貨店，但**只配同一個 OM 的店舖**，接收量按該店的 **Safety Stock 缺口**決定（不再是按銷售比例全數派完）。與 ND SKU with Stock Review（轉貨模式）的分別是「配給誰、派多少」的準則不同；輸入、步驟與六個工作表的結構相同：
+
+1. **清貨範圍（UI 二選一，預設「只清無銷量 ND」）** — 「只清無銷量 ND」＝D2 清貨轉貨（ND 限定）邏輯：只轉 RP Type＝ND、`Sold Qty (P90D)` ≤ 0 且 `Shop Stock Qty (CM)` > 0 的列，有銷量的 ND 完全不動（即使積壓嚴重）；「全部 ND」＝D 清貨轉貨邏輯：ND 淨庫存 > 0 即全數轉出，無銷量者先清（來源類型「ND清貨轉出」）、有銷量者隨後照轉（來源類型「ND轉出」）
+2. **缺貨判定口徑（A2，UI 勾選，預設開）** — 接收需求與「幾乎無貨」判定改用 **總庫存 = `Shop Stock Qty (CM)` + `Shop On Order PO Qty (CM)` + `Shop Pending Receive`**，避免向已在補貨途中的店重複補貨；來源檔沒有在途欄時總庫存＝淨庫存並列 warning（等同只用 `Shop Stock Qty (CM)`）。取消勾選則只看淨庫存
+3. **Shop Nature 限制（A4，選填）** — 兩個與整體 Shop Nature 篩選分開的控制：
+   - **不作來源的 Shop Nature**（多選，預設不選）— 只影響來源側：被選的 Nature 即使有庫存亦不轉出（最常用是 Tourist 遊客店只收不出，對應 B2a／E1），但仍可作為接收店；被排除的列數與件數見 warning
+   - **接收優先次序 Tourist → Mix → Non Tourist**（勾選，預設關）— 只在「緊急缺貨」「潛在缺貨」同級之內生效（對應 E1b「先補遊客區」），同 Nature 仍按 `Sold Qty (P90D)` 降序；關閉時一律按銷量降序
+4. **候選轉出店舖** — 讀取檔案後列出 RP Type＝ND 且有庫存的店舖（Site Code｜Shop Name），由使用者勾選；未勾選不能執行。候選清單附「ND SKU 數」「無銷量 ND SKU 數」「有銷量 ND SKU 數」「可轉出庫存 (件)」，供核對清貨範圍（切換清貨範圍時候選清單即時重算）；開啟 A1 時另列出 RF 過剩店舖，並多一欄「RF 過剩 SKU 數」；被 A4 排除的 Nature 不計入候選清單
+5. **MCH 篩選（執行前）** — 可選擇包含的 `Adj. MCH1` 分類（預設全部包含；移除即為排除），被排除的分類不會轉出、亦不會作為接收店
+6. **接收（需求方）** — 同 SKU、非轉出店舖、**同一個 OM**、RP Type＝RF，且有以下兩級缺口（以**總（或淨）庫存**判斷，口徑見第 2 點）：
+   - **緊急缺貨（優先 1）** — 總（或淨）庫存 = 0 且有銷量 → 需求 = `max(Safety Stock, 2)`
+   - **潛在缺貨（優先 2）** — 總（或淨）庫存 < Safety Stock → 需求 = `Safety Stock − 總（或淨）庫存`
+   - 排序：緊急先於潛在；同級按第 3 點的 Nature 優先（開啟時）或 `Sold Qty (P90D)` 降序，再按 Site Code 升序
+   - `OM` 欄空白自成「空白」組（大小寫不敏感、去前後空格）；來源檔沒有 `OM` 欄時全部店舖視為同一組並列 warning（等同不限 OM）
+7. **RF 過剩作來源（A1，UI 勾選，預設關，只在「全部 ND」時有效）** — 已選店舖中的 RF 店若總庫存 > Safety 亦可出貨：可轉量 = `min(總庫存 − Safety, max(總庫存 × 50%, 2), 淨庫存)`（來源類型「RF過剩轉出」）；同組（SKU × OM）銷量最高的 RF 店受保護，同組銷量全部相同或全為 0 時保護失效；「只清無銷量 ND」模式下自動停用（RF 只收不出）；A4 的 Nature 排除同樣套用於 RF 來源
+8. **配對** — 逐個來源清貨（無銷量 ND 先、有銷量 ND 後、RF 過剩最後，同級按 Site Code），把該來源的貨按接收店優先次序填滿，再處理下一個來源；ND 轉出量為 `Shop Stock Qty (CM)` 全數，RF 轉出量按第 7 點的 B 規則上限，兩者均只受接收需求限制
+9. **每個來源的接收店數（UI 三選一，預設不限）** — 對應 D2 的「接收店數」參數：不限（每間最多收其需求）／最多 2 間（貨集中但可能清不完）／最多 2 間（優化版，見下一點）
+10. **優化版接收上限（A3）** — 選「最多 2 間（優化版）」後可再設：
+    - **倍數** 1×／1.5×／2×（預設 2×）：每間接收店上限 = `需求 × 倍數`（1.5× 遇 0.5 件向上取整，如需求 5 → 8 件）
+    - **最少 3 件**（勾選，預設關）：上限改為 `max(需求 × 倍數, 3)`，Safety 很小的店舖也可一次收 3 件，減少只收 1–2 件（E 家族口徑）
+    - 兩者只在優化版生效；「不限」「最多 2 間」一律以需求為上限
+11. **合併轉貨單（A5，UI 勾選，預設關）** — 勾選後另出一張「合併轉貨單」工作表：同一接收店、同一 SKU 的多條來源線合併成一行，`轉出明細（Site Code:件）` 以「HA301:2；HA303:3」列出各來源與件數，並附 `轉出店數`；主表「轉貨單」仍保留逐個來源的明細，兩表數量合計相同
+12. **避免來源剩 1 件（只適用 ND 來源）** — 某來源轉出後只剩 1 件時，先試多轉 1 件（全數轉出）；若接收店已無缺口，則少轉 1 件（保留 2 件）並列 warning
+13. **檢核** — `RP Type`、`Adj. Safety Stock`（Safety Stock (現時)）為必要欄位，缺欄即停止；`Shop On Order PO Qty (CM)` 與 `Shop Pending Receive` 為選填（缺欄時 A2 自動退回淨庫存）；非 RF／ND 的值一律不納入轉出與接收（列 warning）；「Site Code × SKU」重複列一律停止計算
+
+輸出六個工作表（勾選 A5 時另加「合併轉貨單」共七個）：說明（列出清貨範圍、A1／A2／A3／A4 設定、缺貨判定口徑與本次結果）、轉貨單（欄位按分組著色：黃色＝轉出店與轉貨數量、淺藍色＝接收店相關欄位；含 `來源類型`、`接收類型`、`轉出店總庫存 (件)`、`轉出店可轉出量 (件)`、`接收店 Safety Stock (現時)`、`接收店總庫存 (件)`、`接收店需求 (件)`、`接收後庫存 (件)`、`接收後需求餘額 (件)`）、轉出店舖彙總、接收店舖彙總（另附需求合計與需求餘額）、SKU 轉貨彙總、MCH1 分類彙總（按 Adj. MCH1；無 RAW）。
+
+### 強制清貨（全 SKU）
+
+對應 KiLo 30 模式文件的 **E 家族「強制清貨清單」**：退倉、換季、轉陳列時，把指定店舖的貨**全數清走**，不只看 ND、也不看銷量。**清單就是上載的整份 I14 檔**（每個 `Site Code × SKU` 一列），不需要額外的 `ALL` 欄或清單檔：
+
+1. **配對範圍（UI 二選一，預設同一個 OM）** — 「同一個 OM」：只有與來源同一個 OM 的 RF 店可接收（避免跨區長途調貨）；「跨 OM」：不限 OM，全港 RF 店都可接收（清貨最徹底，但需先確認物流安排）
+2. **指定清貨店舖** — 候選清單列出所有有庫存的店舖（不分 RP Type；顯示 `RP Type`＝ND／RF、SKU 數、無銷量 SKU 數、可轉出件數），由使用者勾選；未勾選不能執行
+3. **MCH 篩選（執行前）** — 可排除 `Adj. MCH1` 分類，被排除的分類不會清出、亦不會作為接收店
+4. **來源（清貨方）** — 已選店舖、有庫存、RP Type＝ND 或 RF：
+   - **ND**：`Shop Stock Qty (CM)` 全數清出，**不看 `Sold Qty (P90D)`**（無銷量者先清，有銷量者隨後，來源類型分別為「強制清貨（無銷量）」／「強制清貨（有銷量）」）
+   - **RF**：只出「`Shop Stock Qty (CM)` − `Adj. Safety Stock`」以上部分，保留其 Safety 水平（Safety 空白視為 0，即全清；來源類型「RF保留Safety」）
+   - RP Type 空白或其他值不納入（列 warning）
+5. **接收（收貨方）** — RP Type＝RF、非清貨店舖、未達接收上限；**不必有 Safety 缺口**，即已有庫存的店也可收貨
+6. **接收上限（固定）** — 每間接收店上限 = **`max(Safety Stock × 2, 3)` 件**（E 家族口徑），已收數量會扣減剩餘容量
+7. **接收次序** — ① 無貨優先（總庫存 = 0 且有銷量）→ ② 低於 Safety → ③ 容量內接收；同級按 `Sold Qty (P90D)` 降序，再按 Site Code
+8. **缺口口徑** — 以**總庫存**（`Shop Stock Qty (CM)` + `Shop On Order PO Qty (CM)` + `Shop Pending Receive`）判斷「無貨」與「低於 Safety」，避免向已在補貨途中的店重複推貨；缺在途欄時總庫存＝淨庫存並列 warning
+9. **配對** — 逐個來源清貨（ND 無銷量 → ND 有銷量 → RF），把該來源的貨按接收次序填入有空位的店舖，再處理下一個來源
+10. **檢核** — `RP Type`、`Adj. Safety Stock` 為必要欄位；「Site Code × SKU」重複列一律停止計算；清不完的貨留在原店，列於「SKU 轉貨彙總」的未分配量
+
+輸出六個工作表：說明（列出模式用途、清貨清單、配對範圍、來源與接收規則、接收上限與本次結果）、轉貨單（欄位與 ND 清貨轉貨相同；黃色＝轉出店與轉貨數量、淺藍色＝接收店相關欄位）、轉出店舖彙總、接收店舖彙總（另附需求合計與需求餘額）、SKU 轉貨彙總（狀態為「已全數分配」／「無可接收店舖（保留原店）」／「接收容量已滿（保留原店）」）、MCH1 分類彙總（按 Adj. MCH1；無 RAW）。
+
+與「ND 清貨轉貨（同 OM）」的分別：
+
+| 環節 | ND 清貨轉貨（同 OM） | 強制清貨（全 SKU） |
+| --- | --- | --- |
+| 來源 RP Type | 只限 ND | 不限（ND 全清；RF 保留 Safety） |
+| 銷售條件 | 可選只清無銷量 | 不看銷量，一律清出 |
+| 接收店需求 | 必須有 Safety 缺口 | 不必有缺口，只受上限限制 |
+| 接收上限 | 需求（優化版 ×2） | `max(Safety × 2, 3)` 件 |
+| 配對範圍 | 只配同一個 OM | 可切換同 OM／跨 OM |
 
 ### Safety Stock 月度變化分析
 

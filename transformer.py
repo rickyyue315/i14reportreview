@@ -554,6 +554,13 @@ from modes.transfer_p90d import *  # noqa: F401,F403
 from modes.transfer_nd import *  # noqa: F401,F403
 
 
+# ─── ND 清貨轉貨（同 OM）：照 D／D2 清貨邏輯，實作位於 modes/transfer_nd_clear.py（墊片 re-export）───
+from modes.transfer_nd_clear import *  # noqa: F401,F403
+
+# ─── 強制清貨（全 SKU）：E 家族強制清貨清單，實作位於 modes/transfer_force_clear.py（墊片 re-export）───
+from modes.transfer_force_clear import *  # noqa: F401,F403
+
+
 # ─── RAW 明細轉化：實作已遷至 modes/raw_convert.py（墊片 re-export）───
 from modes.raw_convert import *  # noqa: F401,F403
 
