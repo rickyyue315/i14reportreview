@@ -77,6 +77,13 @@ from transformer import (
     _SHOP_SIMPLIFY_SCT_OPTIONS,
     _SHOP_SIMPLIFY_SCT_PREFERRED,
     _SHOP_SIMPLIFY_SCT_SECONDARY,
+    _SHOP_SIMPLIFY_SCT_MUST_CARRY,
+    _SHOP_SIMPLIFY_SCT_MUST_CARRY_FILL,
+    _shop_simplify_sku_key,
+    read_must_carry_skus,
+    _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN,
+    _SHOP_SIMPLIFY_MIXED_SITES_COLUMN,
+    _shop_simplify_consolidate_sites,
     _shop_simplify_sct_series,
     _shop_simplify_sct_case_text,
     _shop_simplify_sct_case_compare,
@@ -2852,3 +2859,378 @@ def test_summary_layout_colours_borders_and_widths():
     )
     assert ws.freeze_panes == "B1"
     assert ws.sheet_view.showGridLines is False
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 12. 指定店舖模式：Must Carry SKU List（非必須上載；清單內的 SKU 標示「必需RF」）
+# ──────────────────────────────────────────────────────────────────────────────
+def _must_carry_rows():
+    """HA21 四列：A 高銷（情況表會給 首選RF）、B 低銷（情況表留空）、
+    C 停售（Discontinued）、D 為 Buyer 123 的 ND 貨品。"""
+    def row(sku, **kw):
+        base = {
+            "SKU": sku, "Site Code": "HA21", "Shop Nature": "Non Tourist",
+            "Adj. MCH1": "01 - SKIN CARE",
+            "Item Status": "Active", "RP Type": "RF", "Buyer": "127 - Grace Wong",
+            "Sold Qty (P90D)": 10,
+            "Net Sales (M-2)": 10, "Net Sales (M-1)": 0, "Net Sales (CM - MTD)": 0,
+        }
+        base.update(kw)
+        return base
+
+    return [
+        row("A"),
+        row("B", **{"Sold Qty (P90D)": 1, "Net Sales (M-2)": 1}),
+        row("C", **{"Item Status": "Discontinued"}),
+        row("D", **{"Buyer": "123 - Cara Tsoi", "RP Type": "ND"}),
+    ]
+
+
+def _sct_by_sku(raw):
+    return dict(zip(raw["SKU"], raw[_SHOP_SIMPLIFY_SCT_COLUMN]))
+
+
+def test_sku_key_normalises_float_spaces_and_apostrophe():
+    assert _shop_simplify_sku_key(1103775) == "1103775"
+    assert _shop_simplify_sku_key(1103775.0) == "1103775"
+    assert _shop_simplify_sku_key(" 39865a ") == "39865A"
+    assert _shop_simplify_sku_key("'0012") == "0012"
+    assert _shop_simplify_sku_key("") == ""
+    assert _shop_simplify_sku_key(None) == ""
+    assert _shop_simplify_sku_key(float("nan")) == ""
+
+
+def test_read_must_carry_skus_dataframe_normalises_and_warns():
+    frame = pd.DataFrame({
+        "SKU": [1103775, " 1103776 ", "1103775.0", 1103777.0, ""],
+        "Brand": ["X", "X", "X", "Y", "Y"],
+        "SST": ["01 - Local"] * 5,
+        "MCH2": ["0602 - HEALTH"] * 5,
+    })
+    skus, warnings = read_must_carry_skus(frame)
+    assert skus == {"1103775", "1103776", "1103777"}
+    assert any("重複" in w for w in warnings)
+    assert any("空白" in w for w in warnings)
+
+
+def test_read_must_carry_skus_picks_sheet_with_sku_column():
+    buf = BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        pd.DataFrame({"備註": ["此頁沒有 SKU 欄"]}).to_excel(writer, sheet_name="備註", index=False)
+        pd.DataFrame({
+            "SKU": ["39865A", " 39865a ", 1103775],
+            "Brand": ["X", "X", "Y"],
+            "Item Class": ["A", "A", "B"],
+            "SKU Desc": ["D1", "D2", "D3"],
+            "SST": ["01 - Local"] * 3,
+            "MCH1": ["0101 - FACE & NECK"] * 3,
+            "MCH2": ["0101 - FACE"] * 3,
+            "MCH": ["01 - SKIN CARE"] * 3,
+            "Current Item Class": ["A", "A", "B"],
+            "Status": ["Active"] * 3,
+            "Launch Date": ["2020-01-01"] * 3,
+        }).to_excel(writer, sheet_name="Must Carry", index=False)
+    skus, warnings = read_must_carry_skus(buf.getvalue())
+    assert skus == {"39865A", "1103775"}
+    assert any("Must Carry" in w for w in warnings)
+    assert any("重複" in w for w in warnings)
+
+
+def test_read_must_carry_skus_accepts_adj_sku_and_rejects_missing_column():
+    skus, _ = read_must_carry_skus(pd.DataFrame({"Adj. SKU": ["A1", "A2"]}))
+    assert skus == {"A1", "A2"}
+    with pytest.raises(ValueError, match="SKU"):
+        read_must_carry_skus(pd.DataFrame({"Brand": ["X"]}))
+    with pytest.raises(ValueError, match="SKU"):
+        read_must_carry_skus(pd.DataFrame({"SKU": ["", None]}))
+
+
+def test_site_mode_must_carry_overrides_case_table_and_reports_unmatched():
+    rules = _SHOP_SIMPLIFY_SCT_PRESETS[_SHOP_SIMPLIFY_SCT_DEFAULT_PRESET]
+    raw, warnings = transform_shop_simplify_site(
+        _df(_must_carry_rows()), "HA21", data_date=date(2026, 11, 12),
+        sct_rules=rules, must_carry_skus={"B", "Z"},
+    )
+    sct = _sct_by_sku(raw)
+    assert sct["B"] == _SHOP_SIMPLIFY_SCT_MUST_CARRY   # 清單指定，即使情況表原本留空
+    assert sct["A"] == _SHOP_SIMPLIFY_SCT_PREFERRED    # 清單外，按情況表
+    assert any(
+        "Must Carry SKU List" in w and "1 個 SKU 在今次輸出沒有對應列" in w
+        for w in warnings
+    )
+    assert any("Must Carry SKU List 共 2 個 SKU" in w for w in warnings)
+
+
+def test_site_mode_must_carry_without_rules_marks_only_listed_rows():
+    raw, warnings = transform_shop_simplify_site(
+        _df(_must_carry_rows()), "HA21", data_date=date(2026, 11, 12),
+        must_carry_skus={"B"},
+    )
+    sct = _sct_by_sku(raw)
+    assert sct["B"] == _SHOP_SIMPLIFY_SCT_MUST_CARRY
+    assert sct["A"] == ""
+    # Buyer 限制只影響清單內的列；未上載清單時 SCT建議 維持全空
+    assert sct["D"] == ""
+    assert any("已按 Must Carry SKU List 填寫" in w for w in warnings)
+    assert not any("SCT建議規則沒有任何組合命中" in w for w in warnings)
+
+
+def test_site_mode_must_carry_respects_discontinued_and_buyer_nd():
+    rules = _SHOP_SIMPLIFY_SCT_PRESETS[_SHOP_SIMPLIFY_SCT_DEFAULT_PRESET]
+    raw, warnings = transform_shop_simplify_site(
+        _df(_must_carry_rows()), "HA21", data_date=date(2026, 11, 12),
+        sct_rules=rules, must_carry_skus={"A", "C", "D"},
+    )
+    sct = _sct_by_sku(raw)
+    assert sct["A"] == _SHOP_SIMPLIFY_SCT_MUST_CARRY
+    assert sct["C"] == ""
+    assert sct["D"] == _SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE
+    assert any("Discontinued 留空" in w and "Must Carry" in w for w in warnings)
+    assert any("Buyer 限制" in w for w in warnings)
+
+
+def test_site_mode_must_carry_matches_numeric_sku_with_float_text():
+    rows = [{"SKU": 1103775, "Site Code": "HA21", "Shop Nature": "Non Tourist",
+             "Sold Qty (P90D)": 10, "Net Sales (M-2)": 10, "Net Sales (M-1)": 0,
+             "Net Sales (CM - MTD)": 0}]
+    raw, warnings = transform_shop_simplify_site(
+        _df(rows), "HA21", data_date=date(2026, 11, 12), must_carry_skus={" 1103775.0 "}
+    )
+    assert raw[_SHOP_SIMPLIFY_SCT_COLUMN].tolist() == [_SHOP_SIMPLIFY_SCT_MUST_CARRY]
+    assert not any("沒有對應列" in w for w in warnings)
+
+
+def test_must_carry_summary_and_guide_mark_required_rf():
+    rules = _SHOP_SIMPLIFY_SCT_PRESETS[_SHOP_SIMPLIFY_SCT_DEFAULT_PRESET]
+    raw, _ = transform_shop_simplify_site(
+        _df(_must_carry_rows()), "HA21", data_date=date(2026, 11, 12),
+        sct_rules=rules, must_carry_skus={"A"},
+    )
+    wb = load_workbook(BytesIO(generate_excel_shop_simplify(raw, site_view=True).getvalue()))
+    summary = wb["Summary"]
+    assert "Must Carry 必需RF 1 列" in summary["A2"].value
+    header_row = next(
+        r for r in range(1, summary.max_row + 1)
+        if summary.cell(row=r, column=1).value == "計數 - SKU：SCT建議"
+    )
+    headers = {
+        summary.cell(row=header_row + 1, column=c).value: c
+        for c in range(2, summary.max_column + 1)
+        if summary.cell(row=header_row + 1, column=c).value
+    }
+    assert _SHOP_SIMPLIFY_SCT_MUST_CARRY in headers
+    colour = summary.cell(row=header_row + 1, column=headers[_SHOP_SIMPLIFY_SCT_MUST_CARRY])
+    assert str(colour.fill.start_color.rgb)[-6:] == _SHOP_SIMPLIFY_SCT_MUST_CARRY_FILL
+
+    guide_text = "\n".join(
+        str(wb["說明"].cell(row=i, column=c).value or "")
+        for i in range(1, wb["說明"].max_row + 1)
+        for c in range(2, 10)
+    )
+    assert "Must Carry SKU List" in guide_text
+    assert _SHOP_SIMPLIFY_SCT_MUST_CARRY in guide_text
+    assert "另有 1 列必需RF" in guide_text
+    assert "不按組合分拆" in guide_text
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 13. 多店舖群組：整合為每個 SKU 一列（數值平均、主打店舖、混合店舖標示）
+# ──────────────────────────────────────────────────────────────────────────────
+def _consolidate_rows():
+    """A 在 HA21（主打）／HA47／HA20 三店，B 只在 HA47（主打店舖沒有 B）。"""
+    def row(sku, site, sold, stock, safety, om, d001=100, launch=20120520):
+        return {
+            "SKU": sku, "Site Code": site, "Shop Nature": "Non Tourist",
+            "Adj. MCH1": "01 - SKIN CARE", "MCH2": "0101 - FACE & NECK",
+            "Item Status": "Active", "RP Type": "RF", "Buyer": "127 - Grace Wong",
+            "OM": om, "Adj. Safety Stock": safety, "Shop Stock Qty (CM)": stock,
+            "D001 Net Stock Qty (CM)": d001, "Launch Date": launch,
+            "Sold Qty (P90D)": sold,
+            "Net Sales (M-2)": sold * 10, "Net Sales (M-1)": 0, "Net Sales (CM - MTD)": 0,
+        }
+
+    return [
+        row("A", "HA21", 10, 4, 2, "OM1", launch=20120520),
+        row("A", "HA47", 20, 6, 4, "OM2", launch=20230101),
+        row("A", "HA20", 30, 8, 6, "OM3", launch=20230101),
+        row("B", "HA47", 5, 3, 1, "OM2", launch=20230101),
+    ]
+
+
+def test_consolidate_one_row_per_sku_and_averages_numeric_columns():
+    raw, warnings = transform_shop_simplify_site(
+        _df(_consolidate_rows()), ["HA21", "HA47", "HA20"],
+        data_date=date(2026, 11, 12), consolidate=True, primary_site="HA21",
+    )
+    assert len(raw) == 2
+    assert list(raw["SKU"]) == ["A", "B"]
+    assert "__site" not in raw.columns and "__key" not in raw.columns
+    a = raw.set_index("SKU").loc["A"]
+    assert a["Site Code"] == "HA21" and a["OM"] == "OM1"
+    assert a["Sold Qty (P90D)"] == 20          # (10+20+30)/3
+    assert a["Shop Stock Qty (CM)"] == 6       # (4+6+8)/3
+    assert a["Adj. Safety Stock"] == 4         # (2+4+6)/3
+    assert a["D001 Net Stock Qty (CM)"] == 100 # 全店相同 → 平均不變
+    assert a["Net Sales (P73D)"] == 200        # (100+200+300)/3
+    assert a["Launch Date"] == 20120520        # 非數值平均，取主打店舖
+    assert a[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN] == 3
+    assert set(str(a[_SHOP_SIMPLIFY_MIXED_SITES_COLUMN]).split("、")) == {"HA21", "HA47", "HA20"}
+    b = raw.set_index("SKU").loc["B"]
+    assert b["Site Code"] == "HA47"            # 主打店舖沒有 B → 用首間有資料的店舖
+    assert b[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN] == 1
+    assert b["Sold Qty (P90D)"] == 5
+    assert any("已整合為每個 SKU 一列" in w for w in warnings)
+    assert any("1 個 SKU 在主打店舖「HA21」沒有資料列" in w for w in warnings)
+
+
+def test_consolidate_keeps_pooled_flags_and_sct_suggestion():
+    rules = _SHOP_SIMPLIFY_SCT_PRESETS[_SHOP_SIMPLIFY_SCT_DEFAULT_PRESET]
+    raw, _ = transform_shop_simplify_site(
+        _df(_consolidate_rows()), ["HA21", "HA47", "HA20"],
+        data_date=date(2026, 11, 12), consolidate=True, primary_site="HA21",
+        sct_rules=rules,
+    )
+    flags = dict(zip(raw["SKU"], raw[_shop_simplify_site_top80_column("HA21+HA47+HA20")]))
+    assert flags["A"] == _SHOP_SIMPLIFY_TOP80_YES
+    assert flags["B"] == _SHOP_SIMPLIFY_TOP80_NO
+    sct = dict(zip(raw["SKU"], raw[_SHOP_SIMPLIFY_SCT_COLUMN]))
+    assert sct["A"] == _SHOP_SIMPLIFY_SCT_PREFERRED
+    assert sct["B"] == ""
+
+
+def test_consolidate_default_off_keeps_per_shop_rows():
+    raw, _ = transform_shop_simplify_site(
+        _df(_consolidate_rows()), ["HA21", "HA47", "HA20"], data_date=date(2026, 11, 12)
+    )
+    assert len(raw) == 4
+    assert _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN not in raw.columns
+    assert _SHOP_SIMPLIFY_MIXED_SITES_COLUMN not in raw.columns
+
+
+def test_consolidate_blank_sku_rows_not_merged():
+    rows = _consolidate_rows() + [
+        {"SKU": "", "Site Code": "HA21", "Shop Nature": "Non Tourist",
+         "Sold Qty (P90D)": 1, "Net Sales (M-2)": 1, "Net Sales (M-1)": 0,
+         "Net Sales (CM - MTD)": 0},
+        {"SKU": "", "Site Code": "HA47", "Shop Nature": "Non Tourist",
+         "Sold Qty (P90D)": 1, "Net Sales (M-2)": 1, "Net Sales (M-1)": 0,
+         "Net Sales (CM - MTD)": 0},
+    ]
+    raw, warnings = transform_shop_simplify_site(
+        _df(rows), ["HA21", "HA47", "HA20"], consolidate=True, primary_site="HA21"
+    )
+    assert len(raw) == 4
+    blanks = raw[raw["SKU"].fillna("").astype(str).str.strip() == ""]
+    assert len(blanks) == 2
+    assert set(blanks[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN].tolist()) == {1}
+    assert any("SKU」空白，未有整合" in w for w in warnings)
+
+
+def test_consolidate_numeric_sku_not_averaged():
+    rows = [
+        {"SKU": 1103775, "Site Code": "HA21", "Shop Nature": "Non Tourist",
+         "Sold Qty (P90D)": 10, "Net Sales (M-2)": 10, "Net Sales (M-1)": 0,
+         "Net Sales (CM - MTD)": 0},
+        {"SKU": 1103775, "Site Code": "HA47", "Shop Nature": "Non Tourist",
+         "Sold Qty (P90D)": 20, "Net Sales (M-2)": 20, "Net Sales (M-1)": 0,
+         "Net Sales (CM - MTD)": 0},
+    ]
+    raw, _ = transform_shop_simplify_site(
+        _df(rows), ["HA21", "HA47"], consolidate=True, primary_site="HA21"
+    )
+    assert len(raw) == 1
+    assert str(raw.loc[0, "SKU"]) == "1103775"
+    assert raw.loc[0, "Sold Qty (P90D)"] == 15
+
+
+def test_consolidate_invalid_primary_falls_back_with_warning():
+    raw, warnings = transform_shop_simplify_site(
+        _df(_consolidate_rows()), ["HA21", "HA47", "HA20"],
+        consolidate=True, primary_site="HA99",
+    )
+    assert any("主打店舖「HA99」不在所選店舖的資料中" in w for w in warnings)
+    assert raw.attrs["shop_simplify_consolidation"]["primary_site"] == "HA21"
+    assert raw.set_index("SKU").loc["A", "Site Code"] == "HA21"
+
+
+def test_consolidate_single_shop_no_effect():
+    raw, _ = transform_shop_simplify_site(
+        _df(_consolidate_rows()), "HA21", consolidate=True, primary_site="HA21"
+    )
+    assert len(raw) == 1
+    assert _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN not in raw.columns
+
+
+def test_consolidate_stats_summary_and_guide():
+    raw, _ = transform_shop_simplify_site(
+        _df(_consolidate_rows()), ["HA21", "HA47", "HA20"],
+        data_date=date(2026, 11, 12), consolidate=True, primary_site="HA21",
+    )
+    stats = shop_simplify_site_stats(
+        raw, ["HA21", "HA47", "HA20"], primary_site="HA21"
+    )
+    assert stats["consolidated"] is True
+    assert stats["rows"] == 2 and stats["skus"] == 2
+    assert stats["site"] == "HA21+HA47+HA20"
+    assert stats["site_count"] == 3
+    assert (stats["mixed_min"], stats["mixed_max"]) == (1, 3)
+
+    wb = load_workbook(BytesIO(
+        generate_excel_shop_simplify(raw, site_view=True, primary_site="HA21").getvalue()
+    ))
+    summary = wb["Summary"]
+    a2 = summary["A2"].value
+    assert "指定店舖 3 間" in a2
+    assert "整合為每個 SKU 一列" in a2
+    assert "主打店舖 HA21" in a2
+    header_row = next(
+        r for r in range(1, summary.max_row + 1)
+        if summary.cell(row=r, column=1).value == "計數 - SKU：混合店舖數"
+    )
+    labels = [
+        summary.cell(row=header_row + 1, column=c).value
+        for c in range(2, summary.max_column + 1)
+        if summary.cell(row=header_row + 1, column=c).value
+    ]
+    assert labels[:2] == ["1 間", "3 間"]
+
+    guide_text = "\n".join(
+        str(wb["說明"].cell(row=i, column=c).value or "")
+        for i in range(1, wb["說明"].max_row + 1)
+        for c in range(2, 10)
+    )
+    assert "整合：本檔已把所選 3 間店舖整合為每個 SKU 一列" in guide_text
+    assert "主打店舖「HA21」" in guide_text
+
+
+def test_consolidate_export_shows_mixed_columns():
+    from openpyxl.utils import get_column_letter
+
+    raw, _ = transform_shop_simplify_site(
+        _df(_consolidate_rows()), ["HA21", "HA47", "HA20"],
+        consolidate=True, primary_site="HA21",
+    )
+    ws = load_workbook(BytesIO(
+        generate_excel_shop_simplify(raw, site_view=True, primary_site="HA21").getvalue()
+    ))["Export"]
+    headers = [c.value for c in ws[1]]
+    for name in (_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN, _SHOP_SIMPLIFY_MIXED_SITES_COLUMN):
+        assert name in headers
+        letter = get_column_letter(headers.index(name) + 1)
+        assert not ws.column_dimensions[letter].hidden
+
+
+def test_consolidate_helper_averages_only_rows_of_the_sku():
+    """同一 SKU 只出現在兩間店時，平均以兩列計（不是所選店舖總數）。"""
+    frame = pd.DataFrame({
+        "SKU": ["A", "A", "B"],
+        "Site Code": ["HA21", "HA47", "HA21"],
+        "OM": ["OM1", "OM2", "OM1"],
+        "Sold Qty (P90D)": [10.0, 30.0, 5.0],
+    })
+    out, info = _shop_simplify_consolidate_sites(frame, "SKU", "Site Code", "HA21")
+    a = out.set_index("SKU").loc["A"]
+    assert a["Sold Qty (P90D)"] == 20
+    assert a[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN] == 2
+    assert info["rows_after"] == 2 and info["skus"] == 2
+

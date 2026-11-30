@@ -1,5 +1,57 @@
 # 版本記錄
 
+## v1.117.0 (2026-11-30)
+
+指定店舖模式的**多店舖群組**新增「**整合為每個 SKU 一列**」：同一 SKU 在多間所選店舖只輸出一列，店舖只需回覆一次；數值欄取各店平均，店舖欄用使用者指定的**主打店舖**，並加「混合店舖數」「混合店舖」兩欄，清楚標示混合了幾間店。Summary 同步顯示整合與混合店舖數分佈。預設開啟，可關閉回復每間店一列（原本行為）。
+
+### 規則
+
+- **整合（預設開啟，僅多店舖群組）**：同一 SKU 只輸出一列；單一店舖模式不受影響
+- **數值平均**：所有數值欄（銷量、Net Sales、Shop Stock、D001、Safety、Turnday 等）取同一 SKU 在所選店舖的**平均**；`SKU` 與 `Launch Date` 不平均。D001 等全店相同的欄位平均後不變
+- **主打店舖**：其餘欄位（Site Code／Shop Name／OM／Shop Nature／Item Status／RP Type／商品屬性等）取「🏬 主打店舖」的列；主打店舖沒有某 SKU 時，該列改用首間有資料的店舖並列 warning（warning 同時列出數目）
+- **混合標示**：新增「混合店舖數」（實際有該 SKU 的店舖數，不是所選店舖總數）與「混合店舖」（店碼清單，以「、」分隔）；空白 SKU 的列不合併，每列保留
+- **判定與建議**：Top N% 仍以所選店舖合併池計算；整合後每 SKU 一列顯示該列的判定與 SCT建議（同 Nature 按主打店舖的 Nature），Must Carry 照常套用
+- **Summary**：A2 概況改以「混合店舖」聯集顯示「指定店舖 N 間（店碼…）」並加「整合為每個 SKU 一列（數值為各店平均；主打店舖 X）」；新增「× 混合店舖數」區塊（1 間／2 間／…的 SKU 數與佔比）
+- **說明頁**：第一、五節說明已整合、數值平均、主打店舖與混合店舖欄
+- **結果頁與檔名**：指標卡顯示「N 間店舖整合 SKU 數」，說明加「已整合為每 SKU 一列（混合 a–b 間店舖、數值平均；主打店舖 X）」；下載檔名多 `_整合`
+- **warning**：「已整合為每個 SKU 一列：X 列 → Y 列（K 個 SKU；數值為各店平均，店舖欄用主打店舖「Z」）」
+
+### 實作
+
+- `modes/shop_simplify.py`：新增 `_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN`／`_SHOP_SIMPLIFY_MIXED_SITES_COLUMN` 與 `_shop_simplify_consolidate_sites()`（按 SKU 分組、數值平均、主打店舖列、混合店舖數／清單；空白 SKU 不合併）；`transform_shop_simplify_site()` 新增 `consolidate`／`primary_site`，在 SCT建議 前整合並把實際主打店舖記入 `df.attrs["shop_simplify_consolidation"]`；`shop_simplify_site_stats()` 新增 `consolidated`／`primary_site`／`mixed_min`／`mixed_max` 並保留原所選店舖清單；`_write_shop_simplify_summary()` 加整合說明與「× 混合店舖數」區塊；`_write_shop_simplify_guide()` 加整合說明；`generate_excel_shop_simplify()` 新增 `primary_site`；「混合店舖數」「混合店舖」納入指定店舖預設顯示欄與欄寬
+- `views/analyzer_page.py`：群組模式新增「整合為每個 SKU 一列」（預設開啟）與「主打店舖」選擇器；結果頁指標卡、說明與下載檔名同步
+- `views/usage_page.py`、`README.md`、`README.public.md`：同步說明
+
+### 驗證
+
+- `py -m pytest tests` → 1939 passed、4 skipped（新增 10 項：每 SKU 一列與數值平均、D001／Launch Date 不平均、主打店舖欄與缺 SKU 退回、合併池判定與 SCT建議、預設關閉、空白 SKU 不合併、數值 SKU 不平均、主打店舖無效退回、單店不生效、統計／Summary／說明／匯出顯示欄）
+- 以 Streamlit AppTest 跑三店群組（HA21 主打、HA47、HA20；1001 在 3 店、1002 只在 HA47）：整合後 2 列；1001 為 Site HA21、Sold 20、Stock 6、Safety 4、混合 3 間（HA21、HA47、HA20）；1002 為 Site HA47、混合 1 間；warning、統計與說明正確；關閉整合後回復 4 列且無混合欄，全程無例外
+
+## v1.116.0 (2026-11-30)
+
+店舖精簡SKU模式(指定店舖) 的「SCT建議」新增**非必須的 Must Carry SKU List 上載**：清單內的 SKU 一律標示 **必需RF**，優先於 16 情況表；停售（Discontinued）與 Buyer 限制的 ND 貨品仍按既有規則處理。未上載時行為完全不變。
+
+### 規則
+
+- **上載位置**：側欄「SCT建議」區內的「📋 Must Carry SKU List（非必須，.xlsx）」；只讀取 `SKU` 欄（找不到時接受 `Adj. SKU`），其餘欄位（Brand／Item Class／SKU Desc／SST／MCH1／MCH2／MCH／Current Item Class／Status／Launch Date）不使用
+- **SKU 比對**：去除前後空白、Excel 數值尾綴 `.0` 與文字格式前置撇號，大小寫不敏感；空白列略過、重複 SKU 只計一次（均列 warning）
+- **優先次序**：Must Carry `必需RF` ＞ 16 情況表 ＞ 留空；Item Status＝`Discontinued` 一律留空、Buyer＝`123 - Cara Tsoi` 且 RP Type＝`ND` 一律標示「需由Buyer決定」（兩者為既有資料／權限守衛，不被 Must Carry 覆蓋）
+- **未啟用情況表時**：只標示 Must Carry 清單內的 SKU，其餘列維持留空（原本「SCT建議 全空」的行為只放寬至清單內的 SKU）
+- **標示**：`Export` 的 `SCT建議` 顯示 `必需RF`；`Summary` 的 SCT建議 區塊以淺藍底 `#BDD7EE` 標示，A2 概況加「Must Carry 必需RF N 列」；`說明` 第二、三、四、六節說明必需RF、組合表的「另有 N 列必需RF」與顏色
+- **warning**：列出清單 SKU 數、命中列數、標示必需RF 列數、沒有對應列的 SKU 數，以及因停售／Buyer 限制未套用的列數；清單缺 `SKU` 欄或沒有有效 SKU 時，介面顯示錯誤但不影響其他功能
+- **不影響**：Top N% 判定、金額／件數、同日群組與同 Shop Nature 基準、欄名、欄序、其他工作表
+
+### 實作
+
+- `modes/shop_simplify.py`：新增 `_SHOP_SIMPLIFY_SCT_MUST_CARRY`（必需RF）／`_SHOP_SIMPLIFY_SCT_MUST_CARRY_FILL`（BDD7EE）／`_SHOP_SIMPLIFY_MUST_CARRY_COLUMNS`、`_shop_simplify_sku_key()`、`read_must_carry_skus()`（DataFrame／.xlsx 位元組）、`_shop_simplify_must_carry_mask()`；`transform_shop_simplify_site()` 新增 `must_carry_skus` 並接入 SCT 填寫流程與 warning；`_write_shop_simplify_summary()`、`_write_shop_simplify_guide()` 加必需RF 標示
+- `views/analyzer_page.py`：SCT建議 區新增上載器與讀取結果提示，傳入 `must_carry_skus`；結果頁說明加「Must Carry 必需RF N 列」
+- `views/usage_page.py`、`README.md`、`README.public.md`：同步說明
+
+### 驗證
+
+- `py -m pytest tests` → 1929 passed、4 skipped（新增 9 項：SKU 鍵正規化、DataFrame／Excel 讀取與工作表選擇、缺 SKU 欄與無有效 SKU、優先於情況表、未啟用情況表時只標示清單列、停售與 Buyer 限制、數值 SKU 與 `.0` 文字比對、Summary／說明標示）
+- 以 Streamlit AppTest 上載記憶體內建來源檔（HA21：1001 高銷、1002 低銷）＋ Must Carry 清單（1002、9999）：SCT建議 為 `首選RF`／`必需RF`，warning 顯示「2 個 SKU；1 列命中、1 列標示必需RF；1 個 SKU 沒有對應列」，結果頁顯示「Must Carry 必需RF 1 列」，全程無例外
+
 ## v1.115.0 (2026-11-30)
 
 指定店舖模式的**多店舖群組**新增「同 Shop Nature 判定基準」：所選店舖跨多於一個 Shop Nature（如 Tourist 與 Non Tourist）時，原本每列按自己店舖的 Nature 判定「是否同Shop Nature的Top N%」與「vs 同Nature」對比，同一群組會同時對照兩個參照池。現可在側欄「🧭 同 Shop Nature 判定以哪一類計」改選某一類，全部列統一與該 Nature 的全部店舖比較。預設行為、欄名與數值完全不變。

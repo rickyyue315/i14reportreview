@@ -22,6 +22,7 @@
   指定店舖變體可另傳 `sct_rules`（16 種 Top 判定情況 → 首選RF／次選RF／建議RF／留空）
   自動填寫 SCT建議，其餘兩個回覆欄維持留空；Buyer＝123 - Cara Tsoi 的 ND 貨品不套用
   情況表，改標示「需由Buyer決定」（該 Buyer 可能有受限制 SKU，例如只限澳門出售）。
+  另可傳 `must_carry_skus`（Must Carry SKU List，非必須）：命中的列標示「必需RF」，優先於情況表。
 
 N 可選 80%（預設）或 70%；金額欄名隨數據截止日自動標示實際覆蓋日數（如 P73D），
 緊接 Sold Qty (P90D) 之後。本模式不作調貨、Safety 或退倉建議，亦不篩選列
@@ -52,7 +53,9 @@ Summary（Adj. MCH1 × Item Status 計數）與 Export（回覆明細）三個�
 Top N% 會失真時，借用同區老舖一併做分母。欄名用自訂群組名（`group_label`，如「柴灣區」），
 未提供時以「+」串接實際店碼（如 HA21+HA47）；同 Shop Nature 判定預設按每列自己的 Shop Nature
 計算，故群組跨 Nature 亦不會混淆；群組跨多於一個 Nature 時可以 `nature_basis` 統一以某一類計
-（如 Non Tourist）。單一店舖時欄名與行為與舊版完全相同。
+（如 Non Tourist）。多店舖群組亦可再整合為每個 SKU 一列（`consolidate=True`、`primary_site`）：
+同一 SKU 只輸出一列，數值欄取各店平均，其餘欄位取主打店舖，並加「混合店舖數」「混合店舖」，
+令店舖只需回覆一次。單一店舖時欄名與行為與舊版完全相同。
 
 六欄均按所選分組（介面可選 MCH2（預設中類）／MC（小類）／Adj. SST（陳列分類）），
 分類之間不互相擠佔；所選分組欄缺失時按 MCH2 → MC → Adj. SST 退回並列 warning，
@@ -98,6 +101,14 @@ __all__ = [
     "_SHOP_SIMPLIFY_SCT_PREFERRED",
     "_SHOP_SIMPLIFY_SCT_SECONDARY",
     "_SHOP_SIMPLIFY_SCT_RF",
+    "_SHOP_SIMPLIFY_SCT_MUST_CARRY",
+    "_SHOP_SIMPLIFY_SCT_MUST_CARRY_FILL",
+    "_SHOP_SIMPLIFY_MUST_CARRY_COLUMNS",
+    "_shop_simplify_sku_key",
+    "read_must_carry_skus",
+    "_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN",
+    "_SHOP_SIMPLIFY_MIXED_SITES_COLUMN",
+    "_shop_simplify_consolidate_sites",
     "_SHOP_SIMPLIFY_SCT_TIER_RANK",
     "_SHOP_SIMPLIFY_SCT_TIER_LABELS",
     "_shop_simplify_sct_tier_label",
@@ -293,6 +304,15 @@ _SHOP_SIMPLIFY_SHOP_COMPARE80_COLUMN = _SHOP_SIMPLIFY_SHOP_COMPARE_TEMPLATE.form
 _SHOP_SIMPLIFY_SCT_PREFERRED = "首選RF"
 _SHOP_SIMPLIFY_SCT_SECONDARY = "次選RF"
 _SHOP_SIMPLIFY_SCT_RF = "建議RF"
+# Must Carry SKU List（非必須上載）：清單內的 SKU 一律標示「必需RF」，優先於情況表；
+# 停售（Discontinued）與 Buyer 限制的 ND 貨品仍按既有規則處理。
+_SHOP_SIMPLIFY_SCT_MUST_CARRY = "必需RF"
+_SHOP_SIMPLIFY_SCT_MUST_CARRY_FILL = "BDD7EE"
+# Must Carry SKU List 的比對欄（主要用 SKU；找不到時接受 Adj. SKU）
+_SHOP_SIMPLIFY_MUST_CARRY_COLUMNS = ("SKU", "Adj. SKU")
+# 多店舖群組整合為每個 SKU 一列時，標示實際混合的店舖數與清單
+_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN = "混合店舖數"
+_SHOP_SIMPLIFY_MIXED_SITES_COLUMN = "混合店舖"
 _SHOP_SIMPLIFY_SCT_OPTIONS = (
     "",
     _SHOP_SIMPLIFY_SCT_PREFERRED,
@@ -415,6 +435,7 @@ _SHOP_SIMPLIFY_SCT_FILLS = {
     _SHOP_SIMPLIFY_SCT_PREFERRED: "CCFF99",
     _SHOP_SIMPLIFY_SCT_SECONDARY: "FFEB9C",
     _SHOP_SIMPLIFY_SCT_RF: "FFCC99",
+    _SHOP_SIMPLIFY_SCT_MUST_CARRY: _SHOP_SIMPLIFY_SCT_MUST_CARRY_FILL,
     _SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE: _SHOP_SIMPLIFY_SCT_BUYER_ND_FILL,
     _SHOP_SIMPLIFY_SCT_BLANK_LABEL: "D9D9D9",
 }
@@ -527,6 +548,185 @@ def _shop_simplify_sct_shop_series(df: pd.DataFrame, rules, qty_column, value_co
         index=df.index,
     )
     return keys.map(mapping).fillna("").astype(object)
+
+
+# ── Must Carry SKU List（非必須上載；以 SKU 比對，清單內的 SKU 標示「必需RF」）──
+def _shop_simplify_must_carry_column(columns) -> str | None:
+    """Must Carry SKU List 的 SKU 欄名（接受「SKU」或「Adj. SKU」，忽略前後空白）。"""
+    avail = set(columns)
+    for name in _SHOP_SIMPLIFY_MUST_CARRY_COLUMNS:
+        resolved = _resolve_column_name(name, avail)
+        if resolved is not None:
+            return resolved
+    return None
+
+
+def _shop_simplify_sku_key(value) -> str:
+    """SKU 比對鍵：去前後空白、Excel 數值尾綴「.0」與文字格式前置撇號，大小寫不敏感。
+
+    空白、NaN、None 回傳空字串（呼叫方略過）。
+    """
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text or text.lower() in ("nan", "none"):
+        return ""
+    if text.startswith("'"):
+        text = text[1:].strip()
+    if text.endswith(".0") and text[:-2].strip().isdigit():
+        text = text[:-2].strip()
+    return text.upper()
+
+
+def read_must_carry_skus(source) -> tuple[set[str], list[str]]:
+    """讀取 Must Carry SKU List（.xlsx 位元組／BytesIO／DataFrame），回傳 (SKU 鍵集合, warning)。
+
+    - 以第一個含「SKU」欄（找不到時接受「Adj. SKU」）的工作表為準，其餘欄位（Brand／SST／MCH1 等）不使用；
+    - 空白 SKU 略過、重複 SKU 只計一次，均列 warning；
+    - 找不到 SKU 欄或沒有有效 SKU 時拋 ValueError（由介面顯示錯誤，不影響其他功能）。
+    """
+    warnings: list[str] = []
+    if isinstance(source, pd.DataFrame):
+        sheets: dict = {None: source}
+    else:
+        if hasattr(source, "getvalue"):
+            data = source.getvalue()
+        elif hasattr(source, "read"):
+            data = source.read()
+        else:
+            data = bytes(source)
+        try:
+            sheets = pd.read_excel(BytesIO(data), sheet_name=None)
+        except Exception as exc:  # pragma: no cover - 由介面顯示錯誤訊息
+            raise ValueError(f"未能讀取 Must Carry SKU List：{exc}") from exc
+    frame = None
+    picked = None
+    for name, candidate in (sheets or {}).items():
+        if candidate is None or getattr(candidate, "empty", True):
+            continue
+        if _shop_simplify_must_carry_column(candidate.columns) is not None:
+            frame, picked = candidate, name
+            break
+    if frame is None:
+        raise ValueError(
+            "Must Carry SKU List 找不到「SKU」欄位，請確認第一列為欄名（例如 SKU／Brand／SST…）。"
+        )
+    if picked is not None and len(sheets) > 1:
+        warnings.append(f"Must Carry SKU List 有多個工作表，已使用「{picked}」。")
+    column = _shop_simplify_must_carry_column(frame.columns)
+    keys = frame[column].map(_shop_simplify_sku_key)
+    blank = int((keys == "").sum())
+    keys = keys[keys != ""]
+    unique = list(dict.fromkeys(keys.tolist()))
+    duplicates = len(keys) - len(unique)
+    if blank:
+        warnings.append(f"Must Carry SKU List 有 {blank:,} 列 SKU 空白，已略過。")
+    if duplicates:
+        warnings.append(f"Must Carry SKU List 有 {duplicates:,} 個重複 SKU，已只計一次。")
+    if not unique:
+        raise ValueError("Must Carry SKU List 沒有有效的 SKU，請確認「SKU」欄的內容。")
+    return set(unique), warnings
+
+
+def _shop_simplify_must_carry_mask(skus: pd.Series, sku_keys) -> np.ndarray:
+    """Must Carry SKU List 命中的列（True）；`skus` 為該列的 SKU 欄。"""
+    keys = {_shop_simplify_sku_key(v) for v in (sku_keys or [])}
+    keys.discard("")
+    if not keys or len(skus) == 0:
+        return np.zeros(len(skus), dtype=bool)
+    return skus.map(_shop_simplify_sku_key).isin(keys).to_numpy(dtype=bool)
+
+
+def _shop_simplify_consolidate_sites(
+    df: pd.DataFrame, sku_col: str, site_col: str, primary_site=None
+) -> tuple[pd.DataFrame, dict]:
+    """把多店舖群組整合為每個 SKU 一列（同一 SKU 只回覆一次）。
+
+    - 數值欄（排除 SKU 與 Launch Date）取同一 SKU 在各店的平均值；
+    - 其餘欄位取主打店舖的列；主打店舖沒有該 SKU 時，取首間有資料的店舖；
+    - 新增「混合店舖數」「混合店舖」兩欄，列出實際有該 SKU 的店舖；
+    - 空白 SKU 的列不合併，每列保留（混合店舖數＝1）。
+
+    回傳 (整合後 DataFrame, info)；info 含 rows_before／rows_after／skus／sites／
+    primary_site／fallback_skus（主打店舖沒有資料的 SKU 數）／blank_rows。
+    """
+    info = {
+        "rows_before": int(len(df) if df is not None else 0),
+        "rows_after": int(len(df) if df is not None else 0),
+        "skus": 0, "sites": [], "primary_site": "", "fallback_skus": 0, "blank_rows": 0,
+    }
+    if df is None or len(df) == 0 or sku_col not in df.columns or site_col not in df.columns:
+        return df, info
+    site_text = df[site_col].fillna("").astype(str).str.strip()
+    sites_found = [value for value in dict.fromkeys(site_text.tolist()) if value]
+    primary = str(primary_site or "").strip()
+    if not primary or primary not in sites_found:
+        primary = sites_found[0] if sites_found else ""
+    sku_key = df[sku_col].map(_shop_simplify_sku_key)
+    blank = sku_key == ""
+    blank_keys = pd.Series(
+        [f"__blank_{i}" for i in range(len(df))], index=df.index, dtype=object
+    )
+    keys = sku_key.where(~blank, blank_keys)
+    work = df.copy()
+    work["__key"] = keys.to_numpy()
+    work["__site"] = site_text.to_numpy()
+    first = work.groupby("__key", sort=False).head(1).set_index("__key")
+    numeric_cols = [
+        col for col in df.columns
+        if col != sku_col
+        and col not in (
+            _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN, _SHOP_SIMPLIFY_MIXED_SITES_COLUMN,
+        )
+        and pd.api.types.is_numeric_dtype(df[col])
+        and not pd.api.types.is_bool_dtype(df[col])
+        and str(col).strip() != "Launch Date"
+    ]
+    means = (
+        work.groupby("__key", sort=False)[numeric_cols].mean()
+        if numeric_cols else pd.DataFrame(index=first.index)
+    )
+    with_site = work[work["__site"] != ""]
+    sites_per = with_site.drop_duplicates(["__key", "__site"]).groupby(
+        "__key", sort=False
+    )["__site"].agg("、".join)
+    counts_per = with_site.groupby("__key", sort=False)["__site"].nunique()
+    primary_rows = (
+        work[work["__site"] == primary].drop_duplicates("__key").set_index("__key")
+        if primary else work.iloc[0:0].set_index("__key")
+    )
+    base = first.copy()
+    if not primary_rows.empty:
+        base.update(primary_rows)
+    for col in numeric_cols:
+        base[col] = means[col].reindex(base.index).to_numpy()
+    base[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN] = (
+        counts_per.reindex(base.index).fillna(0).astype(int).to_numpy()
+    )
+    base[_SHOP_SIMPLIFY_MIXED_SITES_COLUMN] = (
+        sites_per.reindex(base.index).fillna("").astype(str).to_numpy()
+    )
+    cols = [
+        col for col in base.columns
+        if col not in (
+            _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN, _SHOP_SIMPLIFY_MIXED_SITES_COLUMN, "__site",
+        )
+    ]
+    insert_at = cols.index("Shop Name" if "Shop Name" in cols else site_col) + 1
+    cols[insert_at:insert_at] = [
+        _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN, _SHOP_SIMPLIFY_MIXED_SITES_COLUMN,
+    ]
+    out = base.reset_index(drop=True)[cols]
+    non_blank_keys = set(sku_key[~blank].tolist())
+    info.update({
+        "rows_after": int(len(out)),
+        "skus": int(len(non_blank_keys)),
+        "sites": sites_found,
+        "primary_site": primary,
+        "fallback_skus": int(len(non_blank_keys - set(primary_rows.index))),
+        "blank_rows": int(blank.sum()),
+    })
+    return out, info
 
 
 # ── Excel 輸出格式（對齊店舖精簡回覆表範本）──
@@ -642,6 +842,7 @@ _SHOP_SIMPLIFY_HIDDEN_COLUMNS = {
 _SHOP_SIMPLIFY_SITE_VISIBLE_COLUMNS = (
     "SKU", "Brand", "SKU Desc", "Buyer", "Adj. SST", "Vendor MC", "Adj. MCH1",
     "Item Status", "Launch Date", "Item Class", "Supply Source", "Site Code",
+    _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN, _SHOP_SIMPLIFY_MIXED_SITES_COLUMN,
     "RP Type", "Adj. Safety Stock", "D001 Net Stock Qty (CM)", "Shop Stock Qty (CM)",
     "Sold Qty (P90D)", "Sold Qty (CM - MTD)", "Net Sales (CM - MTD)",
     _SHOP_SIMPLIFY_SOLD_COLUMN, _SHOP_SIMPLIFY_STOCK_COLUMN,
@@ -668,6 +869,8 @@ _SHOP_SIMPLIFY_COLUMN_WIDTHS = {
     "Item Class": 10.0,
     "Supply Source": 11.140625,
     "Site Code": 10.140625,
+    _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN: 10.0,
+    _SHOP_SIMPLIFY_MIXED_SITES_COLUMN: 30.0,
     "Shop Name": 10.85546875,
     "OM": 8.85546875,
     "Shop Nature": 11.28515625,
@@ -807,7 +1010,8 @@ def shop_simplify_group_natures(df: pd.DataFrame, site_code) -> list[str]:
 
 
 def shop_simplify_site_stats(
-    df: pd.DataFrame, site_code, top_ratio=None, group_by=None, group_label=None, nature_basis=None
+    df: pd.DataFrame, site_code, top_ratio=None, group_by=None, group_label=None,
+    nature_basis=None, primary_site=None,
 ) -> dict:
     """指定店舖模式的結果頁指標：列數、SKU 數、分組數（所選 MCH2／MC／Adj. SST）、
     件數與金額兩組 Top N% 命中數、兩項皆非、無賣／無存貨。
@@ -820,6 +1024,8 @@ def shop_simplify_site_stats(
     故同一份結果不論介面當前選哪個比例，統計都反映該檔實際使用的比例。
     金額口徑只在結果檔含「（金額）」判定欄時提供，否則 `value_available` 為 False。
     `nature_basis` 為產生結果時所用的同 Shop Nature 判定基準（未指定則為空字串），原樣記入統計。
+    `primary_site` 為整合模式的指定主打店舖；結果檔含「混合店舖數」欄時視為已整合，
+    店舖清單沿用傳入的所選店舖（不以整合後只剩主打店舖的 Site Code 覆寫）。
     """
     codes = _shop_simplify_site_codes(site_code)
     stats = {
@@ -833,12 +1039,23 @@ def shop_simplify_site_stats(
         "sites": list(codes), "site_count": len(codes),
         "nature": "", "ratio": _shop_simplify_ratio_percent(top_ratio),
         "nature_basis": str(nature_basis or "").strip(),
+        "consolidated": False, "primary_site": str(primary_site or "").strip(),
+        "mixed_min": 0, "mixed_max": 0,
     }
     if df is None or len(df) == 0:
         return stats
 
-    # 結果檔實際出現的店碼（保持首次出現次序；大小寫視為同一間店），作為標籤與店舖數的依據
-    if "Site Code" in df.columns:
+    consolidated = _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN in df.columns
+    stats["consolidated"] = consolidated
+    if consolidated:
+        mixed = pd.to_numeric(df[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN], errors="coerce").dropna()
+        if len(mixed):
+            stats["mixed_min"] = int(mixed.min())
+            stats["mixed_max"] = int(mixed.max())
+
+    # 結果檔實際出現的店碼（保持首次出現次序；大小寫視為同一間店），作為標籤與店舖數的依據；
+    # 整合模式只保留主打店舖（及少數列首），故沿用所選店舖清單，不以此覆寫
+    if "Site Code" in df.columns and not consolidated:
         present_sites: list[str] = []
         seen_upper: set[str] = set()
         for value in df["Site Code"].fillna("").astype(str).str.strip().tolist():
@@ -1796,6 +2013,9 @@ def transform_shop_simplify_site(
     sct_rules=None,
     group_label=None,
     nature_basis=None,
+    must_carry_skus=None,
+    consolidate=False,
+    primary_site=None,
 ):
     """指定店舖模式：只輸出指定店舖的 SKU 列，並加兩組（件數／金額）Top N% 判定欄。
 
@@ -1827,6 +2047,14 @@ def transform_shop_simplify_site(
     提供時，「是否同Shop Nature的Top N%」與對比欄的同 Nature 部分，全部列都與來源檔內該 Nature 的
     全部店舖（按所選分組）比較，缺 Shop Nature 的列也一併計算；未提供（預設）則每列按自己店舖的
     Shop Nature 判定。欄名不變。所選 Nature 不在所選店舖的資料列中時拋 ValueError。
+
+    `must_carry_skus` 為 Must Carry SKU List 的 SKU 集合（可選）：命中的列在「SCT建議」標示「必需RF」，
+    優先於 `sct_rules` 的情況表；未提供時行為完全不變。停售（Discontinued）與 Buyer 限制的 ND 貨品仍按
+    既有規則留空／標示「需由Buyer決定」。本參數只影響 SCT建議，不影響 Top N% 判定。
+
+    `consolidate`（多店舖群組）整合為每個 SKU 一列：數值欄（排除 SKU 與 Launch Date）取各店平均，
+    其餘欄位取 `primary_site`（主打店舖）的列，並加「混合店舖數」「混合店舖」兩欄；主打店舖沒有該
+    SKU 時取首間有資料的店舖。預設 False（每間店一列）；單一店舖時不生效。
 
     `sct_rules` 為 SCT建議的情況表（情況鍵 → 首選RF／次選RF／建議RF／留空），
     提供時按其填寫「SCT建議」欄，未提供則維持留空（原本行為）；
@@ -2170,46 +2398,133 @@ def transform_shop_simplify_site(
             _compare_value.where(nature_known, "") if nature_available else _compare_value
         )
 
-    # SCT建議：按四個判定欄與使用者指定的情況表自動填寫（未指定時維持留空）
-    if sct_rules:
-        _sct_columns = [site_top_column, nature_column, value_site_column, value_nature_column]
-        if not net_available:
-            # 金額口徑不可用時，金額兩項一律視為非 Top（情況鍵尾兩碼為 N）
-            _sct_columns = _sct_columns[:2] + [None, None]
-        _sct_series, _ = _shop_simplify_sct_mark_buyer_nd(
-            shop_df, _shop_simplify_sct_series(shop_df, sct_rules, _sct_columns)
+    # 多店舖群組整合：每個 SKU 一列（數值平均、店舖欄用主打店舖），令店舖只需回覆一次；
+    # 必須在 SCT建議之前整合，警告與 SCT 統計才會按輸出列數計算
+    _consolidation = None
+    if consolidate and len(matched_sites) > 1:
+        shop_df, _consolidation = _shop_simplify_consolidate_sites(
+            shop_df, sku_col, site_col, primary_site
         )
+        _primary_used = _consolidation["primary_site"]
+        warnings.append(
+            f"已整合為每個 SKU 一列：{_consolidation['rows_before']:,} 列 → "
+            f"{_consolidation['rows_after']:,} 列（{_consolidation['skus']:,} 個 SKU；"
+            f"數值為各店平均，店舖欄用主打店舖「{_primary_used}」）。"
+        )
+        if str(primary_site or "").strip() and str(primary_site).strip() not in matched_sites:
+            warnings.append(
+                f"主打店舖「{str(primary_site).strip()}」不在所選店舖的資料中，"
+                f"已改用「{_primary_used}」作主要參考店舖。"
+            )
+        if _consolidation["fallback_skus"]:
+            warnings.append(
+                f"有 {_consolidation['fallback_skus']:,} 個 SKU 在主打店舖「{_primary_used}」"
+                "沒有資料列，已改用首間有資料的店舖作列首。"
+            )
+        if _consolidation["blank_rows"]:
+            warnings.append(
+                f"有 {_consolidation['blank_rows']:,} 列的「SKU」空白，未有整合（每列保留）。"
+            )
+
+    # SCT建議：按四個判定欄與使用者指定的情況表自動填寫；Must Carry SKU List 內的 SKU
+    # 一律標示「必需RF」（優先於情況表），停售與 Buyer 限制仍按既有規則處理
+    must_carry_keys = {_shop_simplify_sku_key(v) for v in (must_carry_skus or [])}
+    must_carry_keys.discard("")
+    _must_carry_rows = 0
+    _must_carry_filled = 0
+    _must_carry_skipped = 0
+    _must_carry_buyer_nd = 0
+    if sct_rules or must_carry_keys:
+        if sct_rules:
+            _sct_columns = [site_top_column, nature_column, value_site_column, value_nature_column]
+            if not net_available:
+                # 金額口徑不可用時，金額兩項一律視為非 Top（情況鍵尾兩碼為 N）
+                _sct_columns = _sct_columns[:2] + [None, None]
+            _sct_series = _shop_simplify_sct_series(shop_df, sct_rules, _sct_columns)
+        else:
+            _sct_series = pd.Series("", index=shop_df.index, dtype=object)
+        _must_carry_mask = _shop_simplify_must_carry_mask(shop_df[sku_col], must_carry_keys)
+        _must_carry_rows = int(_must_carry_mask.sum())
+        if _must_carry_rows:
+            _sct_series = _sct_series.astype(object).copy()
+            _sct_series.loc[_must_carry_mask] = _SHOP_SIMPLIFY_SCT_MUST_CARRY
+        if sct_rules:
+            _sct_series, _ = _shop_simplify_sct_mark_buyer_nd(shop_df, _sct_series)
+        elif _must_carry_rows:
+            # 未啟用情況表時，只影響 Must Carry 列（其餘列維持留空）
+            _buyer_mask = _shop_simplify_buyer_nd_mask(shop_df) & _must_carry_mask
+            if _buyer_mask.any():
+                _sct_series.loc[_buyer_mask] = _SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE
         _sct_filled, _sct_skipped = _shop_simplify_sct_skip_discontinued(shop_df, _sct_series)
         shop_df[_SHOP_SIMPLIFY_SCT_COLUMN] = _sct_filled
         _sct_buyer_nd = int(
             _shop_simplify_cell_mask(_sct_filled, _SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE).sum()
         )
+        _must_carry_filled = int(
+            _shop_simplify_cell_mask(_sct_filled, _SHOP_SIMPLIFY_SCT_MUST_CARRY).sum()
+        )
+        if must_carry_keys:
+            _discontinued = np.zeros(len(shop_df), dtype=bool)
+            if "Item Status" in shop_df.columns:
+                _discontinued = _shop_simplify_cell_mask(
+                    shop_df["Item Status"], _SHOP_SIMPLIFY_SCT_SKIP_STATUS
+                )
+            _must_carry_skipped = int((_must_carry_mask & _discontinued).sum())
+            _must_carry_buyer_nd = int(
+                (_shop_simplify_buyer_nd_mask(shop_df) & _must_carry_mask & ~_discontinued).sum()
+            )
         _sct_labels = shop_df[_SHOP_SIMPLIFY_SCT_COLUMN].replace("", np.nan).dropna()
         if len(_sct_labels):
             _sct_notes = []
-            if _sct_skipped:
+            if _must_carry_filled:
+                _sct_notes.append(
+                    f"其中 {_must_carry_filled:,} 列為 Must Carry「{_SHOP_SIMPLIFY_SCT_MUST_CARRY}」"
+                )
+            if sct_rules and _sct_skipped:
                 _sct_notes.append(
                     f"Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 的 {_sct_skipped:,} 列一律留空"
                 )
-            if _sct_buyer_nd:
+            if sct_rules and _sct_buyer_nd:
                 _sct_notes.append(
                     f"Buyer＝{_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 且 RP Type＝ND 的 "
                     f"{_sct_buyer_nd:,} 列標示「{_SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE}」"
                 )
             _sct_note = f"（{'；'.join(_sct_notes)}）" if _sct_notes else ""
             warnings.append(
-                f"已按 SCT建議規則填寫「{_SHOP_SIMPLIFY_SCT_COLUMN}」欄，"
-                f"共 {len(_sct_labels):,} 列{_sct_note}（可按實際情況在 Excel 內修改）。"
+                ("已按 SCT建議規則填寫" if sct_rules else "已按 Must Carry SKU List 填寫")
+                + f"「{_SHOP_SIMPLIFY_SCT_COLUMN}」欄，"
+                + f"共 {len(_sct_labels):,} 列{_sct_note}（可按實際情況在 Excel 內修改）。"
             )
-        elif _sct_skipped:
+        elif sct_rules and _sct_skipped:
             warnings.append(
                 f"全部列均為 Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS}，"
                 f"「{_SHOP_SIMPLIFY_SCT_COLUMN}」欄一律留空，由 Shop/OM 自行判斷。"
             )
-        else:
+        elif sct_rules:
             warnings.append(
                 "SCT建議規則沒有任何組合命中，該欄維持空白；請檢查情況表是否有指定建議。"
             )
+        if must_carry_keys:
+            _output_keys = {_shop_simplify_sku_key(v) for v in shop_df[sku_col].tolist()}
+            _unmatched = len(must_carry_keys - _output_keys)
+            _mc_bits = [
+                f"共 {len(must_carry_keys):,} 個 SKU",
+                f"{_must_carry_rows:,} 列命中、{_must_carry_filled:,} 列標示「{_SHOP_SIMPLIFY_SCT_MUST_CARRY}」",
+            ]
+            if _unmatched:
+                _mc_bits.append(f"{_unmatched:,} 個 SKU 在今次輸出沒有對應列")
+            warnings.append("Must Carry SKU List " + "；".join(_mc_bits) + "。")
+            _mc_notes = []
+            if _must_carry_skipped:
+                _mc_notes.append(
+                    f"{_must_carry_skipped:,} 列因 Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 留空"
+                )
+            if _must_carry_buyer_nd:
+                _mc_notes.append(
+                    f"{_must_carry_buyer_nd:,} 列因 Buyer 限制標示「{_SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE}」"
+                )
+            if _mc_notes:
+                warnings.append("Must Carry 標示未套用於：" + "；".join(_mc_notes) + "。")
 
     # 判定欄緊接「過去90日有無存貨」（件數在前、金額在後），三個回覆欄維持最後；
     # 每個口徑依次為：店舖 Top、同 Nature Top、兩者對比；Net Sales (PxxD) 緊接 Sold Qty (P90D)
@@ -2226,6 +2541,9 @@ def transform_shop_simplify_site(
         cols.remove(net_column)
         cols.insert(cols.index(sold_col) + 1, net_column)
     shop_df = shop_df[cols].reset_index(drop=True)
+    if _consolidation is not None:
+        # 供介面／Excel 取得實際使用的主打店舖與整合統計（所選主打店舖缺資料時會退回第一間）
+        shop_df.attrs["shop_simplify_consolidation"] = dict(_consolidation)
 
     if progress_callback:
         progress_callback(0.85, f"完成 {scope_text} 的 Top {pct}% 判定...")
@@ -2437,7 +2755,9 @@ def _shop_simplify_summary_top_columns(df: pd.DataFrame) -> list[str]:
     return sorted(tops, key=key)
 
 
-def _write_shop_simplify_summary(ws, df: pd.DataFrame, nature_basis=None) -> None:
+def _write_shop_simplify_summary(
+    ws, df: pd.DataFrame, nature_basis=None, primary_site=None
+) -> None:
     """Summary 工作表：以 Adj. MCH1 為列，逐個維度統計 SKU 列數。
 
     每個計數區塊之後緊接同一區塊的「佔比」版本（標題 `佔比 - SKU：…`）：版面與欄名完全相同，
@@ -2479,7 +2799,26 @@ def _write_shop_simplify_summary(ws, df: pd.DataFrame, nature_basis=None) -> Non
     )
     ws.row_dimensions[1].height = 26
     overview = [f"共 {len(df):,} 列 SKU"]
-    if "Site Code" in df.columns:
+    _consolidated = _SHOP_SIMPLIFY_MIXED_SITES_COLUMN in df.columns
+    if _consolidated:
+        # 整合後 Site Code 只剩主打店舖，店舖清單改用「混合店舖」欄的聯集
+        _mixed_sites: list[str] = []
+        for _value in df[_SHOP_SIMPLIFY_MIXED_SITES_COLUMN].fillna("").astype(str):
+            for _code in str(_value).split("、"):
+                _code = _code.strip()
+                if _code and _code not in _mixed_sites:
+                    _mixed_sites.append(_code)
+        if _mixed_sites:
+            overview.append(
+                f"指定店舖 {len(_mixed_sites)} 間（{_shop_simplify_site_codes_text(_mixed_sites)}）"
+            )
+        _primary_text = str(primary_site or "").strip()
+        overview.append(
+            "整合為每個 SKU 一列（數值為各店平均"
+            + (f"；主打店舖 {_primary_text}" if _primary_text else "")
+            + "）"
+        )
+    elif "Site Code" in df.columns:
         shops = df["Site Code"].dropna().astype(str).str.strip()
         shops = shops[shops != ""]
         if len(shops):
@@ -2504,6 +2843,13 @@ def _write_shop_simplify_summary(ws, df: pd.DataFrame, nature_basis=None) -> Non
     if window is not None:
         found = re.search(r"P(\d+)D", str(window))
         overview.append(f"金額視窗 {window}（{found.group(1)} 日）")
+    if _SHOP_SIMPLIFY_SCT_COLUMN in df.columns:
+        _must_carry_count = int(
+            df[_SHOP_SIMPLIFY_SCT_COLUMN].fillna("").astype(str).str.strip()
+            .eq(_SHOP_SIMPLIFY_SCT_MUST_CARRY).sum()
+        )
+        if _must_carry_count:
+            overview.append(f"Must Carry 必需RF {_must_carry_count:,} 列")
     overview.append("每個區塊先列計數、再列佔比（分母＝該區塊總計）")
     info = ws.cell(row=2, column=1, value="｜".join(overview))
     info.font = Font(size=10, color="595959")
@@ -2676,6 +3022,18 @@ def _write_shop_simplify_summary(ws, df: pd.DataFrame, nature_basis=None) -> Non
         blocks_end, _ = block_pair("RP Type", blocks_end + 3, labels, counts)
         max_col = max(max_col, 2 + len(labels))
 
+    # ── 區塊 2a：× 混合店舖數（僅整合模式；每 SKU 實際混合了幾間店舖）──
+    if _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN in df.columns:
+        mixed = pd.to_numeric(
+            df[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN], errors="coerce"
+        ).fillna(0).astype(int)
+        mixed_values = [n for n in sorted(mixed.unique().tolist()) if n > 0]
+        labels = [f"{n} 間" for n in mixed_values]
+        masks = [(label, mixed.eq(n)) for n, label in zip(mixed_values, labels)]
+        counts = _shop_simplify_summary_counts(levels, masks, valid)
+        blocks_end, _ = block_pair("混合店舖數", blocks_end + 3, labels, counts)
+        max_col = max(max_col, 2 + len(labels))
+
     # ── 區塊 2b–2d：SCT建議 分佈（僅在該欄有值時輸出，方便核對自動建議的分佈）──
     sct_column = _SHOP_SIMPLIFY_SCT_COLUMN
     if sct_column in df.columns:
@@ -2806,7 +3164,9 @@ def _shop_simplify_guide_flags(df: pd.DataFrame) -> list[tuple[str, str]]:
     return flags
 
 
-def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
+def _write_shop_simplify_guide(
+    ws, df: pd.DataFrame, nature_basis=None, primary_site=None
+) -> None:
     """「說明」工作表：以店舖為讀者的回覆填寫指引。
 
     先講店舖要填哪兩欄（Shop 回覆新的NDRF、如果RF的Safety Qty）以及 SCT建議 怎樣看，
@@ -2925,6 +3285,13 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
         f"簡單講：「{_SHOP_SIMPLIFY_SCT_COLUMN}」是參考，「{_SHOP_SIMPLIFY_NDRF_COLUMN}」才是回覆；"
         "兩者不一致時，一律以店舖的回覆為準。",
     )
+    if _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN in df.columns:
+        row = paragraph(
+            row,
+            f"本檔已把所選店舖整合為每個 SKU 一列（混合多間店舖），每個 SKU 只需回覆一次；"
+            f"「{_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN}」「{_SHOP_SIMPLIFY_MIXED_SITES_COLUMN}」"
+            "兩欄列出實際有該 SKU 的店舖。",
+        )
     row += 1
 
     # ── 二、SCT建議 是甚麼 ──
@@ -2945,6 +3312,16 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
         )
         + "第三節列出本檔實際採用的組合，店舖如只想回覆，可跳過該節。",
     )
+    _must_carry_rows = (
+        int(sct_series.eq(_SHOP_SIMPLIFY_SCT_MUST_CARRY).sum()) if sct_any else 0
+    )
+    if _must_carry_rows:
+        row = paragraph(
+            row,
+            f"Must Carry SKU List 內的 SKU 不套用上述 Top 判定，一律標示「{_SHOP_SIMPLIFY_SCT_MUST_CARRY}」"
+            f"（本檔 {_must_carry_rows:,} 列），代表公司指定必須繼續售賣。"
+            f"Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 與 Buyer 限制的 ND 貨品仍按下列規則處理。",
+        )
     row = paragraph(
         row,
         f"Buyer＝{_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 的 ND 貨品不套用上述規則，"
@@ -2983,15 +3360,28 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
                 mask &= hit if letter == "Y" else ~hit
             count = int(mask.sum())
             values: list[str] = []
+            must_carry_in_case = 0
             if sct_any and count:
                 raw_values = df.loc[mask, _SHOP_SIMPLIFY_SCT_COLUMN].fillna("").astype(str).str.strip()
-                values = list(dict.fromkeys(raw_values.tolist()))
+                must_carry_in_case = int((raw_values == _SHOP_SIMPLIFY_SCT_MUST_CARRY).sum())
+                values = list(
+                    dict.fromkeys(
+                        raw_values[raw_values != _SHOP_SIMPLIFY_SCT_MUST_CARRY].tolist()
+                    )
+                )
             labels = [v for v in values if v]
-            shown = "／".join(labels) if labels else "（留空）"
-            if len(labels) > 1:
-                shown += "（同一組合有多個值）"
-            elif labels and "" in values:
-                shown += "（部分留空）"
+            if labels:
+                shown = "／".join(labels)
+                if len(labels) > 1:
+                    shown += "（同一組合有多個值）"
+                elif "" in values:
+                    shown += "（部分留空）"
+                if must_carry_in_case:
+                    shown += f"；另有 {must_carry_in_case:,} 列必需RF"
+            elif must_carry_in_case:
+                shown = f"必需RF（{must_carry_in_case:,} 列）"
+            else:
+                shown = "（留空）"
 
             first = ws.cell(row=row, column=2, value=index)
             first.alignment = Alignment(horizontal="center")
@@ -3015,7 +3405,11 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
             "組合的欄序與 Export 的判定欄一致（件數 → 金額，店舖 → 同 Shop Nature）。"
             f"Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 的 SKU 不套用組合，一律留空；"
             f"Buyer＝{_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 的 ND 貨品改標示"
-            f"「{_SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE}」，故該組合亦會顯示「（部分留空）」或另一值。",
+            f"「{_SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE}」，故該組合亦會顯示「（部分留空）」或另一值。"
+            + (
+                f" Must Carry 的「{_SHOP_SIMPLIFY_SCT_MUST_CARRY}」列不按組合分拆，另以「另有 N 列必需RF」標示。"
+                if _must_carry_rows else ""
+            ),
             font=note_font,
         )
     else:
@@ -3028,10 +3422,20 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
     # ── 四、SCT建議 的值 ──
     row = section(row, "四、SCT建議 各值的意思")
     _sct_text = sct_series.fillna("").astype(str).str.strip()[valid]
-    for label, meaning in (
+    _sct_meanings = [
         (_SHOP_SIMPLIFY_SCT_PREFERRED, "建議優先回覆 RF：銷量與金額都達 Top，最值得保留。"),
         (_SHOP_SIMPLIFY_SCT_SECONDARY, "建議其次回覆 RF：條件較首選弱，可視陳列空間與客路保留。"),
         (_SHOP_SIMPLIFY_SCT_RF, "可考慮回覆 RF：條件最弱，店舖可按實際情況決定回覆 RF 或 ND。"),
+    ]
+    if _must_carry_rows:
+        _sct_meanings.append(
+            (
+                _SHOP_SIMPLIFY_SCT_MUST_CARRY,
+                "Must Carry SKU List 指定的 SKU：公司指定必須繼續售賣，不論 Top 判定，一律建議回覆 RF；"
+                f"Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 與 Buyer 限制的 ND 貨品除外。",
+            )
+        )
+    _sct_meanings += [
         (
             _SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE,
             f"Buyer＝{_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 的 ND 貨品：有機會屬受限制貨品"
@@ -3041,7 +3445,8 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
             "",
             f"不預設建議，由 Shop/OM 按實際情況判斷（例如 ND）；Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 亦一律留空。",
         ),
-    ):
+    ]
+    for label, meaning in _sct_meanings:
         text = f"• {label} — {meaning}" if label else f"• 留空 — {meaning}"
         if len(_sct_text):
             hit = int((_sct_text == label).sum())
@@ -3057,7 +3462,15 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
     )
     # 多店舖群組時分母是所選店舖合併後的池，分組說明須同步（單店維持原文）
     _site_count = 0
-    if "Site Code" in df.columns:
+    if _SHOP_SIMPLIFY_MIXED_SITES_COLUMN in df.columns:
+        _mixed_sites: list[str] = []
+        for _value in df[_SHOP_SIMPLIFY_MIXED_SITES_COLUMN].fillna("").astype(str):
+            for _code in str(_value).split("、"):
+                _code = _code.strip()
+                if _code and _code not in _mixed_sites:
+                    _mixed_sites.append(_code)
+        _site_count = len(_mixed_sites)
+    elif "Site Code" in df.columns:
         _site_count = int(
             df["Site Code"].fillna("").astype(str).str.strip().replace("", np.nan).nunique()
         )
@@ -3090,6 +3503,16 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
             f"• 同 Shop Nature 統一以「{basis_text}」計：「是否同Shop Nature的Top N%」與對比欄的同 Nature 部分，"
             f"都與來源檔內全部「{basis_text}」店舖（按所選分組）比較，不按每間店自己的 Shop Nature 判定。",
         )
+    if _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN in df.columns:
+        _primary_text = str(primary_site or "").strip()
+        row = paragraph(
+            row,
+            f"• 整合：本檔已把所選 {_site_count or ''} 間店舖整合為每個 SKU 一列，回覆一次即可；"
+            "數值欄為各店平均，店舖欄用主打店舖"
+            + (f"「{_primary_text}」" if _primary_text else "")
+            + "。「混合店舖數」「混合店舖」兩欄列出實際有該 SKU 的店舖；"
+            "主打店舖沒有該 SKU 時，會改用首間有資料的店舖作列首。",
+        )
     row += 1
 
     # ── 六、顏色說明 ──
@@ -3107,6 +3530,11 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
         (_SHOP_SIMPLIFY_SCT_FILLS[_SHOP_SIMPLIFY_SCT_PREFERRED], "Summary 的 SCT建議 分類", "首選RF（與 Top 判定「是」同色）"),
         (_SHOP_SIMPLIFY_SCT_FILLS[_SHOP_SIMPLIFY_SCT_SECONDARY], "Summary 的 SCT建議 分類", "次選RF"),
         (_SHOP_SIMPLIFY_SCT_FILLS[_SHOP_SIMPLIFY_SCT_RF], "Summary 的 SCT建議 分類", "建議RF"),
+        (
+            _SHOP_SIMPLIFY_SCT_MUST_CARRY_FILL,
+            "Summary 的 SCT建議 分類",
+            f"{_SHOP_SIMPLIFY_SCT_MUST_CARRY}（Must Carry SKU List 指定的 SKU）",
+        ),
         (
             _SHOP_SIMPLIFY_SCT_BUYER_ND_FILL,
             "Export 的 SCT建議；Summary 的 SCT建議 分類",
@@ -3186,7 +3614,8 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
 
 
 def generate_excel_shop_simplify(
-    raw: pd.DataFrame, progress_callback=None, site_view: bool = False, nature_basis=None
+    raw: pd.DataFrame, progress_callback=None, site_view: bool = False, nature_basis=None,
+    primary_site=None,
 ) -> BytesIO:
     """產生三個工作表：說明（店舖填寫指引與顏色說明）、Summary（Adj. MCH1 × Item Status 計數）
     與 Export（回覆明細）。
@@ -3205,6 +3634,7 @@ def generate_excel_shop_simplify(
     令匯出檔一打開就是回覆表需要的檢視（欄序、顏色、隱藏欄以外的格式完全不變）。
 
     `nature_basis`：產生結果時所用的同 Shop Nature 判定基準，若有則記入 Summary 概況與說明頁（僅標示，不影響計算）。
+    `primary_site`：整合模式的指定主打店舖，記入 Summary 概況與說明頁（未整合時不使用）。
     """
     wb = Workbook()
     # 工作表次序：說明（第一頁，與其他模式一致）→ Summary → Export
@@ -3398,11 +3828,15 @@ def generate_excel_shop_simplify(
 
     if progress_callback:
         progress_callback(0.85, "建立 Summary 工作表...")
-    _write_shop_simplify_summary(ws_summary, df, nature_basis=nature_basis)
+    _write_shop_simplify_summary(
+        ws_summary, df, nature_basis=nature_basis, primary_site=primary_site
+    )
 
     if progress_callback:
         progress_callback(0.90, "建立說明工作表...")
-    _write_shop_simplify_guide(ws_guide, df, nature_basis=nature_basis)
+    _write_shop_simplify_guide(
+        ws_guide, df, nature_basis=nature_basis, primary_site=primary_site
+    )
 
     # 開啟檔案時預設顯示 Export（範本行為）
     wb.active = wb.sheetnames.index(_SHOP_SIMPLIFY_EXPORT_SHEET)

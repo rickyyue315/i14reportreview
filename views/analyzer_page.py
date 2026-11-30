@@ -79,7 +79,8 @@ from transformer import (
     transform_raw_convert, generate_excel_raw_convert,
     transform_shop_simplify, generate_excel_shop_simplify, shop_simplify_stats,
     transform_shop_simplify_site, shop_simplify_site_stats, shop_simplify_group_natures,
-    _SHOP_SIMPLIFY_SOLD_COLUMN, _SHOP_SIMPLIFY_STOCK_COLUMN,
+    read_must_carry_skus,
+    _SHOP_SIMPLIFY_SOLD_COLUMN, _SHOP_SIMPLIFY_STOCK_COLUMN, _SHOP_SIMPLIFY_SCT_COLUMN,
     _SHOP_SIMPLIFY_SOLD_NO, _SHOP_SIMPLIFY_STOCK_NO,
     _SHOP_SIMPLIFY_TOP80_YES, _SHOP_SIMPLIFY_TOP80_NO,
     _SHOP_SIMPLIFY_COMPARE_LABELS,
@@ -94,7 +95,7 @@ from transformer import (
     _SHOP_SIMPLIFY_SCT_PRESETS, _SHOP_SIMPLIFY_SCT_CASES, _SHOP_SIMPLIFY_SCT_OPTIONS,
     _SHOP_SIMPLIFY_SCT_DEFAULT_PRESET,
     _SHOP_SIMPLIFY_SCT_PREFERRED, _SHOP_SIMPLIFY_SCT_SECONDARY,
-    _SHOP_SIMPLIFY_SCT_RF,
+    _SHOP_SIMPLIFY_SCT_RF, _SHOP_SIMPLIFY_SCT_MUST_CARRY,
     _SHOP_SIMPLIFY_SCT_SHOP_CASES, _SHOP_SIMPLIFY_SCT_SHOP_DEFAULT,
     _shop_simplify_sct_shop_case_text,
     _shop_simplify_sct_case_text, _shop_simplify_sct_case_compare,
@@ -3358,6 +3359,9 @@ if uploaded_file is not None:
         _shopslimsite_sites: list[str] = []
         _shopslimsite_group_name = ""
         _shopslimsite_nature_basis = None
+        _shopslimsite_must_carry: set[str] = set()
+        _shopslimsite_consolidate = False
+        _shopslimsite_primary = ""
         _shopslimsite_ratio = 0.8
         _shopslimsite_data_date = None
         _shopslimsite_window = None
@@ -3473,6 +3477,26 @@ if uploaded_file is not None:
                         )
                         if _nature_pick != _NATURE_DEFAULT_LABEL:
                             _shopslimsite_nature_basis = _nature_pick
+                    _shopslimsite_consolidate = st.checkbox(
+                        "整合為每個 SKU 一列（同一 SKU 只回覆一次）",
+                        value=True,
+                        key="shopslimsite_consolidate",
+                        help="把所選店舖的同一 SKU 合併為一列：數值欄（銷量／金額／庫存／Safety 等）取各店平均；"
+                             "店舖欄（Site Code／Shop Name／OM／Shop Nature 等）用主打店舖；"
+                             "另加「混合店舖數」「混合店舖」兩欄。關閉則維持每間店一列（原本行為）。",
+                    )
+                    if _shopslimsite_consolidate:
+                        _primary_options = list(_shopslimsite_sites)
+                        if st.session_state.get("shopslimsite_primary") not in _primary_options:
+                            st.session_state.pop("shopslimsite_primary", None)
+                        _shopslimsite_primary = st.selectbox(
+                            "🏬 主打店舖（主要參考）",
+                            options=_primary_options,
+                            index=0,
+                            key="shopslimsite_primary",
+                            help="整合後的店舖欄與 Shop Nature 取此店；若此店沒有某個 SKU，"
+                                 "會改用首間有資料的店舖作該列的店舖。",
+                        )
                 if len(_shopslimsite_sites) < 2:
                     st.info("請至少選擇 2 間店舖；只選 1 間時計算方式與「單一店舖」相同。")
             _slim_pct = _shopslimsite_pct
@@ -3489,6 +3513,10 @@ if uploaded_file is not None:
                         "（全部列都與該 Nature 的全部店舖比較）。"
                         if _shopslimsite_nature_basis
                         else "同 Shop Nature 判定則按每列店舖自己的 Nature 計算。"
+                    )
+                    + (
+                        f" 已整合為每個 SKU 一列（數值為各店平均；主打店舖「{_shopslimsite_primary}」）。"
+                        if _shopslimsite_consolidate else ""
                     )
                 )
             else:
@@ -3517,13 +3545,37 @@ if uploaded_file is not None:
                     "四個判定各只有「是／否」，兩欄對比由判定自動合成，所以全部情況＝2×2×2×2＝**16 種**。"
                     "逐格指定 **首選RF**／**次選RF**／**建議RF**／留空，匯出時自動寫入 `SCT建議`；"
                     "留空的情況維持空白，由 Shop/OM 自行判斷（例如 ND）。"
+                    "另可上載 **Must Carry SKU List（非必須）**，清單內的 SKU 一律標示 **必需RF**。"
                     "`SCT建議` 供店舖判斷 RF／ND 時參考，最終以「Shop 回覆新的NDRF」為準。"
                 )
+                _must_carry_file = st.file_uploader(
+                    "📋 Must Carry SKU List（非必須，.xlsx；清單內的 SKU 標示「必需RF」）",
+                    type=["xlsx"],
+                    key="shopslimsite_must_carry",
+                    help="只讀取「SKU」欄（找不到時用「Adj. SKU」），其餘欄位（Brand／SST／MCH1 等）不使用。"
+                         "清單內的 SKU 會標示「必需RF」，優先於 16 情況表；"
+                         "Item Status＝Discontinued 與 Buyer 限制的 ND 貨品仍按既有規則留空／由 Buyer 決定。",
+                )
+                if _must_carry_file is not None:
+                    try:
+                        _shopslimsite_must_carry, _must_carry_warns = read_must_carry_skus(
+                            _must_carry_file.getvalue()
+                        )
+                    except Exception as _exc:
+                        _shopslimsite_must_carry = set()
+                        st.error(f"❌ Must Carry SKU List 讀取失敗：{_exc}")
+                    else:
+                        for _w in _must_carry_warns:
+                            st.warning(f"⚠️ {_w}")
+                        st.caption(
+                            f"已載入 **{len(_shopslimsite_must_carry):,}** 個 Must Carry SKU；"
+                            "清單內的 SKU 會標示「必需RF」。"
+                        )
                 _shopslimsite_sct_on = st.checkbox(
                     "依 Top 判定自動填寫 SCT建議",
                     value=True,
                     key="shopslimsite_sct_on",
-                    help="預設開啟。取消勾選後 SCT建議 一律留空（原本行為）。",
+                    help="預設開啟。取消勾選後，除 Must Carry SKU List 內的 SKU 外，SCT建議 一律留空（原本行為）。",
                 )
                 if _shopslimsite_sct_on:
                     _sct_default = _SHOP_SIMPLIFY_SCT_PRESETS[_SHOP_SIMPLIFY_SCT_DEFAULT_PRESET]
@@ -4093,10 +4145,21 @@ if uploaded_file is not None:
                         sct_rules=_shopslimsite_sct_rules,
                         group_label=_shopslimsite_group_name,
                         nature_basis=_shopslimsite_nature_basis,
+                        must_carry_skus=_shopslimsite_must_carry or None,
+                        consolidate=_shopslimsite_consolidate,
+                        primary_site=_shopslimsite_primary or None,
+                    )
+                    _consolidation_info = (raw_df.attrs or {}).get(
+                        "shop_simplify_consolidation"
+                    ) or {}
+                    _primary_actual = (
+                        _consolidation_info.get("primary_site")
+                        or _shopslimsite_primary or None
                     )
                     buf = generate_excel_shop_simplify(
                         raw_df, progress_callback=_cb_excel, site_view=True,
                         nature_basis=_shopslimsite_nature_basis,
+                        primary_site=_primary_actual,
                     )
                     st.session_state.shopslimsite_processed = True
                     st.session_state.shopslimsite_raw_df = raw_df
@@ -4104,6 +4167,7 @@ if uploaded_file is not None:
                         raw_df, _shopslimsite_sites, _shopslimsite_ratio,
                         group_by=_shopslimsite_group, group_label=_shopslimsite_group_name,
                         nature_basis=_shopslimsite_nature_basis,
+                        primary_site=_primary_actual,
                     )
                     st.session_state.shopslimsite_output_ratio = _shopslimsite_ratio
                     st.session_state.shopslimsite_excel_data = buf
@@ -6028,6 +6092,16 @@ if uploaded_file is not None:
             _nature_desc = (
                 f"同 Shop Nature 統一以 {_basis_used} 計" if _basis_used else f"Shop Nature＝{_nature_label}"
             )
+            _must_carry_used = 0
+            if _SHOP_SIMPLIFY_SCT_COLUMN in raw_df.columns:
+                _must_carry_used = int(
+                    (
+                        raw_df[_SHOP_SIMPLIFY_SCT_COLUMN].fillna("").astype(str).str.strip()
+                        == _SHOP_SIMPLIFY_SCT_MUST_CARRY
+                    ).sum()
+                )
+            _consolidated = bool(_stats.get("consolidated"))
+            _primary_used = str(_stats.get("primary_site") or "")
 
             _window_txt = f"、金額 {_window_used}" if _value_ok and _window_used else ""
             st.markdown(
@@ -6062,6 +6136,7 @@ if uploaded_file is not None:
                 f"I14 店舖精簡SKU模式_{_site_tag}_Top{_pct_used}"
                 + (f"_{_window_used}" if _value_ok and _window_used else "")
                 + ("_多店群組" if _is_group else "_指定店舖")
+                + ("_整合" if _consolidated else "")
                 + _basis_suffix,
                 "dl_top_shopslimsite",
             )
@@ -6079,9 +6154,15 @@ if uploaded_file is not None:
                         """, unsafe_allow_html=True)
 
             st.markdown("##### 📦 件數口徑（Sold Qty (P90D)）")
+            _sku_card_title = (
+                f"{_site_count} 間店舖整合 SKU 數" if _consolidated
+                else (f"{_site_count} 間店舖 SKU 數" if _is_group else "指定店舖 SKU 數")
+            )
+            _sku_card_desc = f"只輸出 {_scope} 的 SKU；其他店舖不列入" + (
+                "（每 SKU 一列，數值為各店平均）" if _consolidated else ""
+            )
             _render_cards([
-                (f"{_site_count} 間店舖 SKU 數" if _is_group else "指定店舖 SKU 數",
-                 _stats.get("rows", 0), f"只輸出 {_scope} 的 SKU；其他店舖不列入", "#3b82f6"),
+                (_sku_card_title, _stats.get("rows", 0), _sku_card_desc, "#3b82f6"),
                 (f"{_site} 件數 Top {_pct_used}%", _stats.get("site_top80", 0),
                  f"每個 {_group_used} 分類內累計達該分類 {_pct_used}%" + ("（所選店舖合併計算）" if _is_group else ""), "#8b5cf6"),
                 (f"同 Nature 件數 Top {_pct_used}%", _stats.get("nature_top80", 0), f"{_nature_desc}，同 Nature 按 {_group_used} 分類合計", "#10b981"),
@@ -6134,6 +6215,12 @@ if uploaded_file is not None:
                 + (
                     f"另附「{_site} vs 同Nature Top {_pct_used}%」對比欄（件數／金額），"
                     "值為兩者皆是／僅店舖／僅同Nature／兩者皆非。"
+                )
+                + (f"Must Carry 必需RF {_must_carry_used:,} 列；" if _must_carry_used else "")
+                + (
+                    f"已整合為每 SKU 一列（混合 {int(_stats.get('mixed_min', 0))}–"
+                    f"{int(_stats.get('mixed_max', 0))} 間店舖、數值平均；主打店舖 {_primary_used}）；"
+                    if _consolidated else ""
                 )
                 + "其餘欄位、Item_Shop 解析、刪除 Value 欄與三個回覆欄留空的規則與店舖精簡SKU模式相同。"
             )
@@ -6241,7 +6328,8 @@ if uploaded_file is not None:
                 data=excel_data,
                 file_name=(
                     f"I14 店舖精簡SKU模式_{_site_tag}{_dl_suffix}"
-                    f"{'_多店群組' if _is_group else '_指定店舖'}{_basis_suffix}_{_hk_time_site}.xlsx"
+                    f"{'_多店群組' if _is_group else '_指定店舖'}"
+                    f"{'_整合' if _consolidated else ''}{_basis_suffix}_{_hk_time_site}.xlsx"
                 ),
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
