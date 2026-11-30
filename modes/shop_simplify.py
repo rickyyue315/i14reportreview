@@ -50,8 +50,9 @@ Summary（Adj. MCH1 × Item Status 計數）與 Export（回覆明細）三個�
 `site_code` 亦接受店碼清單（如 ["HA21", "HA47"]）：所選店舖的銷量／金額合併成一個池計算
 四條判定（視為同一區域），輸出包含所選店舖的全部 SKU 列——適合新舖銷量未夠、單店計
 Top N% 會失真時，借用同區老舖一併做分母。欄名用自訂群組名（`group_label`，如「柴灣區」），
-未提供時以「+」串接實際店碼（如 HA21+HA47）；同 Shop Nature 判定按每列自己的 Shop Nature
-計算，故群組跨 Nature 亦不會混淆。單一店舖時欄名與行為與舊版完全相同。
+未提供時以「+」串接實際店碼（如 HA21+HA47）；同 Shop Nature 判定預設按每列自己的 Shop Nature
+計算，故群組跨 Nature 亦不會混淆；群組跨多於一個 Nature 時可以 `nature_basis` 統一以某一類計
+（如 Non Tourist）。單一店舖時欄名與行為與舊版完全相同。
 
 六欄均按所選分組（介面可選 MCH2（預設中類）／MC（小類）／Adj. SST（陳列分類）），
 分類之間不互相擠佔；所選分組欄缺失時按 MCH2 → MC → Adj. SST 退回並列 warning，
@@ -85,6 +86,7 @@ from modes.common import (
     _compute_raw_extra_columns,
     _resolve_column_name,
     _safe_numeric,
+    _valid_source_row_mask,
     validate_input,
 )
 from modes.raw_convert import _is_raw_convert_value_column
@@ -194,6 +196,7 @@ __all__ = [
     "_shop_simplify_group_choice",
     "shop_simplify_stats",
     "shop_simplify_site_stats",
+    "shop_simplify_group_natures",
     "transform_shop_simplify",
     "transform_shop_simplify_site",
     "generate_excel_shop_simplify",
@@ -241,6 +244,8 @@ _SHOP_SIMPLIFY_SITE_TOP80_TEMPLATE = "是否{site}的Top {pct}%"
 # 多店舖群組：預設以「+」串接店碼作為判定欄名（如 HA21+HA47），亦可由介面自訂群組名
 _SHOP_SIMPLIFY_SITE_SEPARATOR = "+"
 _SHOP_SIMPLIFY_SITE_LABEL_MAX_CODES = 5
+# 同 Shop Nature 判定基準的選單次序（其餘值按字母次序排於其後）
+_SHOP_SIMPLIFY_NATURE_ORDER = ("Tourist", "Mix", "Non Tourist")
 _SHOP_SIMPLIFY_NATURE_TOP80_TEMPLATE = "是否同Shop Nature的Top {pct}%"
 # 兩個模式都同時輸出件數與金額兩種口徑，故判定欄一律加註口徑，避免同名混淆
 _SHOP_SIMPLIFY_QTY_SUFFIX = "（件數）"
@@ -776,8 +781,33 @@ def shop_simplify_stats(df: pd.DataFrame, group_by=None) -> dict:
     return stats
 
 
+def shop_simplify_group_natures(df: pd.DataFrame, site_code) -> list[str]:
+    """所選店舖在來源檔有效資料列中出現的 Shop Nature（去除前後空白、空白不計），供介面判斷群組是否跨多於一個 Nature。
+
+    店碼比對與 `transform_shop_simplify_site` 一致（大小寫不敏感）；有效列與 `_clean_dataframe` 同一準則
+    （剔除合計／註腳列與 117 - Marketing），故介面所列的 Nature 與計算所見一致。依 Tourist／Mix／Non Tourist
+    次序排列，其餘值按字母次序排於其後。來源缺 Site Code 或 Shop Nature 時回傳空清單。
+    """
+    codes = _shop_simplify_site_codes(site_code)
+    if df is None or not codes:
+        return []
+    avail = set(df.columns)
+    site_col = _resolve_column_name("Site Code", avail)
+    nature_col = _resolve_column_name("Shop Nature", avail)
+    if site_col is None or nature_col is None:
+        return []
+    upper_codes = {code.upper() for code in codes}
+    sites = df[site_col].fillna("").astype(str).str.strip().str.upper()
+    rows = df.loc[sites.isin(upper_codes)]
+    rows = rows.loc[_valid_source_row_mask(rows)]
+    natures = rows[nature_col].fillna("").astype(str).str.strip()
+    found = [value for value in dict.fromkeys(natures.tolist()) if value]
+    rank = {name: i for i, name in enumerate(_SHOP_SIMPLIFY_NATURE_ORDER)}
+    return sorted(found, key=lambda value: (rank.get(value, len(rank)), value))
+
+
 def shop_simplify_site_stats(
-    df: pd.DataFrame, site_code, top_ratio=None, group_by=None, group_label=None
+    df: pd.DataFrame, site_code, top_ratio=None, group_by=None, group_label=None, nature_basis=None
 ) -> dict:
     """指定店舖模式的結果頁指標：列數、SKU 數、分組數（所選 MCH2／MC／Adj. SST）、
     件數與金額兩組 Top N% 命中數、兩項皆非、無賣／無存貨。
@@ -789,6 +819,7 @@ def shop_simplify_site_stats(
     `top_ratio` 只在判定欄不存在時作後備；正常情況由欄名（「…Top 70%」）取回實際比例，
     故同一份結果不論介面當前選哪個比例，統計都反映該檔實際使用的比例。
     金額口徑只在結果檔含「（金額）」判定欄時提供，否則 `value_available` 為 False。
+    `nature_basis` 為產生結果時所用的同 Shop Nature 判定基準（未指定則為空字串），原樣記入統計。
     """
     codes = _shop_simplify_site_codes(site_code)
     stats = {
@@ -801,6 +832,7 @@ def shop_simplify_site_stats(
         "site": _shop_simplify_site_label(codes, group_label),
         "sites": list(codes), "site_count": len(codes),
         "nature": "", "ratio": _shop_simplify_ratio_percent(top_ratio),
+        "nature_basis": str(nature_basis or "").strip(),
     }
     if df is None or len(df) == 0:
         return stats
@@ -1763,6 +1795,7 @@ def transform_shop_simplify_site(
     group_by=None,
     sct_rules=None,
     group_label=None,
+    nature_basis=None,
 ):
     """指定店舖模式：只輸出指定店舖的 SKU 列，並加兩組（件數／金額）Top N% 判定欄。
 
@@ -1789,6 +1822,11 @@ def transform_shop_simplify_site(
     `group_label` 只在多店舖時生效：提供時用作判定欄名（如「柴灣區」），未提供時以「+」
     串接實際店碼（如 `HA21+HA47`）。單一店舖一律用該店碼，欄名與既有輸出完全相同。
     所選店碼在來源檔找不到時略過並列 warning；全部找不到才拋 ValueError。
+
+    `nature_basis` 為同 Shop Nature 判定基準（如 "Non Tourist"），供群組跨多於一個 Nature 時統一計算：
+    提供時，「是否同Shop Nature的Top N%」與對比欄的同 Nature 部分，全部列都與來源檔內該 Nature 的
+    全部店舖（按所選分組）比較，缺 Shop Nature 的列也一併計算；未提供（預設）則每列按自己店舖的
+    Shop Nature 判定。欄名不變。所選 Nature 不在所選店舖的資料列中時拋 ValueError。
 
     `sct_rules` 為 SCT建議的情況表（情況鍵 → 首選RF／次選RF／建議RF／留空），
     提供時按其填寫「SCT建議」欄，未提供則維持留空（原本行為）；
@@ -1918,9 +1956,12 @@ def transform_shop_simplify_site(
 
     # ── 同 Shop Nature 的 Top N%（件數與金額）：先在清理後全表按 (分組值, SKU) 算好，
     #    稍後按每列自己的 Shop Nature 映射到所選店舖的列；其他 Nature 不計入分母。
-    #    單一店舖時只會有一個 Nature，行為與舊版相同；多店舖時逐個 Nature 各自計算。 ──
+    #    單一店舖時只會有一個 Nature，行為與舊版相同；多店舖時逐個 Nature 各自計算。
+    #    指定 nature_basis 時只計該 Nature 一個池，全部列統一映射到該池。 ──
+    nature_basis_text = str(nature_basis or "").strip()
     nature_available = False
     nature_values: list[str] = []
+    pool_natures: list[str] = []
     nature_keys_by_value: dict[str, set[tuple[str, str]]] = {}
     nature_value_keys_by_value: dict[str, set[tuple[str, str]]] = {}
     nature_shop_count: dict[str, int] = {}
@@ -1943,19 +1984,27 @@ def transform_shop_simplify_site(
         else:
             nature_available = True
             if len(nature_values) > 1:
-                warnings.append(
-                    f"{scope_text}跨 {len(nature_values)} 個 Shop Nature"
-                    f"（{'、'.join(nature_values)}），「{nature_column}」與對比欄"
-                    "按每間店自己的 Shop Nature 計算。"
-                )
-            if blank_nature_rows:
+                if nature_basis_text:
+                    warnings.append(
+                        f"{scope_text}跨 {len(nature_values)} 個 Shop Nature"
+                        f"（{'、'.join(nature_values)}），「{nature_column}」與對比欄"
+                        f"統一按所選 Shop Nature「{nature_basis_text}」計算。"
+                    )
+                else:
+                    warnings.append(
+                        f"{scope_text}跨 {len(nature_values)} 個 Shop Nature"
+                        f"（{'、'.join(nature_values)}），「{nature_column}」與對比欄"
+                        "按每間店自己的 Shop Nature 計算。"
+                    )
+            if blank_nature_rows and not nature_basis_text:
                 warnings.append(
                     f"{scope_text}有 {blank_nature_rows:,} 列的 Shop Nature 空白，"
                     f"該等列的「{nature_column}」與對比欄留空。"
                 )
 
+            pool_natures = [nature_basis_text] if nature_basis_text else list(nature_values)
             nature_series = df_clean[nature_col].fillna("").astype(str).str.strip()
-            for nature_value in nature_values:
+            for nature_value in pool_natures:
                 nature_df = df_clean[nature_series == nature_value]
                 nature_sku = _cached_safe_sku_series(nature_df[sku_col]).astype(str).str.strip()
                 nature_qty = _safe_numeric(nature_df[sold_col])
@@ -1981,6 +2030,11 @@ def transform_shop_simplify_site(
                 nature_total[nature_value] = float(nature_qty.sum())
                 del nature_df, nature_sku, nature_qty, nature_group, nature_sites
             del nature_series
+    if nature_basis_text and nature_basis_text not in nature_values:
+        raise ValueError(
+            f"所選同 Shop Nature 判定基準「{nature_basis_text}」不在{scope_text}的資料列中"
+            f"（現有：{'、'.join(nature_values) or '無'}），請重新選擇。"
+        )
 
     # 全表清理結果只留到此處，及早釋放（80 萬行可省數 GB）
     del df_clean, sites
@@ -2018,12 +2072,14 @@ def transform_shop_simplify_site(
         index=shop_df.index,
         dtype=bool,
     )
-    # 每列按自己的 Shop Nature 取回同 Nature 判定；Nature 空白或不可用的列留空
+    # 每列按自己的 Shop Nature 取回同 Nature 判定；Nature 空白或不可用的列留空（指定基準時全列取該 Nature）
     row_nature = (
         shop_df[nature_col].fillna("").astype(str).str.strip()
         if nature_col is not None and nature_col in shop_df.columns
         else pd.Series("", index=shop_df.index, dtype=object)
     )
+    if nature_basis_text:
+        row_nature = pd.Series(nature_basis_text, index=shop_df.index, dtype=object)
     if nature_available:
         nature_flags = pd.Series(
             [
@@ -2044,7 +2100,7 @@ def transform_shop_simplify_site(
             f"「{site_top_column}」全部標示為「{_SHOP_SIMPLIFY_TOP80_NO}」。"
         )
     if nature_available:
-        for nature_value in nature_values:
+        for nature_value in pool_natures:
             if nature_shop_count.get(nature_value, 0) <= 1:
                 warnings.append(
                     f"同 Shop Nature「{nature_value}」在來源檔只有 1 間店舖，"
@@ -2090,7 +2146,7 @@ def transform_shop_simplify_site(
                 f"「{value_site_column}」全部標示為「{_SHOP_SIMPLIFY_TOP80_NO}」。"
             )
         if nature_available:
-            for nature_value in nature_values:
+            for nature_value in pool_natures:
                 if nature_net_total.get(nature_value, 0.0) <= 0:
                     warnings.append(
                         f"同 Shop Nature「{nature_value}」的 {net_column} 合計為 0，"
@@ -2381,7 +2437,7 @@ def _shop_simplify_summary_top_columns(df: pd.DataFrame) -> list[str]:
     return sorted(tops, key=key)
 
 
-def _write_shop_simplify_summary(ws, df: pd.DataFrame) -> None:
+def _write_shop_simplify_summary(ws, df: pd.DataFrame, nature_basis=None) -> None:
     """Summary 工作表：以 Adj. MCH1 為列，逐個維度統計 SKU 列數。
 
     每個計數區塊之後緊接同一區塊的「佔比」版本（標題 `佔比 - SKU：…`）：版面與欄名完全相同，
@@ -2434,6 +2490,8 @@ def _write_shop_simplify_summary(ws, df: pd.DataFrame) -> None:
                 overview.append(
                     f"指定店舖 {n_shops} 間（{_shop_simplify_site_codes_text(shops.tolist())}）"
                 )
+    if str(nature_basis or "").strip():
+        overview.append(f"同 Shop Nature 統一以「{str(nature_basis).strip()}」計")
     tops = _shop_simplify_summary_top_columns(df)
     if tops:
         found = re.search(r"Top\s*(\d{1,3})%", " ".join(str(n) for n in tops))
@@ -2748,7 +2806,7 @@ def _shop_simplify_guide_flags(df: pd.DataFrame) -> list[tuple[str, str]]:
     return flags
 
 
-def _write_shop_simplify_guide(ws, df: pd.DataFrame) -> None:
+def _write_shop_simplify_guide(ws, df: pd.DataFrame, nature_basis=None) -> None:
     """「說明」工作表：以店舖為讀者的回覆填寫指引。
 
     先講店舖要填哪兩欄（Shop 回覆新的NDRF、如果RF的Safety Qty）以及 SCT建議 怎樣看，
@@ -3025,6 +3083,13 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame) -> None:
         + "件數與金額各自計算，互不影響。",
     ):
         row = paragraph(row, text)
+    if str(nature_basis or "").strip():
+        basis_text = str(nature_basis).strip()
+        row = paragraph(
+            row,
+            f"• 同 Shop Nature 統一以「{basis_text}」計：「是否同Shop Nature的Top N%」與對比欄的同 Nature 部分，"
+            f"都與來源檔內全部「{basis_text}」店舖（按所選分組）比較，不按每間店自己的 Shop Nature 判定。",
+        )
     row += 1
 
     # ── 六、顏色說明 ──
@@ -3120,7 +3185,9 @@ def _write_shop_simplify_guide(ws, df: pd.DataFrame) -> None:
     ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=9)
 
 
-def generate_excel_shop_simplify(raw: pd.DataFrame, progress_callback=None, site_view: bool = False) -> BytesIO:
+def generate_excel_shop_simplify(
+    raw: pd.DataFrame, progress_callback=None, site_view: bool = False, nature_basis=None
+) -> BytesIO:
     """產生三個工作表：說明（店舖填寫指引與顏色說明）、Summary（Adj. MCH1 × Item Status 計數）
     與 Export（回覆明細）。
 
@@ -3136,6 +3203,8 @@ def generate_excel_shop_simplify(raw: pd.DataFrame, progress_callback=None, site
     `site_view=True`（指定店舖變體）：只顯示 `_SHOP_SIMPLIFY_SITE_VISIBLE_COLUMNS` 所列的
     23 個固定欄，加上 Net Sales (P{N}D) 與六個 Top 判定／對比欄；其餘欄一律隱藏，
     令匯出檔一打開就是回覆表需要的檢視（欄序、顏色、隱藏欄以外的格式完全不變）。
+
+    `nature_basis`：產生結果時所用的同 Shop Nature 判定基準，若有則記入 Summary 概況與說明頁（僅標示，不影響計算）。
     """
     wb = Workbook()
     # 工作表次序：說明（第一頁，與其他模式一致）→ Summary → Export
@@ -3329,11 +3398,11 @@ def generate_excel_shop_simplify(raw: pd.DataFrame, progress_callback=None, site
 
     if progress_callback:
         progress_callback(0.85, "建立 Summary 工作表...")
-    _write_shop_simplify_summary(ws_summary, df)
+    _write_shop_simplify_summary(ws_summary, df, nature_basis=nature_basis)
 
     if progress_callback:
         progress_callback(0.90, "建立說明工作表...")
-    _write_shop_simplify_guide(ws_guide, df)
+    _write_shop_simplify_guide(ws_guide, df, nature_basis=nature_basis)
 
     # 開啟檔案時預設顯示 Export（範本行為）
     wb.active = wb.sheetnames.index(_SHOP_SIMPLIFY_EXPORT_SHEET)

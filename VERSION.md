@@ -1,5 +1,30 @@
 # 版本記錄
 
+## v1.115.0 (2026-11-30)
+
+指定店舖模式的**多店舖群組**新增「同 Shop Nature 判定基準」：所選店舖跨多於一個 Shop Nature（如 Tourist 與 Non Tourist）時，原本每列按自己店舖的 Nature 判定「是否同Shop Nature的Top N%」與「vs 同Nature」對比，同一群組會同時對照兩個參照池。現可在側欄「🧭 同 Shop Nature 判定以哪一類計」改選某一類，全部列統一與該 Nature 的全部店舖比較。預設行為、欄名與數值完全不變。
+
+### 規則
+
+- **顯示條件**：多店舖群組（2 間或以上）且所選店舖的有效資料列跨 2 個或以上 Shop Nature 時才出現；選項＝「每間店自己的 Shop Nature（預設）」加群組內各 Nature（按 Tourist／Mix／Non Tourist 次序）。單選一間或只有一個 Nature 時不顯示
+- **計算**：選定 Nature 後，「是否同Shop Nature的Top N%」（件數、金額）與「{群組} vs 同Nature Top N%」對比，全部列都與來源檔內該 Nature 的全部店舖（按所選分組）比較，Nature 空白的列亦一併判定；「是否{群組}的Top N%」不受影響
+- **欄名不變**：仍為「是否同Shop Nature的Top N%」與「{群組} vs 同Nature Top N%」；所用基準標示於 `Summary` A2 與 `說明` 第五節，下載檔名加上 `_同{Nature}`（如 `…_多店群組_同Non Tourist_…`）
+- **防呆**：候選清單與計算一律以有效資料列為準（剔除合計／註腳列與 117 - Marketing），故介面所列的 Nature 與計算所見一致；結果頁若側欄基準已改而未重新執行，會提示「請按 ⚙️ 執行報表轉換與分析」
+- **應用內說明**：「使用說明」頁的指定店舖段落補充多店舖群組與同 Shop Nature 判定基準
+
+### 實作
+
+- `modes/shop_simplify.py`：`transform_shop_simplify_site()` 新增 `nature_basis`（預設 `None`＝原行為）；`shop_simplify_site_stats()` 新增 `nature_basis` 並記入 `stats["nature_basis"]`；`generate_excel_shop_simplify()` 新增 `nature_basis`，Summary A2 與說明第五節標示基準；新增 `shop_simplify_group_natures()`（介面用，列出所選店舖在有效列中的 Nature），經 `__all__` 由 `transformer.py` 轉出
+- `modes/common.py`：抽出 `_valid_source_row_mask()`，`count_valid_source_rows()` 改用同一函式（行為不變）
+- `views/analyzer_page.py`：群組模式新增 `shopslimsite_nature_pick` 選擇器；「目前設定」說明、結果頁指標卡說明、基準不一致提示、置頂與底部下載檔名同步
+- `views/usage_page.py`、`README.md`、`README.public.md`：同步多店舖群組與同 Shop Nature 判定基準的說明
+
+### 驗證
+
+- `py -m pytest tests` → 1920 passed、4 skipped（新增 9 項：統一基準後的同 Nature 判定與對比欄、群組自身判定不受影響、預設仍為每列判定、統一以 Tourist 計、空白 Nature 列的判定、基準不在群組內時拋錯、Nature 候選次序與註腳／117 列排除、統計與 Excel 標示）
+- 以 Streamlit AppTest（以樣本檔替換上傳元件）走完「指定店舖 → 多店舖群組 → 選 HA21＋HA02 → 執行」流程：選擇器只列出有效 Nature（Tourist、Non Tourist）與預設項；選定後執行，警告與結果卡片標示正確；改選基準未重算時出現不一致提示，改回預設並重算後提示與統一標示消失；切回單一店舖時選擇器隱藏，全部無例外
+- 以 `By SKUxShop_110940603001_Blocked SKU_24Nov2026.xlsx` 跑 HA21＋HA02 的預設、Tourist、Non Tourist 三種情況並產生 Excel，統計、警告與 Summary A2 標示均正確
+
 ## v1.114.0 (2026-11-27)
 
 Safety Stock Review 的 `SUMMARY` 工作表新增三個統計區塊，以 **Brand／Buyer／店舖** 為單位總結「店舖問題 SKU」：一眼看出多少個 Brand、Buyer、店舖有 ND 退場／Safety 設定不足／Safety 設定過高，再以兩張仿樞紐分析表的版面（列＝Buyer＞Brand、Site Code／Shop Name；欄＝問題類型 × 行數／加總 - Safety Qty Change）列出明細，代替人手以該表做樞紐分析。現有區塊 ①–④ 的欄位、次序與數字不變。

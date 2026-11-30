@@ -78,7 +78,7 @@ from transformer import (
     safety_monthly_dashboard_metrics, _SAFM_PIVOT_METRICS,
     transform_raw_convert, generate_excel_raw_convert,
     transform_shop_simplify, generate_excel_shop_simplify, shop_simplify_stats,
-    transform_shop_simplify_site, shop_simplify_site_stats,
+    transform_shop_simplify_site, shop_simplify_site_stats, shop_simplify_group_natures,
     _SHOP_SIMPLIFY_SOLD_COLUMN, _SHOP_SIMPLIFY_STOCK_COLUMN,
     _SHOP_SIMPLIFY_SOLD_NO, _SHOP_SIMPLIFY_STOCK_NO,
     _SHOP_SIMPLIFY_TOP80_YES, _SHOP_SIMPLIFY_TOP80_NO,
@@ -3357,6 +3357,7 @@ if uploaded_file is not None:
         _shopslimsite_site = None
         _shopslimsite_sites: list[str] = []
         _shopslimsite_group_name = ""
+        _shopslimsite_nature_basis = None
         _shopslimsite_ratio = 0.8
         _shopslimsite_data_date = None
         _shopslimsite_window = None
@@ -3453,6 +3454,25 @@ if uploaded_file is not None:
                     placeholder=f"留空＝{_auto_name}" if _auto_name else "留空＝以「+」串接所選店碼",
                     help="例如輸入「柴灣區」，判定欄會顯示「是否柴灣區的Top 80%（件數）」，方便日後核對。",
                 )
+                if len(_shopslimsite_sites) > 1:
+                    _shopslimsite_natures = shop_simplify_group_natures(df_input, _shopslimsite_sites)
+                    if len(_shopslimsite_natures) > 1:
+                        _NATURE_DEFAULT_LABEL = "每間店自己的 Shop Nature（預設）"
+                        _nature_options = [_NATURE_DEFAULT_LABEL] + _shopslimsite_natures
+                        if st.session_state.get("shopslimsite_nature_pick") not in _nature_options:
+                            st.session_state.pop("shopslimsite_nature_pick", None)
+                        _nature_pick = st.radio(
+                            "🧭 同 Shop Nature 判定以哪一類計（所選店舖跨多於一個 Nature）",
+                            options=_nature_options,
+                            index=0,
+                            horizontal=True,
+                            key="shopslimsite_nature_pick",
+                            help="所選店舖的 Shop Nature 不一致時，「是否同Shop Nature的Top N%」與「vs 同Nature」對比"
+                                 "只能有一個參照池。預設＝每列按自己店舖的 Shop Nature 判定；改選某一類後，"
+                                 "全部列都與來源檔內該 Nature 的全部店舖比較（如選 Non Tourist，即看是否屬 Non Tourist 的核心 SKU）。",
+                        )
+                        if _nature_pick != _NATURE_DEFAULT_LABEL:
+                            _shopslimsite_nature_basis = _nature_pick
                 if len(_shopslimsite_sites) < 2:
                     st.info("請至少選擇 2 間店舖；只選 1 間時計算方式與「單一店舖」相同。")
             _slim_pct = _shopslimsite_pct
@@ -3463,21 +3483,32 @@ if uploaded_file is not None:
                 _slim_pool_note = (
                     f" 四條判定都以所選 {len(_shopslimsite_sites)} 間店舖合併計算"
                     f"（判定欄標示為「{_slim_tag}」）：同一 SKU 在多間所選店舖的銷量／金額會先加總，"
-                    "再按分組累計；同 Shop Nature 判定則按每列店舖自己的 Nature 計算。"
+                    "再按分組累計；"
+                    + (
+                        f"同 Shop Nature 判定統一以「{_shopslimsite_nature_basis}」計"
+                        "（全部列都與該 Nature 的全部店舖比較）。"
+                        if _shopslimsite_nature_basis
+                        else "同 Shop Nature 判定則按每列店舖自己的 Nature 計算。"
+                    )
                 )
             else:
                 _slim_tag = _shopslimsite_sites[0] if _shopslimsite_sites else "（未選店舖）"
                 _slim_scope = _slim_tag
                 _slim_prefix = "輸出該店全部 SKU，並加四欄判定與兩欄對比——"
                 _slim_pool_note = ""
+            _slim_nature_txt = (
+                "同 Shop Nature 判定統一以所選 Nature 計（不設 Nature 篩選）；"
+                if _shopslimsite_nature_basis and len(_shopslimsite_sites) > 1
+                else "Shop Nature 由來源檔每間店的值決定（不設 Nature 篩選）；"
+            )
             st.caption(
                 f"目前設定 → **{_slim_scope}**、**Top {_slim_pct}%**、分組 **{_shopslimsite_group}**、金額 **{_shopslimsite_window['label']}**："
                 + _slim_prefix
                 + f"「是否{_slim_tag}的Top {_slim_pct}%（件數）」、「是否同Shop Nature的Top {_slim_pct}%（件數）」、"
                 f"「是否{_slim_tag}的Top {_slim_pct}%（金額）」、「是否同Shop Nature的Top {_slim_pct}%（金額）」，"
                 f"以及「{_slim_tag} vs 同Nature Top {_slim_pct}%（件數）」、「…（金額）」；"
-                "Shop Nature 由來源檔每間店的值決定（不設 Nature 篩選）；"
-                f"每個 {_shopslimsite_group} 分類內累計首次達該分類 {_slim_pct}% 即屬 Top {_slim_pct}%（同一銷量／金額整組納入或排除）。"
+                + _slim_nature_txt
+                + f"每個 {_shopslimsite_group} 分類內累計首次達該分類 {_slim_pct}% 即屬 Top {_slim_pct}%（同一銷量／金額整組納入或排除）。"
                 + _slim_pool_note
             )
 
@@ -4061,13 +4092,18 @@ if uploaded_file is not None:
                         group_by=_shopslimsite_group,
                         sct_rules=_shopslimsite_sct_rules,
                         group_label=_shopslimsite_group_name,
+                        nature_basis=_shopslimsite_nature_basis,
                     )
-                    buf = generate_excel_shop_simplify(raw_df, progress_callback=_cb_excel, site_view=True)
+                    buf = generate_excel_shop_simplify(
+                        raw_df, progress_callback=_cb_excel, site_view=True,
+                        nature_basis=_shopslimsite_nature_basis,
+                    )
                     st.session_state.shopslimsite_processed = True
                     st.session_state.shopslimsite_raw_df = raw_df
                     st.session_state.shopslimsite_stats = shop_simplify_site_stats(
                         raw_df, _shopslimsite_sites, _shopslimsite_ratio,
                         group_by=_shopslimsite_group, group_label=_shopslimsite_group_name,
+                        nature_basis=_shopslimsite_nature_basis,
                     )
                     st.session_state.shopslimsite_output_ratio = _shopslimsite_ratio
                     st.session_state.shopslimsite_excel_data = buf
@@ -5987,6 +6023,11 @@ if uploaded_file is not None:
             _site_value_col = _shop_simplify_value_site_top_column(_site, _pct_used / 100)
             _nature_value_col = _shop_simplify_value_nature_top_column(_pct_used / 100)
             _nature_label = str(_stats.get("nature") or "（未能判定）")
+            _basis_used = str(_stats.get("nature_basis") or "")
+            _basis_suffix = f"_同{_basis_used}" if _basis_used else ""
+            _nature_desc = (
+                f"同 Shop Nature 統一以 {_basis_used} 計" if _basis_used else f"Shop Nature＝{_nature_label}"
+            )
 
             _window_txt = f"、金額 {_window_used}" if _value_ok and _window_used else ""
             st.markdown(
@@ -6009,11 +6050,19 @@ if uploaded_file is not None:
                     f"下方結果的分組為 **{_group_used}**（上次執行時的設定）；目前側欄已選 **{_group_selected}**。"
                     "請按「⚙️ 執行報表轉換與分析」重新計算，Top N% 判定才會按新分組更新。"
                 )
+            _basis_selected = str(_shopslimsite_nature_basis or "")
+            if _basis_selected != _basis_used:
+                st.warning(
+                    f"下方結果的同 Shop Nature 判定為 **{_basis_used or '每列按自己的 Shop Nature'}**（上次執行時的設定）；"
+                    f"目前側欄已選 **{_basis_selected or '每列按自己的 Shop Nature'}**。"
+                    "請按「⚙️ 執行報表轉換與分析」重新計算，同 Nature 判定才會更新。"
+                )
             _top_download_button(
                 excel_data,
                 f"I14 店舖精簡SKU模式_{_site_tag}_Top{_pct_used}"
                 + (f"_{_window_used}" if _value_ok and _window_used else "")
-                + ("_多店群組" if _is_group else "_指定店舖"),
+                + ("_多店群組" if _is_group else "_指定店舖")
+                + _basis_suffix,
                 "dl_top_shopslimsite",
             )
 
@@ -6035,7 +6084,7 @@ if uploaded_file is not None:
                  _stats.get("rows", 0), f"只輸出 {_scope} 的 SKU；其他店舖不列入", "#3b82f6"),
                 (f"{_site} 件數 Top {_pct_used}%", _stats.get("site_top80", 0),
                  f"每個 {_group_used} 分類內累計達該分類 {_pct_used}%" + ("（所選店舖合併計算）" if _is_group else ""), "#8b5cf6"),
-                (f"同 Nature 件數 Top {_pct_used}%", _stats.get("nature_top80", 0), f"Shop Nature＝{_nature_label}，同 Nature 按 {_group_used} 分類合計", "#10b981"),
+                (f"同 Nature 件數 Top {_pct_used}%", _stats.get("nature_top80", 0), f"{_nature_desc}，同 Nature 按 {_group_used} 分類合計", "#10b981"),
                 ("件數兩項皆非", _stats.get("neither", 0), f"既非店舖 Top {_pct_used}%，亦非同 Nature Top {_pct_used}%", "#f59e0b"),
             ])
 
@@ -6044,7 +6093,7 @@ if uploaded_file is not None:
                 _render_cards([
                     (f"{_site} 金額 Top {_pct_used}%", _stats.get("value_site_top80", 0),
                      f"每個 {_group_used} 分類內累計達該分類 {_pct_used}% 金額" + ("（所選店舖合併計算）" if _is_group else ""), "#0ea5e9"),
-                    (f"同 Nature 金額 Top {_pct_used}%", _stats.get("value_nature_top80", 0), f"Shop Nature＝{_nature_label}，同 Nature 按 {_group_used} 分類合計", "#14b8a6"),
+                    (f"同 Nature 金額 Top {_pct_used}%", _stats.get("value_nature_top80", 0), f"{_nature_desc}，同 Nature 按 {_group_used} 分類合計", "#14b8a6"),
                     ("金額兩項皆非", _stats.get("value_neither", 0), f"既非店舖金額 Top {_pct_used}%，亦非同 Nature 金額 Top {_pct_used}%", "#f97316"),
                 ], columns=3)
             else:
@@ -6192,7 +6241,7 @@ if uploaded_file is not None:
                 data=excel_data,
                 file_name=(
                     f"I14 店舖精簡SKU模式_{_site_tag}{_dl_suffix}"
-                    f"{'_多店群組' if _is_group else '_指定店舖'}_{_hk_time_site}.xlsx"
+                    f"{'_多店群組' if _is_group else '_指定店舖'}{_basis_suffix}_{_hk_time_site}.xlsx"
                 ),
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",

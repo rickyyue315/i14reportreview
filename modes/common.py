@@ -729,6 +729,17 @@ def _footer_row_mask(df: pd.DataFrame) -> pd.Series:
     return mask
 
 
+def _valid_source_row_mask(df_input: pd.DataFrame) -> pd.Series:
+    """有效明細列（True）：剔除尾部合計／註腳列、「117 - Marketing」列與 ``Buyer`` 空白列，
+    與 ``_clean_dataframe`` 同一準則（不含使用者自選的 Shop Nature 篩選）。"""
+    mask = _footer_row_mask(df_input)
+    if "Buyer" in df_input.columns:
+        buyer = df_input["Buyer"]
+        mask = mask | buyer.isna()
+        mask = mask | (buyer.astype(str).str.strip() == "117 - Marketing")
+    return ~mask
+
+
 def count_valid_source_rows(df_input: pd.DataFrame) -> tuple[int, int]:
     """回傳 (有效明細列數, 已剔除列數)，供介面顯示。
 
@@ -738,12 +749,7 @@ def count_valid_source_rows(df_input: pd.DataFrame) -> tuple[int, int]:
     total = len(df_input)
     if total == 0:
         return 0, 0
-    mask = _footer_row_mask(df_input)
-    if "Buyer" in df_input.columns:
-        buyer = df_input["Buyer"]
-        mask = mask | buyer.isna()
-        mask = mask | (buyer.astype(str).str.strip() == "117 - Marketing")
-    valid = int((~mask).sum())
+    valid = int(_valid_source_row_mask(df_input).sum())
     return valid, total - valid
 
 

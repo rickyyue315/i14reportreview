@@ -38,6 +38,7 @@ from transformer import (
     _SHOP_SIMPLIFY_STOCK_NO,
     transform_shop_simplify_site,
     shop_simplify_site_stats,
+    shop_simplify_group_natures,
     _SHOP_SIMPLIFY_NATURE_TOP80_COLUMN,
     _SHOP_SIMPLIFY_TOP80_YES,
     _SHOP_SIMPLIFY_TOP80_NO,
@@ -1936,6 +1937,146 @@ def test_group_mode_summary_and_guide_list_shops():
         for i in range(1, wb["說明"].max_row + 1)
     )
     assert "指定店舖群組模式" in guide_text
+
+
+def _mixed_nature_group_rows():
+    """群組 HA21（Tourist，新舖）＋HA47（Non Tourist，同區老舖）；同 Nature 池另有 HA20（Tourist）與 HA19（Non Tourist）。
+
+    - 群組合併池（HA21＋HA47，總量 205）：B100、A40、C35 入選，D、E 不入選；
+    - Tourist 池（HA21＋HA20）：A540 單獨即達 80%，只有 A 入選；
+    - Non Tourist 池（HA47＋HA19）：C1005 單獨即達 80%，只有 C 入選。
+    故每列按自己 Nature 判定時 HA21-A 為是、HA47-C 為是；統一以 Non Tourist 計則 HA21-A 為否、HA21-C 為是。
+    """
+    def row(sku, site, sold, nature):
+        return {
+            "SKU": sku, "Site Code": site, "Shop Nature": nature,
+            "Adj. MCH1": "01 - SKIN CARE", "Item Status": "Active", "RP Type": "RF",
+            "Sold Qty (P90D)": sold,
+            "Net Sales (M-2)": sold, "Net Sales (M-1)": 0, "Net Sales (CM - MTD)": 0,
+        }
+
+    return [
+        row("A", "HA21", 40, "Tourist"), row("C", "HA21", 30, "Tourist"),
+        row("D", "HA21", 20, "Tourist"), row("E", "HA21", 10, "Tourist"),
+        row("B", "HA47", 100, "Non Tourist"), row("C", "HA47", 5, "Non Tourist"),
+        row("A", "HA20", 500, "Tourist"),
+        row("C", "HA19", 1000, "Non Tourist"),
+    ]
+
+
+def test_group_mode_nature_basis_unifies_same_nature_flags():
+    raw, warnings = transform_shop_simplify_site(
+        _df(_mixed_nature_group_rows()), ["HA21", "HA47"], nature_basis="Non Tourist"
+    )
+    flags = _group_flags(raw, _SHOP_SIMPLIFY_NATURE_TOP80_COLUMN)
+    assert flags[("HA21", "A")] == _SHOP_SIMPLIFY_TOP80_NO
+    assert flags[("HA21", "C")] == _SHOP_SIMPLIFY_TOP80_YES
+    assert flags[("HA47", "B")] == _SHOP_SIMPLIFY_TOP80_NO
+    assert flags[("HA47", "C")] == _SHOP_SIMPLIFY_TOP80_YES
+    value_flags = _group_flags(raw, _shop_simplify_value_nature_top_column())
+    assert value_flags[("HA21", "A")] == _SHOP_SIMPLIFY_TOP80_NO
+    assert value_flags[("HA21", "C")] == _SHOP_SIMPLIFY_TOP80_YES
+    assert any("統一按所選 Shop Nature「Non Tourist」計算" in w for w in warnings)
+
+
+def test_group_mode_nature_basis_keeps_group_flags_and_default_is_per_row():
+    default, default_warnings = transform_shop_simplify_site(
+        _df(_mixed_nature_group_rows()), ["HA21", "HA47"]
+    )
+    unified, _ = transform_shop_simplify_site(
+        _df(_mixed_nature_group_rows()), ["HA21", "HA47"], nature_basis="Non Tourist"
+    )
+    qty_col = _shop_simplify_site_top80_column("HA21+HA47")
+    assert _group_flags(default, qty_col) == _group_flags(unified, qty_col)
+    assert _group_flags(default, _SHOP_SIMPLIFY_NATURE_TOP80_COLUMN)[("HA21", "A")] == _SHOP_SIMPLIFY_TOP80_YES
+    assert not any("統一按所選" in w for w in default_warnings)
+
+
+def test_group_mode_nature_basis_tourist_compares_against_tourist_pool():
+    raw, _ = transform_shop_simplify_site(
+        _df(_mixed_nature_group_rows()), ["HA21", "HA47"], nature_basis="Tourist"
+    )
+    flags = _group_flags(raw, _SHOP_SIMPLIFY_NATURE_TOP80_COLUMN)
+    assert flags[("HA21", "A")] == _SHOP_SIMPLIFY_TOP80_YES
+    assert flags[("HA21", "C")] == _SHOP_SIMPLIFY_TOP80_NO
+    assert flags[("HA47", "C")] == _SHOP_SIMPLIFY_TOP80_NO
+    assert flags[("HA47", "B")] == _SHOP_SIMPLIFY_TOP80_NO
+
+
+def test_group_mode_nature_basis_compare_column_uses_unified_pool():
+    raw, _ = transform_shop_simplify_site(
+        _df(_mixed_nature_group_rows()), ["HA21", "HA47"], nature_basis="Non Tourist"
+    )
+    compare = _group_flags(raw, _shop_simplify_compare_column("HA21+HA47"))
+    assert compare[("HA21", "A")] == _SHOP_SIMPLIFY_COMPARE_SHOP_ONLY
+    assert compare[("HA21", "C")] == _SHOP_SIMPLIFY_COMPARE_BOTH
+    assert compare[("HA21", "E")] == _SHOP_SIMPLIFY_COMPARE_NEITHER
+    assert compare[("HA47", "B")] == _SHOP_SIMPLIFY_COMPARE_SHOP_ONLY
+
+
+def test_group_mode_nature_basis_judges_blank_nature_rows():
+    rows = _mixed_nature_group_rows() + [
+        {"SKU": "Z", "Site Code": "HA47", "Shop Nature": "", "Sold Qty (P90D)": 1,
+         "Net Sales (M-2)": 1, "Net Sales (M-1)": 0, "Net Sales (CM - MTD)": 0},
+    ]
+    default, _ = transform_shop_simplify_site(_df(rows), ["HA21", "HA47"])
+    unified, _ = transform_shop_simplify_site(_df(rows), ["HA21", "HA47"], nature_basis="Non Tourist")
+    assert _group_flags(default, _SHOP_SIMPLIFY_NATURE_TOP80_COLUMN)[("HA47", "Z")] == ""
+    assert _group_flags(unified, _SHOP_SIMPLIFY_NATURE_TOP80_COLUMN)[("HA47", "Z")] == _SHOP_SIMPLIFY_TOP80_NO
+
+
+def test_group_mode_nature_basis_not_in_group_raises():
+    with pytest.raises(ValueError, match="Mix"):
+        transform_shop_simplify_site(
+            _df(_mixed_nature_group_rows()), ["HA21", "HA47"], nature_basis="Mix"
+        )
+
+
+def test_group_natures_lists_mixed_natures_in_order():
+    df = _df(_mixed_nature_group_rows())
+    assert shop_simplify_group_natures(df, ["HA47", "ha21"]) == ["Tourist", "Non Tourist"]
+    assert shop_simplify_group_natures(df, ["HA21"]) == ["Tourist"]
+    assert shop_simplify_group_natures(df, ["HA99"]) == []
+    extra = _df([
+        {"SKU": "A", "Site Code": "HA47", "Shop Nature": "Other"},
+        {"SKU": "B", "Site Code": "HA47", "Shop Nature": " "},
+        {"SKU": "C", "Site Code": "HA47", "Shop Nature": "Mix"},
+    ])
+    assert shop_simplify_group_natures(extra, ["HA47"]) == ["Mix", "Other"]
+
+
+def test_group_natures_ignores_footer_and_marketing_rows():
+    """候選清單與計算所見一致：合計／註腳列與 117 - Marketing 列剔除後不計入 Nature。"""
+    rows = [
+        {"SKU": "A", "Site Code": "HA21", "Shop Nature": "Tourist", "Buyer": "127 - Grace Wong"},
+        {"SKU": "B", "Site Code": "HA47", "Shop Nature": "Non Tourist", "Buyer": "127 - Grace Wong"},
+        {"SKU": "C", "Site Code": "HA47", "Shop Nature": "Mix", "Buyer": "Total"},
+        {"SKU": "D", "Site Code": "HA21", "Shop Nature": "Mix", "Buyer": "117 - Marketing"},
+    ]
+    assert shop_simplify_group_natures(_df(rows), ["HA21", "HA47"]) == ["Tourist", "Non Tourist"]
+
+
+def test_group_mode_stats_and_excel_record_nature_basis():
+    raw, _ = transform_shop_simplify_site(
+        _df(_mixed_nature_group_rows()), ["HA21", "HA47"], nature_basis="Non Tourist"
+    )
+    stats = shop_simplify_site_stats(raw, ["HA21", "HA47"], nature_basis="Non Tourist")
+    assert stats["nature_basis"] == "Non Tourist"
+    assert stats["nature_top80"] == 2
+    default_raw, _ = transform_shop_simplify_site(_df(_mixed_nature_group_rows()), ["HA21", "HA47"])
+    assert shop_simplify_site_stats(default_raw, ["HA21", "HA47"])["nature_basis"] == ""
+
+    wb = load_workbook(BytesIO(generate_excel_shop_simplify(
+        raw, site_view=True, nature_basis="Non Tourist"
+    ).getvalue()))
+    assert "同 Shop Nature 統一以「Non Tourist」計" in wb["Summary"]["A2"].value
+    guide_text = "\n".join(
+        str(wb["說明"].cell(row=i, column=2).value or "")
+        for i in range(1, wb["說明"].max_row + 1)
+    )
+    assert "同 Shop Nature 統一以「Non Tourist」計" in guide_text
+    wb_default = load_workbook(BytesIO(generate_excel_shop_simplify(default_raw, site_view=True).getvalue()))
+    assert "統一以" not in wb_default["Summary"]["A2"].value
 
 
 # ──────────────────────────────────────────────────────────────────────────────
