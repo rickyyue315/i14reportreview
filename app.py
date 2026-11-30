@@ -1,6 +1,6 @@
 import streamlit as st
 
-# 1. 設置網頁基本資訊（多頁架構：本檔為導航入口，所有頁面共用頁面設定與 CSS）
+# 1. 設定網頁基本資訊（多頁架構：本檔為導航入口，所有頁面共用頁面設定與 CSS）
 st.set_page_config(
     page_title="I14 報表轉換與分析系統",
     page_icon="📊",

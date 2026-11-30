@@ -1,5 +1,21 @@
 # 版本記錄
 
+## v1.118.1 (2026-11-30)
+
+全系統用語檢視：清除簡體字及非香港書面語，只改顯示文字、註釋與文件；計算邏輯、欄名、工作表名與資料契約完全不變。
+
+### 用語
+
+- 簡體字：`views/analyzer_page.py` 一處（「貨」誤作簡體）、`VERSION.md` 三處、`tests/test_v106_fixes.py` 一處，全部改回繁體
+- 大陸用語：控件→控制項、運行→運作、代碼→程式碼、窗口（時間區間）→日內、報錯→顯示錯誤、分類代碼→分類代號、設置→設定、揪出→找出
+- 粵語／台灣用語：裡→裏、函式→函數、嘅→的、幾多／係／唔→多少／是／不；「每隻 SKU」→「每個 SKU」
+- 重新生成 `assets/safety_logic_guide.png`（圖中「高到幾多」→「高到多少」）
+- 保留：`VERSION.md` 舊記錄、`tests/` 註釋、Excel 固定欄名「低存貨SKU隻數」等資料契約
+
+### 驗證
+
+- `py -m pytest tests` → 1940 passed、4 skipped
+
 ## v1.118.0 (2026-11-30)
 
 多店舖群組「整合為每個 SKU 一列」改為**店舖資料取主打店舖**：不再就各店數字取平均；`Sold Qty (P90D)`、`Shop Stock Qty (CM)`、`Adj. Safety Stock`、`過去90日有無賣過`、`過去90日有無存貨`、Net Sales、D001、Turnday 等一律用主打店舖的數字，並新增 **`資料來源店舖`** 欄清楚註明每列實際採用的店舖。
@@ -411,7 +427,7 @@ Buyer 為 `123 - Cara Tsoi` 且 `RP Type`＝`ND` 的 SKU，`SCT建議` 不再自
 
 ## v1.109.9 (2026-11-24)
 
-`Summary` 的 SCT建議 統計由一個區塊擴為三個，並以顏色標註建議等級：新增「SCT建議 × Item Status」與「SCT建議 × RP Type」兩個交叉區塊，直接看出每個 MCH1 內首選RF／次選RF／建議RF／留空各有幾多 Active、幾多停售、幾多 RF／ND。
+`Summary` 的 SCT建議 統計由一個區塊擴為三個，並以顏色標註建議等級：新增「SCT建議 × Item Status」與「SCT建議 × RP Type」兩個交叉區塊，直接看出每個 MCH1 內首選RF／次選RF／建議RF／留空各有多少 Active、多少停售、多少 RF／ND。
 
 ### Summary 新增
 
@@ -660,7 +676,7 @@ Buyer 為 `123 - Cara Tsoi` 且 `RP Type`＝`ND` 的 SKU，`SCT建議` 不再自
 
 ## v1.108.3 (2026-11-23)
 
-`Summary` 在原本的「× Item Status」之後新增交叉區塊 **「計數 - SKU：Item Status × RP Type」**：每個 Item Status 再分 RF／ND（有 RF／ND 以外的值時另加「其他」），一眼看出「Active 之中幾多係 ND」、「Discontinued 之中幾多仍係 RF」這類組合。其餘區塊、`Export`、欄名與計算結果完全不變。
+`Summary` 在原本的「× Item Status」之後新增交叉區塊 **「計數 - SKU：Item Status × RP Type」**：每個 Item Status 再分 RF／ND（有 RF／ND 以外的值時另加「其他」），一眼看出「Active 之中多少是 ND」、「Discontinued 之中多少仍是 RF」這類組合。其餘區塊、`Export`、欄名與計算結果完全不變。
 
 ### 交叉區塊
 
@@ -743,7 +759,7 @@ Buyer 為 `123 - Cara Tsoi` 且 `RP Type`＝`ND` 的 SKU，`SCT建議` 不再自
 
 ## v1.108.0 (2026-11-18)
 
-`Summary` 由單一「Adj. MCH1 × Item Status」擴為**多區塊分類統計**：同一張表向下依次加「× RP Type」、「× 四個 Top N% 判定欄」（店舖件數／同Nature件數／店舖金額／同Nature金額）與「RF／ND × 店舖 Top（件數）」四象限，一眼看出每個中類有幾多 RF／ND、幾多屬 Top，以及「ND 且非 Top」這類精簡候選的數量。原有 Item Status 區塊位置與數值完全不變。
+`Summary` 由單一「Adj. MCH1 × Item Status」擴為**多區塊分類統計**：同一張表向下依次加「× RP Type」、「× 四個 Top N% 判定欄」（店舖件數／同Nature件數／店舖金額／同Nature金額）與「RF／ND × 店舖 Top（件數）」四象限，一眼看出每個中類有多少 RF／ND、多少屬 Top，以及「ND 且非 Top」這類精簡候選的數量。原有 Item Status 區塊位置與數值完全不變。
 
 ### Summary 新增區塊
 
@@ -902,7 +918,7 @@ Safety Stock Review 周轉天數基準的分母修正（新品上市不足 90 �
   - 修正前：`Sold Qty (P90D)` 是近 90 日累計，新品上市 3 日時仍除以 90，日均銷量被低估約 30 倍，令 `Safety 周轉所需量` 全表撞 3 件保底（實例：430 列全部 = 3，建議值只有 3／0 兩種取值；整體覆蓋由 28.6 日塌至 3.9 日）
   - 修正後：按實際可售日數換算日均，賣得快的店舖不再與零銷店同得 3 件
   - 新增 `sold_days_floor` 參數（預設 3；設 14 為額外假設上市初期銷量回落的保守口徑，設 1 即完全按實際日數），可經 `transform_combined` 逐次覆寫；`_add_combined_recommendation_columns` 同步接受
-  - 新增 `_sold_days_denominator` 輔助函式與 `_SSR_SOLD_DAYS_MAX`／`_SSR_SOLD_DAYS_FLOOR_DEFAULT` 常數
+  - 新增 `_sold_days_denominator` 輔助函數與 `_SSR_SOLD_DAYS_MAX`／`_SSR_SOLD_DAYS_FLOOR_DEFAULT` 常數
 - 說明（首頁導讀）「Safety 基準天數」「Safety 周轉所需量」兩段文字同步改為新公式；README 安全庫存審查章節補上分母修正理由
 - 新增 5 項回歸測試（`tests/test_safety_turnday.py`）：輔助函式日數換算（含未來上市日、缺值）、新品按實際日數、`sold_days_floor=1`、`sold_days_floor=14` 保守口徑、舊品維持 90
 
@@ -1592,7 +1608,7 @@ Safety Stock 月度變化分析的 RF→ND SKU數／ND→RF SKU數 統計改為�
 
 - **樞紐（三表）** — 原表尾兩欄（整段期間合計）改為兩個分月份區塊（RF→ND SKU數／ND→RF SKU數，各含項目＋各月＋全部合計，結構同指標區塊）：各月為該月發生轉變的不重複 SKU 數（按轉變的「本月」歸月），全部合計為整個期間不重複 SKU 數（非各月相加——同一 SKU 可在不同月份多次轉變）；僅列於每月合計段，月環比%／月環比兩段留白
 - **By Shop** — 表尾兩欄由「整個期間（各月重複）」改為當月統計（該店當月發生轉變的不重複 SKU 數）
-- **寫表** — Excel 寫表改以六個區塊輸出（RP 區塊於環比段寫空白保留邊框）；欄寬函式改按區塊數計算（未额外調整寬度）
+- **寫表** — Excel 寫表改以六個區塊輸出（RP 區塊於環比段寫空白保留邊框）；欄寬函式改按區塊數計算（未額外調整寬度）
 - **介面與文件** — Streamlit 分頁說明、說明頁導讀、使用說明頁、README 同步
 - **測試** — 分月份統計測試改寫（各月計數、全部合計不重複口徑、By Shop 當月值）；樞紐 14 項目與 Excel 版面斷言同步；全量 532 項通過；HA19 樣本程式化核對（01 - Local：RF→ND 分月份 0／290／37／30／63＝全部合計 417；總計 1,195）
 - Change: `version.py` → 1.72.0
@@ -2125,7 +2141,7 @@ Safety Stock x NetStock Review 新增「ND 優先轉出」開關（預設關閉�
 - New: 結果頁參數區新增「🥇 ND 優先轉出」核選（預設關閉，key `hy_nd_priority`）＋開啟時的 caption 說明六段順序與「正常一店×一SKU 資料下池級合計不變、Safety Review 與建議調整量不變」；`build_hybrid_params()` 新增末位 `nd_priority` 參數並寫入快照，`hybrid_params_changed()` 舊快照補齊由只補 `ref_date` 改為同時補 `nd_priority`（避免 session 內誤報過期）
 - Change（**設計要點**）: 因 `donor_mask` 只取決於「可轉出貨量 > 0」（轉出量恆 ≤ 可轉出量），轉出列母體與分配順序無關——本開關只改變 `轉出量`／`調貨來源`／`事件類型`／`調貨後庫存`／`調貨後 TurnDay`（含同OM變體）與店舖問題表的涉及來源店舖計數，**`Safety Review`、`建議 Safety 設定值`、`Safety 建議調整量`、①②③④ 統計與交叉表逐列不變**；各 Nature 轉出合計與調入總量在正常一店×一SKU 一列的資料下不變（若同一 Site Code 同時出現在需求與來源端——「Site Code × SKU」重複列異常，系統會列 warning——自我調貨守衛會令池內取用順序影響合計與缺口）
 - Change: Stock Checking、Safety Stock Review 與 Overstock Review 輸出零變動（Stock Checking 的分配迴圈為獨立實作，且其輸入契約不要求 `RP Type`，本輪不加開關）；ND 庫存仍計入 Shop Nature 池的加總 TurnDay（有貨可調／存貨偏重判定維持現行口徑）
-- Update: 新增 `tests/test_hybrid_mode.py` 第 20 節 ND 優先轉出測試 ×14（關閉＝現行契約、池內 ND 先、不跨池搶 ND、Safety 欄與池級合計不变、事件標籤與調貨後庫存變動、缺 RP Type 欄退化、正規化 ND 列入優先、rp 維度適用、指標卡第 5 排、Excel 版面第 19／23 列、`_hybrid_allocate_transfers` 池內與 Tourist 池單元測試）；`tests/test_analyzer_helpers.py` 新增 `nd_priority` 快照與舊向後相容測試 ×1；共 277 項測試通過；README／使用說明頁／結果頁 caption 同步
+- Update: 新增 `tests/test_hybrid_mode.py` 第 20 節 ND 優先轉出測試 ×14（關閉＝現行契約、池內 ND 先、不跨池搶 ND、Safety 欄與池級合計不變、事件標籤與調貨後庫存變動、缺 RP Type 欄退化、正規化 ND 列入優先、rp 維度適用、指標卡第 5 排、Excel 版面第 19／23 列、`_hybrid_allocate_transfers` 池內與 Tourist 池單元測試）；`tests/test_analyzer_helpers.py` 新增 `nd_priority` 快照與舊向後相容測試 ×1；共 277 項測試通過；README／使用說明頁／結果頁 caption 同步
 
 ## v1.29.0 (2026-09-07)
 
@@ -2333,7 +2349,7 @@ Safety Stock x NetStock Review：**Safety 設定不再跟隨存貨（調貨）�
 
 - Fix: 調貨分配自我調貨防護 — 來源店與需求店同為一店（Site Code 相同）時一律排除（`_hybrid_allocate_transfers` 與 Stock Checking 分配迴圈）；過去輸入檔若同一店×同一 SKU 出現重複列且 Shop Nature 不一致（如一行 Tourist、一行 Non Tourist），該店會同時成為調入方與調出方，甚至出現「調貨來源＝自己店舖」的自我調貨
 - New: 調貨模式輸入一致性檢核（`_transfer_input_consistency_warnings()`，調貨診斷與 Stock Checking 共用，只列 warning 不拒絕）— ①「Site Code × SKU」重複列（組數與列數，正常輸入應為一店×一SKU一列）；②同一店舖的 Shop Nature 在不同列之間不一致（列出店號，最多 5 間）
-- Update: tests/test_hybrid_mode.py 新增重複列與自我調貨回歸測試 ×3（warning 檢核、同 Nature 重複不误報 Nature 不一致、店級同時調入+調出＝0／調貨來源不含自己店號／守恆）；test_stock_checking.py 新增 ×2；共 154 項測試通過
+- Update: tests/test_hybrid_mode.py 新增重複列與自我調貨回歸測試 ×3（warning 檢核、同 Nature 重複不誤報 Nature 不一致、店級同時調入+調出＝0／調貨來源不含自己店號／守恆）；test_stock_checking.py 新增 ×2；共 154 項測試通過
 - Update: 真實來源檔實測 — 正常輸入（22,732 列）修復前後調入／轉出合計完全相同（不限OM 9,433／同OM 4,784），新檢核無誤報；異常輸入合成案例（同店 Tourist＋Non Tourist 衝突列）修復後同店來源被排除、改列缺口並出現 warning
 - Update: README／使用說明頁同步（分配規則與輸入檢核兩節）
 
@@ -2549,7 +2565,7 @@ Safety Stock x NetStock Review：**Safety 設定不再跟隨存貨（調貨）�
 
 - New: 簡化版 Dashboard 新增有賣VS有貨指標 — CM <50% / <30% SKU 數卡 + CM 完全無貨 SKU 卡 + 三期（M-2/M-1/CM）比率區間分佈表（Excel + Streamlit）
 - New: `_build_sell_through_band_summary()` in transformer.py — 有賣VS有貨比率區間分佈表（<30%/30-50%/50-70%/≥70%/無貨，三期並排）
-- Fix: New sheet `Low 有賣VS有貨 (CM<50%)` 標記口徑 — 無貨 SKU（有貨店舖=0）唔再當 0% 標 Y，只標有貨且比率<50%（實測 21Jul 數據 Y 由 692 → 651）
+- Fix: New sheet `Low 有賣VS有貨 (CM<50%)` 標記口徑 — 無貨 SKU（有貨店舖=0）不再當 0% 標 Y，只標有貨且比率<50%（實測 21Jul 數據 Y 由 692 → 651）
 - Update: 簡化版 Excel + Streamlit Dashboard row3 擴充為 4 卡（低存貨 SKU 總數／<50%／<30%／完全無貨），Item Class 分類表下移
 - Update: `generate_excel_stock_impact_simplified()` 新增 `sku_soh_summary` 參數，避免重複 enrich
 - Update: `_write_stock_impact_dashboard_simplified()` 新增 `sku_soh_summary` 參數；分佈表放 row 15，Item Class 表移至分佈表之後

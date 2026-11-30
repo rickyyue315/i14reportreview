@@ -49,7 +49,7 @@ CARRY_P90D0_STATUS = "Overstock (P90D 0 Sales)"
 
 
 def _build_site_to_name(df: pd.DataFrame) -> dict:
-    """建立 Site Code → Shop Name 查找表（供 Carry SKU / NDRF 相關函式共用）。"""
+    """建立 Site Code → Shop Name 查找表（供 Carry SKU / NDRF 相關函數共用）。"""
     site_to_name = {}
     if "Item_Shop" in df.columns:
         site_code = df["Site Code"].fillna("").astype(str).str.strip()
@@ -313,7 +313,7 @@ def transform_carry(
 
     raw = df.copy()
 
-    # 建立 site_to_name 一次，供所有 carry 分析函式共用
+    # 建立 site_to_name 一次，供所有 carry 分析函數共用
     _carry_site_to_name = _build_site_to_name(df)
 
     # 平行化：同時計算 pivot（Adj. MCH1 + Adj. SST）與 dashboard

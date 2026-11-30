@@ -1679,7 +1679,7 @@ def transform_hybrid(
 
     # ── 90 日 0 零售「真坐貨」準則（全數可轉出的前提；對齊指引規則三除外條款與 v1.93.0）──
     # 四個銷售期皆 ≤ 0；Shop Stock Qty (LM)／(LLM) 欄存在時另須 > 0（M-2／M-1 無貨＝
-    # 期間剛調入／派貨，90 日窗口內非全程有貨，不算真坐貨）；Launch Date 欄存在時
+    # 期間剛調入／派貨，90 日內非全程有貨，不算真坐貨）；Launch Date 欄存在時
     # 排除 90 天內新品（銷售尚未起步，指引規則三除外條款）。
     # 欄不存在時視為準則成立（舊檔行為不變，與 _hybrid_p90d_zero_sales_mask 同一口徑）。
     _ref_date = _normalize_ref_date(ref_date)

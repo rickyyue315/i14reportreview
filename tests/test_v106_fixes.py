@@ -2,7 +2,7 @@
 """v1.106.0 邏輯修復回歸測試。
 
 涵蓋：
-- OOS Review：新品保底 3 件（漏 import 修复）、舊品零銷量不保底、
+- OOS Review：新品保底 3 件（漏 import 修復）、舊品零銷量不保底、
   Shop Nature 帶空格仍按正確倍率、Projected Monthly 負值下限 0。
 - Safety Stock Review：Overstock Cap (X) 保底與 Y 同一準則（舊品零銷量 X=0）、
   Shop Nature 帶空格套正確天數。

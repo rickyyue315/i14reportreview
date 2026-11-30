@@ -156,7 +156,7 @@ T(0.066, _y3 + 0.078, "上限 X0（Overstock Cap）", size=10.8, color=ORANGE, w
 T(0.066, _y3 + 0.052, "X0 = floor（P90D 月均 × Overstock Rate）", size=10.4, color=INK, weight="bold")
 T(0.066, _y3 + 0.024,
   "預設 Tourist 30%／Mix 40%／Non Tourist 50%，即 9–15 日銷售量。\n"
-  "用途：限制設定可以高到幾多。", size=8.6, color=SUB)
+  "用途：限制設定可以高到多少。", size=8.6, color=SUB)
 
 box(0.510, _y3, 0.440, _h3, GREEN_BG)
 T(0.526, _y3 + 0.078, "底線 Y（OOS Floor）", size=10.8, color=GREEN, weight="bold")

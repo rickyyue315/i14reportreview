@@ -55,15 +55,15 @@ docker run -p 8080:8080 i14-report-review
 
 專案已預設 `Dockerfile`，任何支援 Docker 的平台（或 Streamlit Cloud 直連 GitHub 倉庫）皆可直接部署。
 
-**容器部署機制**：倉庫根目錄有 `Dockerfile` 時，平台會自動以 Docker 構建；`requirements.txt` 已固定版本（`==`），確保每次構建可重現、提升快取命中率。
+**容器部署機制**：倉庫根目錄有 `Dockerfile` 時，平台會自動以 Docker 建構；`requirements.txt` 已固定版本（`==`），確保每次建構可重現、提升快取命中率。
 
-**運行優化（已內建）**：
+**運作效能優化（已內建）**：
 
 | 項目 | 設定 | 說明 |
 |------|------|------|
 | PORT 綁定 | `--server.port=${PORT:-8080}` | 自動配合平台注入的 PORT，未注入時用 8080，監聽 0.0.0.0 |
 | 健康檢查 | `/_stcore/health` | Docker HEALTHCHECK 以 Python 內建模組檢查（無需 curl，映像更小） |
-| 檔案監視 | `--server.fileWatcherType=none` | 生產環境關閉代碼監視，節省記憶體與 CPU |
+| 檔案監視 | `--server.fileWatcherType=none` | 生產環境關閉程式碼監視，節省記憶體與 CPU |
 | WebSocket 壓縮 | `--server.enableWebsocketCompression=false` | 大數據表傳輸時降低 CPU 負擔 |
 | 遙測 | `--browser.gatherUsageStats=false` | 停用對外統計請求，加快載入 |
 | 日誌 | `PYTHONUNBUFFERED=1` | 即時輸出到容器日誌 |
@@ -76,7 +76,7 @@ docker run -p 8080:8080 i14-report-review
 | 約 80 萬行（約 200–220MB） | 約 1.6–1.8GB | 約 2.3–2.6GB | 8GB（2–3 人同時使用） |
 
 - 同一時間 **N 人**各自處理大檔，記憶體約需 **N × 峰值**：80 萬行級 2 人同時執行約 5GB，記憶體不足會令容器被 OOM 重啟。
-- 每次點擊任何控件都會重跑整頁；已解析的 DataFrame 存在 session 內不會重讀（`count_valid_source_rows` 已按檔案快取），但大檔互動仍比小檔慢。
+- 每次點按任何控制項都會重跑整頁；已解析的 DataFrame 存在 session 內不會重讀（`count_valid_source_rows` 已按檔案快取），但大檔互動仍比小檔慢。
 - 表格預覽一律只送 `head(200)` 給前端；整份 80 萬行直接 `st.dataframe` 會額外產生約 480MB Arrow 資料，故不做全表預覽。
 - 上傳上限 300MB、`server.maxMessageSize` 亦放寬至 300MB（下載大檔 Excel 用）。
 - 用完請按側欄頂端（品牌卡下方）「🧹 釋放記憶體」，清除 session 與 `st.cache_data` 快取並把頁面還給 OS；該卡片同時顯示目前行程的 Memory Usage（Linux／容器），方便監察。若服務無故重啟，通常是 OOM（記憶體不足）。
@@ -199,7 +199,7 @@ Safety Stock 月度變化分析額外必要欄位（缺少時停止並提示）�
 6. **New SKU 保護** — Launch Date 距今 90 天內的列排除「P90D 0 Sales → Safety=0/ND」override，改走正常基準計算，並在「Recommendation of new Safety Qty / ND」標記 New SKU (3 Month)（Launch Date 缺失或無法解析時視為非新品）
 7. **計算模式** — 「只可增加」：全表只有增加或保持原有 Safety，且 RP Type＝ND 的列一律不作上調（ND＝不執行自動補貨，Safety 不能 > 0 件，建議值維持現有設定），ND / P90D 0 Sales 的歸零+ND 退場建議不套用（ND 欄僅保留 New SKU 標記）；「可加可減」：允許減少並套用退場建議（ND 列 → 0；P90D 0 Sales 舊品 → ND 建議，並依 Adj. MCH1／Adj. SST 的所屬分類加註後綴：`ND(Adj. SST 分類)`、Private Label 系為 `ND(Private Label)`、兩者皆是則 `ND(Private Label - Adj. SST 分類)`）
 
-8. **指定總量分配（Target Safety，選用）** — 公司強制大幅加減 Safety 時（例如配合大堆頭陳列、推廣期），可**上載 Target 清單**（每隻 SKU 一列：Brand／SKU／SKU Desc／Vendor MC／Buyer／現時Safety／「我想輸入的Safety Qty」，只有 SKU 與數量為必要）或在表格填寫（表格會自動帶入來源檔每個 SKU 的 Brand／SKU Desc／Vendor MC／Buyer／現時Safety Qty，只需填 Target；來源檔尾部的 Total／Applied filters 列會自動略過），指定該 SKU 的**全線 Safety 合計件數**，由系統分配到每間 RF 店：各店權重 = 50% ×（該店 Sold Qty (P90D) ÷ 同 SKU 合計）＋ 50% ×（該店現有 Safety ÷ 同 SKU 合計），再按指定總量以**最大餘數法**分配整數件，分配總和恆等於指定值（與調貨段 R7 同一取整準則；某一半合計為 0 時該半不參與，兩半皆為 0 時退回均分）。**只覆寫被指定的 SKU**，其餘 SKU 一律按上方計算基準計算，兩者可同時使用；RP Type＝ND 的店舖不參與（Safety 必須為 0）。分配值直接取代該 SKU 的建議值，不受 Overstock Cap／OOS Floor 限制，亦不受「只可增加」限制（否則指定值永遠達不到），逐店落差寫入 RAW 的「Target 分配提示」（超出庫存上限／低於缺貨底線）；RAW 另附「Target Safety (全線合計)」與「Safety 分配佔比」兩欄，SUMMARY 區塊 ④ 逐 SKU 對帳（Target／已分配／差額／參與店舖數／超上限與低於底線店數）。此類 Safety 屬臨時性質，陳列期完結後需自行調回，否則下一次 Review 會計出「需減少」。上載範本見 `Target Safety 清單範本_20261124.xlsx`（`Target` 頁 7 欄、`填寫說明` 頁）。
+8. **指定總量分配（Target Safety，選用）** — 公司強制大幅加減 Safety 時（例如配合大堆頭陳列、推廣期），可**上載 Target 清單**（每個 SKU 一列：Brand／SKU／SKU Desc／Vendor MC／Buyer／現時Safety／「我想輸入的Safety Qty」，只有 SKU 與數量為必要）或在表格填寫（表格會自動帶入來源檔每個 SKU 的 Brand／SKU Desc／Vendor MC／Buyer／現時Safety Qty，只需填 Target；來源檔尾部的 Total／Applied filters 列會自動略過），指定該 SKU 的**全線 Safety 合計件數**，由系統分配到每間 RF 店：各店權重 = 50% ×（該店 Sold Qty (P90D) ÷ 同 SKU 合計）＋ 50% ×（該店現有 Safety ÷ 同 SKU 合計），再按指定總量以**最大餘數法**分配整數件，分配總和恆等於指定值（與調貨段 R7 同一取整準則；某一半合計為 0 時該半不參與，兩半皆為 0 時退回均分）。**只覆寫被指定的 SKU**，其餘 SKU 一律按上方計算基準計算，兩者可同時使用；RP Type＝ND 的店舖不參與（Safety 必須為 0）。分配值直接取代該 SKU 的建議值，不受 Overstock Cap／OOS Floor 限制，亦不受「只可增加」限制（否則指定值永遠達不到），逐店落差寫入 RAW 的「Target 分配提示」（超出庫存上限／低於缺貨底線）；RAW 另附「Target Safety (全線合計)」與「Safety 分配佔比」兩欄，SUMMARY 區塊 ④ 逐 SKU 對帳（Target／已分配／差額／參與店舖數／超上限與低於底線店數）。此類 Safety 屬臨時性質，陳列期完結後需自行調回，否則下一次 Review 會計出「需減少」。上載範本見 `Target Safety 清單範本_20261124.xlsx`（`Target` 頁 7 欄、`填寫說明` 頁）。
 
 品項分為 Overstock / OOS / Balanced (Safety Adjusted) 三類，標示調整原因。
 輸出包含 **說明（首頁導讀：Review 邏輯＋本次執行參數＋工作表導讀，開啟 Excel 時預設顯示本頁）**、RAW、Shop Stock Status、By Shop、店舖問題 SKU（每間店舖需行動列：Safety 需增加／減少、ND 退場，問題＋建議方法（調整量以「增加／減少 X 件」標明方向；附建議值周轉日數，受最低 3 件保底影響時加註保底原因）；表末另附「銷量帶」「銷量存貨分類」兩欄）、SUMMARY、Safety Stock 數據分析摘要共 **7 個工作表**。

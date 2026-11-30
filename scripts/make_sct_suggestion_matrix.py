@@ -224,7 +224,7 @@ def build(output_dir: Path) -> Path:
         ("店舖優先", "件數－店舖 為「是」", "件數－店舖非 Top，但 金額－店舖 為「是」", "留空",
          "以本店表現為準；同 Nature 只作參考，避免被其他店拉高"),
         ("命中項數分級", "四項中命中 3 項或以上", "命中 2 項", "留空",
-         "想按「命中幾多項」分級，容忍單一維度差異"),
+         "想按「命中多少項」分級，容忍單一維度差異"),
     ]
     for offset, values in enumerate(rows, start=4):
         for col, value in enumerate(values, start=1):

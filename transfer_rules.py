@@ -84,7 +84,7 @@ class ReceiverPolicy:
     ``per_shop_target``
         每間接收店的目標件數（預設 3）。接收店數＝ceil(轉出總量 ÷ 目標件數)。
     ``target_by_category``
-        個別分類的目標件數覆寫，鍵為分類代碼前綴（預設 ``{"0302": 4}``，
+        個別分類的目標件數覆寫，鍵為分類代號前綴（預設 ``{"0302": 4}``，
         即 ``0302 - MINIATURE`` 迷你裝每間 4 件）。以 ``str.startswith`` 比對，
         依插入順序取第一個命中；無命中則用 ``per_shop_target``。
     ``cap_from`` / ``base_cap`` / ``cap_step``
@@ -496,7 +496,7 @@ def plan_allocation(
         ``"auto"``（按件數自動集中）、``None``／``"unlimited"``（全數按比例）、
         正整數（固定上限）。
     category
-        分類代碼（例如 MCH2 的 ``"0302 - MINIATURE"``），用於套用分類覆寫的目標件數。
+        分類代號（例如 MCH2 的 ``"0302 - MINIATURE"``），用於套用分類覆寫的目標件數。
     cap_days
         ``None``＝不封頂；給 14 即「每店最多補到 14 日需求」。封頂與集中可併用，
         此時保底讓位於上限，派不完的部分列 ``unallocated``。

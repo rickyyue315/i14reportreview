@@ -164,7 +164,7 @@ def transform_p90d_zero_sales(
         & (stock_lm > 0) & (stock_cm > 0)
     ).fillna(False)
 
-    # LLM 欄存在時（2026-10-26 起來源報表）另須 LLM > 0：M-2 無貨的列 90 日窗口
+    # LLM 欄存在時（2026-10-26 起來源報表）另須 LLM > 0：M-2 無貨的列 90 日內
     # 內非全程有貨，不算真坐貨；來源 Shop Stock Status 不改邏輯仍標 P90D 0 Sales，
     # 排除列數列 warning。
     llm_col = _resolve_column_name("Shop Stock Qty (LLM)", set(df.columns))

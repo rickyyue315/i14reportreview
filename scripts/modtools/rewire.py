@@ -1,7 +1,7 @@
 """rewire.py：重算全部 modes/*.py 的引用缺口，按來源分流重建 import 塊。
 
 needed = 載入 − 本地定義（含參數／賦值／推導變數） − 第三方／內建
-來源：origin map → modes.X；仍在 transformer 主體 → transformer；其他 → 報錯。
+來源：origin map → modes.X；仍在 transformer 主體 → transformer；其他 → 顯示錯誤。
 用法: python rewire.py [--check]  (--check 只報告不寫入)
 """
 import ast

@@ -491,14 +491,14 @@ def _ssr_read_target_file(data, filename=""):
     _invalid = best[_SSR_TARGET_TOTAL_COLUMN].isna() | (best[_SSR_TARGET_TOTAL_COLUMN] <= 0)
     if int(_invalid.sum()):
         warnings.append(
-            f"有 {int(_invalid.sum())} 隻 SKU 的「{_SSR_TARGET_TOTAL_COLUMN}」空白、非數值或 ≤ 0，已略過。"
+            f"有 {int(_invalid.sum())} 個 SKU 的「{_SSR_TARGET_TOTAL_COLUMN}」空白、非數值或 ≤ 0，已略過。"
         )
         best = best[~_invalid].copy()
 
     _dup = best["SKU"].duplicated(keep=False)
     if int(_dup.sum()):
         warnings.append(
-            f"有 {int(best.loc[_dup, 'SKU'].nunique())} 隻 SKU 重複出現，已以最後一筆為準。"
+            f"有 {int(best.loc[_dup, 'SKU'].nunique())} 個 SKU 重複出現，已以最後一筆為準。"
         )
         best = best.drop_duplicates(subset="SKU", keep="last")
 
@@ -2092,7 +2092,7 @@ def _write_combined_guide_sheet(ws, stats, dimension):
         _tgt_list = "、".join(f"{k}={v:,}" for k, v in list(_tgt.items())[:8])
         _tgt_txt = (
             f"（來源：{st_.get('target_safety_source') or '表格填寫'}）"
-            f"{len(_tgt)} 隻 SKU 指定全線合計（合計 {sum(_tgt.values()):,} 件）：{_tgt_list}"
+            f"{len(_tgt)} 個 SKU 指定全線合計（合計 {sum(_tgt.values()):,} 件）：{_tgt_list}"
             + ("…" if len(_tgt) > 8 else "")
             + f"；分配基準＝{_SSR_TARGET_BASIS_LABEL}，以最大餘數法取整，分配總和等於指定值；"
             "RP Type＝ND 的店舖不參與分配，未指定的 SKU 按上方基準計算。"

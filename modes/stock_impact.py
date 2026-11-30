@@ -2027,7 +2027,7 @@ def _build_sku_soh_tier_summary(raw: pd.DataFrame) -> pd.DataFrame:
     cm_stock = pd.to_numeric(result.get("Total Stock Qty (CM)", pd.Series(0, index=result.index)), errors="coerce").fillna(0)
     result["Low Stock (CM<1000)"] = np.where(cm_stock < 1000, "Y", "")
 
-    # 低有賣VS有貨率標記 — 只標有貨（有貨店舖>0）且比率<50%嘅 SKU
+    # 低有賣VS有貨率標記 — 只標有貨（有貨店舖>0）且比率<50%的 SKU
     on_hand_cm = pd.to_numeric(result.get("有貨店舖 (CM)", pd.Series(0, index=result.index)), errors="coerce").fillna(0)
     cm_ratio = pd.to_numeric(result.get("有賣VS有貨 (CM)", pd.Series(np.nan, index=result.index)), errors="coerce")
     result["Low 有賣VS有貨 (CM<50%)"] = np.where((on_hand_cm > 0) & (cm_ratio < 0.5), "Y", "")

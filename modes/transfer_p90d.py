@@ -595,7 +595,7 @@ def _zero_sales_criteria_warnings(base: pd.DataFrame, meta: dict | None = None) 
         if len(excluded):
             warnings.append(
                 f"有 {len(excluded)} 列 0 Sales 且有庫存，但 Shop Stock Qty (LM) 為 0"
-                "（上月無貨，90 日窗口內非全程有貨），已按 90 日有貨準則排除轉出。"
+                "（上月無貨，90 日內非全程有貨），已按 90 日有貨準則排除轉出。"
             )
             pool = pool[pool["_lm"] > 0]
     if meta.get("llm_col"):
@@ -603,7 +603,7 @@ def _zero_sales_criteria_warnings(base: pd.DataFrame, meta: dict | None = None) 
         if len(excluded):
             warnings.append(
                 f"有 {len(excluded)} 列 0 Sales 且有庫存，但 Shop Stock Qty (LLM) 為 0"
-                "（M-2 無貨，90 日窗口內非全程有貨），已按 90 日有貨準則排除轉出。"
+                "（M-2 無貨，90 日內非全程有貨），已按 90 日有貨準則排除轉出。"
             )
             pool = pool[pool["_llm"] > 0]
     if meta.get("launch_col"):
@@ -1215,7 +1215,7 @@ def generate_excel_p90d_transfer(
         ]
         _logic = [
             "同 SKU 的轉出總量＝所有已選轉出店舖的 0 Sales 有庫存列 Shop Stock Qty (CM) 合計，全數轉出，不設上限。",
-            "90 日有貨準則（Shop Stock Qty (LM)／(LLM) 欄存在時）：M-2／M-1 無貨的列 90 日窗口內非全程有貨（期間剛調入／派貨），不算真坐貨，排除轉出；90 天內新品（Launch Date）銷售尚未起步，亦排除轉出；欄不存在時該準則不生效。",
+            "90 日有貨準則（Shop Stock Qty (LM)／(LLM) 欄存在時）：M-2／M-1 無貨的列 90 日內非全程有貨（期間剛調入／派貨），不算真坐貨，排除轉出；90 天內新品（Launch Date）銷售尚未起步，亦排除轉出；欄不存在時該準則不生效。",
             "接收店於 RP Type 欄存在時排除 RP Type＝ND 的店舖（ND 不再補貨，調入只會形成新的積壓）；欄不存在時不檢查。",
             "只有一間接收店時，全數分配給該店；有多間接收店時，按各店 Sold Qty (P90D) 的銷售比例分配（最大餘數法取整數件），力求轉出總量全數被接收。",
             "接收店舖集中模式：「按件數自動集中」時，每個 SKU 的接收店數目按同 SKU 轉出總量決定——3 件或以下集中 1 間、4–6 件 2 間、7–9 件 3 間；10–30 件最多 5 間，31–60 件 6 間、61–90 件 7 間，之後每 30 件加 1 間（每間以 2–3 件為目標，並以件數上限封頂）。只取 Sold Qty (P90D) 最高的店舖（同銷量以 Site Code 排序）；分配時每間先保底 2 件，餘量再按這批店舖的銷售比例分配（件數不足時均分），確保不會出現只收 1 件的碎片。MCH2＝0302 - MINIATURE（迷你裝）每間以 4 件為目標，故 4 件或以下集中 1 間；MCH2 欄不存在時不套用。「集中 1–2 間／3–4 間」為固定上限，按銷售比例分配；「不限」時全數有銷售記錄的店舖按銷售比例分配。集中後未納入的店舖不會收到該 SKU 的轉貨，轉出總量仍力求全數接收。",

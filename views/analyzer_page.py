@@ -1095,7 +1095,7 @@ if uploaded_file is not None:
                 "亦不受「只可增加」限制（否則指定值永遠達不到）；逐店落差寫入 RAW 的「Target 分配提示」。"
             )
 
-            st.markdown("**方法一：上載 Target 清單（每隻 SKU 一列）**")
+            st.markdown("**方法一：上載 Target 清單（每個 SKU 一列）**")
             _ss_target_file = st.file_uploader(
                 "📄 上載 Target 清單（.xlsx／.csv）",
                 type=["xlsx", "csv"],
@@ -1121,7 +1121,7 @@ if uploaded_file is not None:
                         st.warning(_w)
                     _ss_tf_total = int(_ss_target_file_df["Target Safety (全線合計)"].sum())
                     st.caption(
-                        f"已讀取 **{len(_ss_target_file_df):,} 隻 SKU**，目標合計 **{_ss_tf_total:,} 件**；"
+                        f"已讀取 **{len(_ss_target_file_df):,} 個 SKU**，目標合計 **{_ss_tf_total:,} 件**；"
                         f"識別欄位：{'、'.join(str(c) for c in _ss_target_file_df.columns)}。"
                     )
                     st.dataframe(_ss_target_file_df.head(20), hide_index=True, width="stretch")
@@ -1155,11 +1155,11 @@ if uploaded_file is not None:
                         _ss_file_skus = list(_ss_target_file_df["SKU"].astype(str))
                         _ss_miss = sorted({s for s in _ss_file_skus if s not in _cur_skus})
                         st.caption(
-                            f"SKU 核對：**{len(_ss_file_skus) - len(_ss_miss)}／{len(_ss_file_skus)}** 隻在本次資料找到"
-                            + (f"；**{len(_ss_miss)} 隻找不到**（不會分配，見下）" if _ss_miss else "")
+                            f"SKU 核對：**{len(_ss_file_skus) - len(_ss_miss)}／{len(_ss_file_skus)}** 個在本次資料找到"
+                            + (f"；**{len(_ss_miss)} 個找不到**（不會分配，見下）" if _ss_miss else "")
                         )
                         if _ss_miss:
-                            with st.expander(f"⚠️ {len(_ss_miss)} 隻 SKU 在本次資料找不到", expanded=False):
+                            with st.expander(f"⚠️ {len(_ss_miss)} 個 SKU 在本次資料找不到", expanded=False):
                                 st.write("、".join(_ss_miss[:100]) + ("…" if len(_ss_miss) > 100 else ""))
                                 st.caption("請核對 SKU 寫法；若該 SKU 全線為 ND 或已被 Shop Nature 篩選剔除，亦會找不到。")
 
@@ -1171,17 +1171,17 @@ if uploaded_file is not None:
                             st.caption(
                                 f"現時Safety 核對：檔案合計 **{int(_ss_target_file_df[_SSR_TARGET_FILE_CURRENT_COLUMN].sum()):,} 件**、"
                                 f"本次資料合計 **{int(_cmp['本次資料合計'].sum()):,} 件**；"
-                                f"**{len(_diff)} 隻不同**"
+                                f"**{len(_diff)} 個不同**"
                                 + ("（可能來自不同快照，建議先核對）" if len(_diff) else "（一致）")
                             )
                             if len(_diff):
-                                with st.expander(f"⚠️ {len(_diff)} 隻 SKU 的現時Safety 與本次資料不同", expanded=False):
+                                with st.expander(f"⚠️ {len(_diff)} 個 SKU 的現時Safety 與本次資料不同", expanded=False):
                                     _diff_sorted = _diff.reindex(
                                         _diff["差異"].abs().sort_values(ascending=False).index
                                     )
                                     st.dataframe(_diff_sorted.head(50), hide_index=True, width="stretch")
                                     if len(_diff) > 50:
-                                        st.caption(f"（只列差異最大的 50 隻，實際 {len(_diff)} 隻）")
+                                        st.caption(f"（只列差異最大的 50 個，實際 {len(_diff)} 個）")
                     except Exception:
                         pass
                     _ss_target_file_src = "上載清單"
@@ -1206,12 +1206,12 @@ if uploaded_file is not None:
                     st.caption("來源檔沒有可用的 SKU，請直接在表格輸入。")
                 elif len(_ss_template) > 1000:
                     st.warning(
-                        f"共 {len(_ss_template):,} 隻 SKU，表格較大，載入與編輯會較慢；"
+                        f"共 {len(_ss_template):,} 個 SKU，表格較大，載入與編輯會較慢；"
                         "建議改用方法一上載清單。"
                     )
                 else:
                     st.caption(
-                        f"已自動帶入 **{len(_ss_template):,} 隻 SKU**（Brand／SKU／SKU Desc／Vendor MC／Buyer／"
+                        f"已自動帶入 **{len(_ss_template):,} 個 SKU**（Brand／SKU／SKU Desc／Vendor MC／Buyer／"
                         "現時Safety Qty）；只需在最後一欄填「Target Safety (全線合計)」。"
                     )
                 _ss_dropped = int((getattr(_ss_template, "attrs", {}) or {}).get("dropped_rows", 0) or 0)
@@ -1263,7 +1263,7 @@ if uploaded_file is not None:
             _ss_target_file_src = "表格填寫（自動帶入 SKU）"
         if _ss_target_map:
             st.caption(
-                f"已指定 **{len(_ss_target_map)} 隻 SKU**（{_ss_target_file_src}），"
+                f"已指定 **{len(_ss_target_map)} 個 SKU**（{_ss_target_file_src}），"
                 f"合計 **{sum(_ss_target_map.values()):,} 件**；其餘 SKU 按上方基準計算。"
             )
 
@@ -1707,7 +1707,7 @@ if uploaded_file is not None:
             value=False, key="hy_sales_reb",
             help="預設關閉：調貨需求判定維持現行規則（按 Nature 池加總 TurnDay）。"
                  "開啟後，同 SKU 內銷量屬高銷帶且店舖周轉日數低於缺貨線的店舖×SKU 列，"
-                 "即使所屬 Nature 池整體不缺货，也可加入調貨需求方（仍須 RP Type＝RF、"
+                 "即使所屬 Nature 池整體不缺貨，也可加入調貨需求方（仍須 RP Type＝RF、"
                  "補到 14 日需求 > 0、D001 < 門檻且同 SKU 有貨可調）；"
                  "積壓列（低銷／零銷且達積壓線與保底件數）經既有轉出判定提供來源。"
                  "單向模式需求方仍限 Tourist 列、轉出池仍限 Mix／Non Tourist（跟隨「允許雙向調貨」框架）；"
