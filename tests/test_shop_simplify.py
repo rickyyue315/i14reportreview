@@ -83,6 +83,7 @@ from transformer import (
     read_must_carry_skus,
     _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN,
     _SHOP_SIMPLIFY_MIXED_SITES_COLUMN,
+    _SHOP_SIMPLIFY_SOURCE_SITE_COLUMN,
     _shop_simplify_consolidate_sites,
     _shop_simplify_sct_series,
     _shop_simplify_sct_case_text,
@@ -3057,7 +3058,7 @@ def _consolidate_rows():
     ]
 
 
-def test_consolidate_one_row_per_sku_and_averages_numeric_columns():
+def test_consolidate_one_row_per_sku_and_uses_primary_shop_data():
     raw, warnings = transform_shop_simplify_site(
         _df(_consolidate_rows()), ["HA21", "HA47", "HA20"],
         data_date=date(2026, 11, 12), consolidate=True, primary_site="HA21",
@@ -3067,20 +3068,43 @@ def test_consolidate_one_row_per_sku_and_averages_numeric_columns():
     assert "__site" not in raw.columns and "__key" not in raw.columns
     a = raw.set_index("SKU").loc["A"]
     assert a["Site Code"] == "HA21" and a["OM"] == "OM1"
-    assert a["Sold Qty (P90D)"] == 20          # (10+20+30)/3
-    assert a["Shop Stock Qty (CM)"] == 6       # (4+6+8)/3
-    assert a["Adj. Safety Stock"] == 4         # (2+4+6)/3
-    assert a["D001 Net Stock Qty (CM)"] == 100 # 全店相同 → 平均不變
-    assert a["Net Sales (P73D)"] == 200        # (100+200+300)/3
-    assert a["Launch Date"] == 20120520        # 非數值平均，取主打店舖
+    assert a["Sold Qty (P90D)"] == 10          # 主打店舖 HA21 的數字（不是平均）
+    assert a["Shop Stock Qty (CM)"] == 4
+    assert a["Adj. Safety Stock"] == 2
+    assert a["D001 Net Stock Qty (CM)"] == 100
+    assert a["Net Sales (P73D)"] == 100
+    assert a["Launch Date"] == 20120520
+    assert a[_SHOP_SIMPLIFY_SOURCE_SITE_COLUMN] == "HA21"
     assert a[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN] == 3
     assert set(str(a[_SHOP_SIMPLIFY_MIXED_SITES_COLUMN]).split("、")) == {"HA21", "HA47", "HA20"}
     b = raw.set_index("SKU").loc["B"]
     assert b["Site Code"] == "HA47"            # 主打店舖沒有 B → 用首間有資料的店舖
+    assert b[_SHOP_SIMPLIFY_SOURCE_SITE_COLUMN] == "HA47"
     assert b[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN] == 1
     assert b["Sold Qty (P90D)"] == 5
     assert any("已整合為每個 SKU 一列" in w for w in warnings)
     assert any("1 個 SKU 在主打店舖「HA21」沒有資料列" in w for w in warnings)
+
+
+def test_consolidate_store_flags_use_primary_values():
+    """過去90日有無賣過／有無存貨等店舖層旗標取主打店舖，不取其他店的數字。"""
+    rows = [
+        {"SKU": "C", "Site Code": "HA21", "Shop Nature": "Non Tourist",
+         "Sold Qty (P90D)": 0, "Shop Stock Qty (LM)": 0, "Shop Stock Qty (CM)": 5,
+         "Net Sales (M-2)": 0, "Net Sales (M-1)": 0, "Net Sales (CM - MTD)": 0},
+        {"SKU": "C", "Site Code": "HA47", "Shop Nature": "Non Tourist",
+         "Sold Qty (P90D)": 50, "Shop Stock Qty (LM)": 0, "Shop Stock Qty (CM)": 0,
+         "Net Sales (M-2)": 500, "Net Sales (M-1)": 0, "Net Sales (CM - MTD)": 0},
+    ]
+    raw, _ = transform_shop_simplify_site(
+        _df(rows), ["HA21", "HA47"], consolidate=True, primary_site="HA21"
+    )
+    row = raw.set_index("SKU").loc["C"]
+    assert row["Sold Qty (P90D)"] == 0
+    assert row[_SHOP_SIMPLIFY_SOLD_COLUMN] == _SHOP_SIMPLIFY_SOLD_NO
+    assert row[_SHOP_SIMPLIFY_STOCK_COLUMN] == _SHOP_SIMPLIFY_STOCK_YES
+    assert row[_SHOP_SIMPLIFY_SOURCE_SITE_COLUMN] == "HA21"
+    assert row[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN] == 2
 
 
 def test_consolidate_keeps_pooled_flags_and_sct_suggestion():
@@ -3126,7 +3150,7 @@ def test_consolidate_blank_sku_rows_not_merged():
     assert any("SKU」空白，未有整合" in w for w in warnings)
 
 
-def test_consolidate_numeric_sku_not_averaged():
+def test_consolidate_numeric_sku_uses_primary_value():
     rows = [
         {"SKU": 1103775, "Site Code": "HA21", "Shop Nature": "Non Tourist",
          "Sold Qty (P90D)": 10, "Net Sales (M-2)": 10, "Net Sales (M-1)": 0,
@@ -3140,7 +3164,7 @@ def test_consolidate_numeric_sku_not_averaged():
     )
     assert len(raw) == 1
     assert str(raw.loc[0, "SKU"]) == "1103775"
-    assert raw.loc[0, "Sold Qty (P90D)"] == 15
+    assert raw.loc[0, "Sold Qty (P90D)"] == 10
 
 
 def test_consolidate_invalid_primary_falls_back_with_warning():
@@ -3214,14 +3238,18 @@ def test_consolidate_export_shows_mixed_columns():
         generate_excel_shop_simplify(raw, site_view=True, primary_site="HA21").getvalue()
     ))["Export"]
     headers = [c.value for c in ws[1]]
-    for name in (_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN, _SHOP_SIMPLIFY_MIXED_SITES_COLUMN):
+    for name in (
+        _SHOP_SIMPLIFY_SOURCE_SITE_COLUMN,
+        _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN,
+        _SHOP_SIMPLIFY_MIXED_SITES_COLUMN,
+    ):
         assert name in headers
         letter = get_column_letter(headers.index(name) + 1)
         assert not ws.column_dimensions[letter].hidden
 
 
-def test_consolidate_helper_averages_only_rows_of_the_sku():
-    """同一 SKU 只出現在兩間店時，平均以兩列計（不是所選店舖總數）。"""
+def test_consolidate_helper_uses_primary_row_and_counts_matching_rows():
+    """混合店舖數只計實際有該 SKU 的店舖；數值取主打店舖的列。"""
     frame = pd.DataFrame({
         "SKU": ["A", "A", "B"],
         "Site Code": ["HA21", "HA47", "HA21"],
@@ -3230,7 +3258,8 @@ def test_consolidate_helper_averages_only_rows_of_the_sku():
     })
     out, info = _shop_simplify_consolidate_sites(frame, "SKU", "Site Code", "HA21")
     a = out.set_index("SKU").loc["A"]
-    assert a["Sold Qty (P90D)"] == 20
+    assert a["Sold Qty (P90D)"] == 10
+    assert a[_SHOP_SIMPLIFY_SOURCE_SITE_COLUMN] == "HA21"
     assert a[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN] == 2
     assert info["rows_after"] == 2 and info["skus"] == 2
 

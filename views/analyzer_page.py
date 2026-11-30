@@ -3481,9 +3481,10 @@ if uploaded_file is not None:
                         "整合為每個 SKU 一列（同一 SKU 只回覆一次）",
                         value=True,
                         key="shopslimsite_consolidate",
-                        help="把所選店舖的同一 SKU 合併為一列：數值欄（銷量／金額／庫存／Safety 等）取各店平均；"
-                             "店舖欄（Site Code／Shop Name／OM／Shop Nature 等）用主打店舖；"
-                             "另加「混合店舖數」「混合店舖」兩欄。關閉則維持每間店一列（原本行為）。",
+                        help="把所選店舖的同一 SKU 合併為一列：除新增的「資料來源店舖」「混合店舖數」"
+                             "「混合店舖」外，其餘欄位（銷量／金額／Shop Stock／Adj. Safety Stock／"
+                             "過去90日有無賣過／有無存貨等）一律取主打店舖的資料；"
+                             "關閉則維持每間店一列（原本行為）。",
                     )
                     if _shopslimsite_consolidate:
                         _primary_options = list(_shopslimsite_sites)
@@ -3515,7 +3516,7 @@ if uploaded_file is not None:
                         else "同 Shop Nature 判定則按每列店舖自己的 Nature 計算。"
                     )
                     + (
-                        f" 已整合為每個 SKU 一列（數值為各店平均；主打店舖「{_shopslimsite_primary}」）。"
+                        f" 已整合為每個 SKU 一列（店舖資料取主打店舖「{_shopslimsite_primary}」）。"
                         if _shopslimsite_consolidate else ""
                     )
                 )
@@ -6159,7 +6160,7 @@ if uploaded_file is not None:
                 else (f"{_site_count} 間店舖 SKU 數" if _is_group else "指定店舖 SKU 數")
             )
             _sku_card_desc = f"只輸出 {_scope} 的 SKU；其他店舖不列入" + (
-                "（每 SKU 一列，數值為各店平均）" if _consolidated else ""
+                "（每 SKU 一列，店舖資料取主打店舖）" if _consolidated else ""
             )
             _render_cards([
                 (_sku_card_title, _stats.get("rows", 0), _sku_card_desc, "#3b82f6"),
@@ -6219,7 +6220,7 @@ if uploaded_file is not None:
                 + (f"Must Carry 必需RF {_must_carry_used:,} 列；" if _must_carry_used else "")
                 + (
                     f"已整合為每 SKU 一列（混合 {int(_stats.get('mixed_min', 0))}–"
-                    f"{int(_stats.get('mixed_max', 0))} 間店舖、數值平均；主打店舖 {_primary_used}）；"
+                    f"{int(_stats.get('mixed_max', 0))} 間店舖、店舖資料取主打店舖 {_primary_used}）；"
                     if _consolidated else ""
                 )
                 + "其餘欄位、Item_Shop 解析、刪除 Value 欄與三個回覆欄留空的規則與店舖精簡SKU模式相同。"

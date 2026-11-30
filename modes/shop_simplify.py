@@ -54,7 +54,7 @@ Top N% 會失真時，借用同區老舖一併做分母。欄名用自訂群組�
 未提供時以「+」串接實際店碼（如 HA21+HA47）；同 Shop Nature 判定預設按每列自己的 Shop Nature
 計算，故群組跨 Nature 亦不會混淆；群組跨多於一個 Nature 時可以 `nature_basis` 統一以某一類計
 （如 Non Tourist）。多店舖群組亦可再整合為每個 SKU 一列（`consolidate=True`、`primary_site`）：
-同一 SKU 只輸出一列，數值欄取各店平均，其餘欄位取主打店舖，並加「混合店舖數」「混合店舖」，
+同一 SKU 只輸出一列，除「資料來源店舖」「混合店舖數」「混合店舖」外，其餘欄位一律取主打店舖的資料，
 令店舖只需回覆一次。單一店舖時欄名與行為與舊版完全相同。
 
 六欄均按所選分組（介面可選 MCH2（預設中類）／MC（小類）／Adj. SST（陳列分類）），
@@ -108,6 +108,7 @@ __all__ = [
     "read_must_carry_skus",
     "_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN",
     "_SHOP_SIMPLIFY_MIXED_SITES_COLUMN",
+    "_SHOP_SIMPLIFY_SOURCE_SITE_COLUMN",
     "_shop_simplify_consolidate_sites",
     "_SHOP_SIMPLIFY_SCT_TIER_RANK",
     "_SHOP_SIMPLIFY_SCT_TIER_LABELS",
@@ -310,9 +311,10 @@ _SHOP_SIMPLIFY_SCT_MUST_CARRY = "必需RF"
 _SHOP_SIMPLIFY_SCT_MUST_CARRY_FILL = "BDD7EE"
 # Must Carry SKU List 的比對欄（主要用 SKU；找不到時接受 Adj. SKU）
 _SHOP_SIMPLIFY_MUST_CARRY_COLUMNS = ("SKU", "Adj. SKU")
-# 多店舖群組整合為每個 SKU 一列時，標示實際混合的店舖數與清單
+# 多店舖群組整合為每個 SKU 一列時，標示實際混合的店舖數、清單與資料來源店舖
 _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN = "混合店舖數"
 _SHOP_SIMPLIFY_MIXED_SITES_COLUMN = "混合店舖"
+_SHOP_SIMPLIFY_SOURCE_SITE_COLUMN = "資料來源店舖"
 _SHOP_SIMPLIFY_SCT_OPTIONS = (
     "",
     _SHOP_SIMPLIFY_SCT_PREFERRED,
@@ -642,9 +644,11 @@ def _shop_simplify_consolidate_sites(
 ) -> tuple[pd.DataFrame, dict]:
     """把多店舖群組整合為每個 SKU 一列（同一 SKU 只回覆一次）。
 
-    - 數值欄（排除 SKU 與 Launch Date）取同一 SKU 在各店的平均值；
-    - 其餘欄位取主打店舖的列；主打店舖沒有該 SKU 時，取首間有資料的店舖；
-    - 新增「混合店舖數」「混合店舖」兩欄，列出實際有該 SKU 的店舖；
+    - 除新增的「資料來源店舖」「混合店舖數」「混合店舖」外，其餘欄位一律取主打店舖的列：
+      銷量、金額、Shop Stock、Adj. Safety Stock、過去90日有無賣過／有無存貨等店舖層資料
+      都是主打店舖的數字（不取平均）；
+    - 主打店舖沒有該 SKU 時，取首間有資料的店舖，並以「資料來源店舖」標示；
+    - 「混合店舖數」「混合店舖」列出實際有該 SKU 的店舖；
     - 空白 SKU 的列不合併，每列保留（混合店舖數＝1）。
 
     回傳 (整合後 DataFrame, info)；info 含 rows_before／rows_after／skus／sites／
@@ -672,20 +676,6 @@ def _shop_simplify_consolidate_sites(
     work["__key"] = keys.to_numpy()
     work["__site"] = site_text.to_numpy()
     first = work.groupby("__key", sort=False).head(1).set_index("__key")
-    numeric_cols = [
-        col for col in df.columns
-        if col != sku_col
-        and col not in (
-            _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN, _SHOP_SIMPLIFY_MIXED_SITES_COLUMN,
-        )
-        and pd.api.types.is_numeric_dtype(df[col])
-        and not pd.api.types.is_bool_dtype(df[col])
-        and str(col).strip() != "Launch Date"
-    ]
-    means = (
-        work.groupby("__key", sort=False)[numeric_cols].mean()
-        if numeric_cols else pd.DataFrame(index=first.index)
-    )
     with_site = work[work["__site"] != ""]
     sites_per = with_site.drop_duplicates(["__key", "__site"]).groupby(
         "__key", sort=False
@@ -698,8 +688,7 @@ def _shop_simplify_consolidate_sites(
     base = first.copy()
     if not primary_rows.empty:
         base.update(primary_rows)
-    for col in numeric_cols:
-        base[col] = means[col].reindex(base.index).to_numpy()
+    base[_SHOP_SIMPLIFY_SOURCE_SITE_COLUMN] = base[site_col].fillna("").astype(str).str.strip()
     base[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN] = (
         counts_per.reindex(base.index).fillna(0).astype(int).to_numpy()
     )
@@ -709,11 +698,13 @@ def _shop_simplify_consolidate_sites(
     cols = [
         col for col in base.columns
         if col not in (
+            _SHOP_SIMPLIFY_SOURCE_SITE_COLUMN,
             _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN, _SHOP_SIMPLIFY_MIXED_SITES_COLUMN, "__site",
         )
     ]
     insert_at = cols.index("Shop Name" if "Shop Name" in cols else site_col) + 1
     cols[insert_at:insert_at] = [
+        _SHOP_SIMPLIFY_SOURCE_SITE_COLUMN,
         _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN, _SHOP_SIMPLIFY_MIXED_SITES_COLUMN,
     ]
     out = base.reset_index(drop=True)[cols]
@@ -842,6 +833,7 @@ _SHOP_SIMPLIFY_HIDDEN_COLUMNS = {
 _SHOP_SIMPLIFY_SITE_VISIBLE_COLUMNS = (
     "SKU", "Brand", "SKU Desc", "Buyer", "Adj. SST", "Vendor MC", "Adj. MCH1",
     "Item Status", "Launch Date", "Item Class", "Supply Source", "Site Code",
+    _SHOP_SIMPLIFY_SOURCE_SITE_COLUMN,
     _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN, _SHOP_SIMPLIFY_MIXED_SITES_COLUMN,
     "RP Type", "Adj. Safety Stock", "D001 Net Stock Qty (CM)", "Shop Stock Qty (CM)",
     "Sold Qty (P90D)", "Sold Qty (CM - MTD)", "Net Sales (CM - MTD)",
@@ -869,6 +861,7 @@ _SHOP_SIMPLIFY_COLUMN_WIDTHS = {
     "Item Class": 10.0,
     "Supply Source": 11.140625,
     "Site Code": 10.140625,
+    _SHOP_SIMPLIFY_SOURCE_SITE_COLUMN: 12.0,
     _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN: 10.0,
     _SHOP_SIMPLIFY_MIXED_SITES_COLUMN: 30.0,
     "Shop Name": 10.85546875,
@@ -2052,9 +2045,10 @@ def transform_shop_simplify_site(
     優先於 `sct_rules` 的情況表；未提供時行為完全不變。停售（Discontinued）與 Buyer 限制的 ND 貨品仍按
     既有規則留空／標示「需由Buyer決定」。本參數只影響 SCT建議，不影響 Top N% 判定。
 
-    `consolidate`（多店舖群組）整合為每個 SKU 一列：數值欄（排除 SKU 與 Launch Date）取各店平均，
-    其餘欄位取 `primary_site`（主打店舖）的列，並加「混合店舖數」「混合店舖」兩欄；主打店舖沒有該
-    SKU 時取首間有資料的店舖。預設 False（每間店一列）；單一店舖時不生效。
+    `consolidate`（多店舖群組）整合為每個 SKU 一列：除新增的「資料來源店舖」「混合店舖數」
+    「混合店舖」外，其餘欄位一律取 `primary_site`（主打店舖）的列（銷量、金額、Shop Stock、
+    Adj. Safety Stock、過去90日有無賣過／有無存貨等都是主打店舖的數字，不取平均）；主打店舖沒有該
+    SKU 時取首間有資料的店舖，並以「資料來源店舖」標示。預設 False（每間店一列）；單一店舖時不生效。
 
     `sct_rules` 為 SCT建議的情況表（情況鍵 → 首選RF／次選RF／建議RF／留空），
     提供時按其填寫「SCT建議」欄，未提供則維持留空（原本行為）；
@@ -2398,7 +2392,7 @@ def transform_shop_simplify_site(
             _compare_value.where(nature_known, "") if nature_available else _compare_value
         )
 
-    # 多店舖群組整合：每個 SKU 一列（數值平均、店舖欄用主打店舖），令店舖只需回覆一次；
+    # 多店舖群組整合：每個 SKU 一列（店舖資料取主打店舖），令店舖只需回覆一次；
     # 必須在 SCT建議之前整合，警告與 SCT 統計才會按輸出列數計算
     _consolidation = None
     if consolidate and len(matched_sites) > 1:
@@ -2409,7 +2403,7 @@ def transform_shop_simplify_site(
         warnings.append(
             f"已整合為每個 SKU 一列：{_consolidation['rows_before']:,} 列 → "
             f"{_consolidation['rows_after']:,} 列（{_consolidation['skus']:,} 個 SKU；"
-            f"數值為各店平均，店舖欄用主打店舖「{_primary_used}」）。"
+            f"店舖資料取主打店舖「{_primary_used}」）。"
         )
         if str(primary_site or "").strip() and str(primary_site).strip() not in matched_sites:
             warnings.append(
@@ -2814,8 +2808,8 @@ def _write_shop_simplify_summary(
             )
         _primary_text = str(primary_site or "").strip()
         overview.append(
-            "整合為每個 SKU 一列（數值為各店平均"
-            + (f"；主打店舖 {_primary_text}" if _primary_text else "")
+            "整合為每個 SKU 一列（店舖資料取主打店舖"
+            + (f" {_primary_text}" if _primary_text else "")
             + "）"
         )
     elif "Site Code" in df.columns:
@@ -3289,6 +3283,7 @@ def _write_shop_simplify_guide(
         row = paragraph(
             row,
             f"本檔已把所選店舖整合為每個 SKU 一列（混合多間店舖），每個 SKU 只需回覆一次；"
+            "除「資料來源店舖」「混合店舖數」「混合店舖」外，其餘欄位取主打店舖的資料；"
             f"「{_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN}」「{_SHOP_SIMPLIFY_MIXED_SITES_COLUMN}」"
             "兩欄列出實際有該 SKU 的店舖。",
         )
@@ -3508,10 +3503,11 @@ def _write_shop_simplify_guide(
         row = paragraph(
             row,
             f"• 整合：本檔已把所選 {_site_count or ''} 間店舖整合為每個 SKU 一列，回覆一次即可；"
-            "數值欄為各店平均，店舖欄用主打店舖"
+            "除「資料來源店舖」「混合店舖數」「混合店舖」外，其餘欄位（銷量、金額、庫存、Safety、"
+            "過去90日有無賣過／有無存貨等）一律取主打店舖"
             + (f"「{_primary_text}」" if _primary_text else "")
-            + "。「混合店舖數」「混合店舖」兩欄列出實際有該 SKU 的店舖；"
-            "主打店舖沒有該 SKU 時，會改用首間有資料的店舖作列首。",
+            + "的資料。「混合店舖數」「混合店舖」列出實際有該 SKU 的店舖；"
+            "主打店舖沒有該 SKU 時，會改用首間有資料的店舖，並以「資料來源店舖」標示。",
         )
     row += 1
 
