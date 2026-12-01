@@ -465,6 +465,81 @@ div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
     font-size: 0.9rem;
     margin-bottom: 4px;
 }
+/* ---- 使用說明頁：轉貨模式選型對照表 ---- */
+.usage-cmp-wrap {
+    overflow-x: auto;
+    margin-top: 0.5rem;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+}
+.usage-cmp {
+    width: 100%;
+    min-width: 880px;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+}
+.usage-cmp th,
+.usage-cmp td {
+    padding: 0.55rem 0.65rem;
+    border-bottom: 1px solid #eef2f7;
+    border-right: 1px solid #eef2f7;
+    vertical-align: top;
+    text-align: left;
+    line-height: 1.5;
+    color: #334155;
+}
+.usage-cmp th:last-child,
+.usage-cmp td:last-child { border-right: 0; }
+.usage-cmp tbody tr:last-child td { border-bottom: 0; }
+.usage-cmp thead th {
+    font-weight: 600;
+    font-size: 0.8rem;
+    background: #f8fafc;
+    color: #0f172a;
+}
+.usage-cmp th.cmp-push { background: #e0f2fe; color: #0369a1; }
+.usage-cmp th.cmp-pull { background: #ffedd5; color: #9a3412; }
+.usage-cmp td.cmp-dim {
+    background: #f8fafc;
+    font-weight: 600;
+    color: #0f172a;
+    white-space: nowrap;
+}
+.usage-cmp tbody tr:hover td { background: #f8fbff; }
+.usage-cmp tbody tr:hover td.cmp-dim { background: #f1f5f9; }
+.cmp-tag {
+    display: block;
+    font-size: 0.72rem;
+    font-weight: 400;
+    opacity: 0.85;
+    margin-top: 2px;
+}
+.usage-pick {
+    margin-top: 0.8rem;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    overflow: hidden;
+}
+.usage-pick-row {
+    display: flex;
+    gap: 0.9rem;
+    padding: 0.6rem 0.85rem;
+    border-bottom: 1px solid #eef2f7;
+    font-size: 0.82rem;
+    color: #334155;
+    line-height: 1.55;
+}
+.usage-pick-row:last-child { border-bottom: 0; }
+.usage-pick-row b {
+    flex: 0 0 64px;
+    color: #0f172a;
+    font-size: 0.82rem;
+}
+.usage-pick-row.warn { background: #fffbeb; }
+.usage-pick-row.warn b { color: #9a3412; }
+
 .col-badge {
     display: inline-block;
     font-family: 'JetBrains Mono', monospace;

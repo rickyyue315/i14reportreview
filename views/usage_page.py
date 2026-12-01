@@ -38,6 +38,91 @@ with st.expander("🖼️ 圖解操作流程（實際畫面擷圖）", expanded=
     st.image("assets/guide/01_mode_select_annotated.png", caption="步驟 1：於主頁面頂端選擇分析模式", width="stretch")
     st.image("assets/guide/02_upload_annotated.png", caption="步驟 2：將 By SKUxShop Excel 拖曳至上傳區域", width="stretch")
 
+# 2c. 轉貨模式選型對照（四個轉貨模式並排，方便先選型再看細則）
+st.markdown("### 🚚 轉貨模式選型對照")
+st.caption(
+    "四個轉貨模式的分工：前兩個屬「派貨型」，把來源店的貨按銷量派完；"
+    "後兩個屬「需求型」，按接收店的 Safety 缺口或容量收貨。"
+    "本表只涵蓋這四個模式，其餘模式見下方各節。"
+)
+st.markdown("""
+<div class="usage-cmp-wrap">
+<table class="usage-cmp">
+<thead>
+<tr>
+<th>項目</th>
+<th class="cmp-push">P90D 0 Sales Review（轉貨模式）<span class="cmp-tag">派貨型 · 清 0 銷售</span></th>
+<th class="cmp-push">ND SKU with Stock Review（轉貨模式）<span class="cmp-tag">派貨型 · 清 ND</span></th>
+<th class="cmp-pull">ND 清貨轉貨（同 OM）（轉貨模式）<span class="cmp-tag">需求型 · 清 ND＋補缺</span></th>
+<th class="cmp-pull">強制清貨（全 SKU）（轉貨模式）<span class="cmp-tag">需求型 · 強制清空</span></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="cmp-dim">轉出來源</td>
+<td>已選店舖、Sold Qty (P90D) ≤ 0 且有庫存；須 90 日真坐貨（LM／LLM &gt; 0）及非 90 天內新品</td>
+<td>已選店舖、RP Type＝ND 且有庫存（不看銷量）</td>
+<td>已選 ND 店舖、淨庫存 &gt; 0；可只清無銷量（D2）或全部 ND（D）；可排除 Nature、可加 RF 過剩（只在「全部 ND」）</td>
+<td>已選店舖、有庫存即可，不分 RP Type</td>
+</tr>
+<tr>
+<td class="cmp-dim">轉出量</td>
+<td>Shop Stock Qty (CM) 全數</td>
+<td>Shop Stock Qty (CM) 全數</td>
+<td>淨庫存全數；RF 過剩 = min(總 − Safety, max(總 × 50%, 2), 淨)</td>
+<td>ND 全數；RF 只出「庫存 − Safety」，Safety 留在店</td>
+</tr>
+<tr>
+<td class="cmp-dim">接收店</td>
+<td>同 SKU、Sold Qty (P90D) &gt; 0、非 ND</td>
+<td>同 SKU、RP Type＝RF、Sold Qty (P90D) &gt; 0</td>
+<td>同 SKU、同一個 OM、RF，且總庫存有 Safety 缺口（在途可計）</td>
+<td>同 SKU、RF、非清貨店，未達容量即可（不必有缺口）</td>
+</tr>
+<tr>
+<td class="cmp-dim">每店收幾多</td>
+<td>按 Sold Qty (P90D) 比例分完（最大餘數法）；可集中 1–5 間、可封 14 日</td>
+<td>同左，同一分配引擎</td>
+<td>緊急：max(Safety, 2)；潛在：補至 Safety；每來源可設不限／2 間／2 間（優化 ×1–2，可加最少 3 件）</td>
+<td>上限 max(Safety × 2, 3) 件，已收會扣減</td>
+</tr>
+<tr>
+<td class="cmp-dim">排序與 OM</td>
+<td>銷量降序；不分 OM</td>
+<td>銷量降序；不分 OM</td>
+<td>緊急 → 潛在；同級 Tourist → Mix → Non Tourist（可關）或銷量；只配同一個 OM</td>
+<td>無貨優先 → 低於 Safety → 容量內；同級銷量；同一個 OM（預設）或跨 OM</td>
+</tr>
+<tr>
+<td class="cmp-dim">清不完</td>
+<td>未分配，保留原店</td>
+<td>未分配，保留原店</td>
+<td>需求已滿，保留原店（來源剩 1 件會微調）</td>
+<td>容量已滿／無接收店，保留原店</td>
+</tr>
+<tr>
+<td class="cmp-dim">適合場景</td>
+<td>清理 90 日零銷售死貨</td>
+<td>清理 ND 庫存（仍有少量銷售亦可）</td>
+<td>清 ND 同時補同區缺貨，避免跨區</td>
+<td>退倉／換季／轉陳列，要一定清空</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="usage-pick">
+    <div class="usage-pick-row"><b>情境一</b><span>只想清掉死貨，接收店有賣就分 → P90D 0 Sales Review（轉貨模式）／ND SKU with Stock Review（轉貨模式）</span></div>
+    <div class="usage-pick-row"><b>情境二</b><span>要清 ND，但只補真正缺貨的同區店、不想跨區 → ND 清貨轉貨（同 OM）</span></div>
+    <div class="usage-pick-row"><b>情境三</b><span>退倉／換季／轉陳列，要一定清空（必要時跨區）→ 強制清貨（全 SKU）</span></div>
+    <div class="usage-pick-row warn"><b>留意</b><span>強制清貨不要求缺口，會有店收到高於 Safety；RF 來源只出 Safety 以上，要連 Safety 一齊清走須用 ND 清貨。</span></div>
+</div>
+""", unsafe_allow_html=True)
+st.caption(
+    "共通：勾選轉出店 → 可先做 MCH 篩選 → 執行；四個模式都輸出六張工作表"
+    "（說明／轉貨單／轉出店舖彙總／接收店舖彙總／SKU 轉貨彙總／MCH1 分類彙總），"
+    "ND 清貨另可加「合併轉貨單」；Site Code × SKU 重複即停止計算。"
+)
+
 # 3. 各模式說明與計算規則（每個模式一個收合區塊）
 st.markdown("### 🎯 各模式說明與核心計算規則")
 st.caption("點開任一模式，查看該模式的用途說明（🎯）與核心計算規則（⚙️）。")
