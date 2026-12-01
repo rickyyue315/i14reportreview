@@ -1,5 +1,42 @@
 # 版本記錄
 
+## v1.124.0 (2026-12-01)
+
+Safety Stock Review 新增四種計算邏輯，全部以「新增選項」形式加入（預設不選用／不勾選）：**雙基準包絡**、**服務水平統計**、**需求動能調整**、**銷量帶分級保底**。原有兩條基準（月銷倍率、周轉天數）與全部欄名、工作表、排序、數值一律不變——四項全部關閉時，輸出與 v1.123.0 逐格相同（已有回歸測試斷言）。
+
+### 計算基準：由兩選一改為四選一
+
+- **雙基準包絡（`envelope`）** — 建議值 = max(月銷倍率建議值, Safety 周轉所需量)：同一列同時滿足「不低於缺貨底線的上限推論」與「不少於 N 日周轉」。兩條口徑原本已並列計算，零新資料需求；代價是整體較保守
+- **服務水平統計（`service`）** — 建議值 = ceil(日均銷 × 基準天數 + z × σ 日均 × √基準天數)：前半為基準天數的平均需求（與周轉天數基準同口徑），後半為需求波動緩衝。z 按服務水平 90%（1.2816）／95%（1.6449）／97.5%（1.9600）／99%（2.3263）；σ 由 `Sold Qty (M-2)`／`(M-1)`／`(CM - MTD 折月)` 三個月銷量估月標準差（`ddof=1`），可用月份少於兩個或三個月相同（σ=0）時退回 Poisson √月均，不會讓整批緩衝歸零
+- 新增 RAW 稽核欄（只在選用服務水平基準時輸出）：「需求標準差 (月)」「服務水平 z」「變異緩衝 (件)」
+- UI 的「Safety 基準天數」三格在 `rate` 以外的三種基準下均可編輯（服務水平基準下即為覆蓋日數／前置期）；選 `rate` 時維持原本的「僅供對照」提示
+
+### 兩個選用開關（可套用於任何基準）
+
+- **需求動能調整（`demand_momentum`）** — P90D 是 90 日平均，正在起飛或下滑的 SKU 要三個月才追上。月均／日均先乘 `m = clip(近兩個月（M-1＋CM-MTD 折月）÷ 前兩個月（M-2＋M-1）, 下限, 上限)`，夾限預設 0.7–1.3（UI 可調 0.5–1.5）；係數逐列寫入 RAW「月銷動能係數」。分母為 0 時係數 1；缺 M-2／M-1 欄時全部係數 1 並列 warning
+- **銷量帶分級保底（`band_floor`）** — 保底件數按同 SKU 銷量帶取值（預設 高銷 5／中銷 3／低銷 2／零銷 0），取代一刀切 3 件；帶的判定直接重用 `_hybrid_sales_bands`，與 RAW「銷量帶」完全相同。只影響原本撞保底的列；`_safety_floor_units` 逐列記錄實際件數，「店舖問題 SKU」的保底註記改為按該件數組句（預設 3 件時文字與舊版一字不差）
+
+### 說明與說明圖
+
+- 新增 `assets/safety_basis_guide.png`（由 `scripts/make_safety_basis_chart.py` 產生，Python 3.11 + matplotlib 3.10）：四張基準卡（公式、適合情況）、兩張開關卡（動能公式與夾限、分級保底 5／3／2／0 件），以及「同一 SKU 在四種基準下的結果」對照表（Tourist 店、P90D 90 件、Z＝5：月銷倍率 15／周轉 7／包絡 15／服務水平 95% 12）
+- Safety Stock Review 的「說明」工作表改為兩張圖：⑤ 維持原 X／Y 兩步圖（標題註明「月銷倍率基準」）、⑥ 新增「四種計算基準與兩個選用開關」；`_write_guide_sheet` 加 `images` 多圖介面與 `_guide_image_rows`（按實際 PNG 比例預留列高，避免下一節標題壓在圖上），單圖舊介面（其他模式）行為不變
+- 使用說明頁「🔒 Safety Stock Review」同一位置加第二張圖（排在核心計算規則之後），caption 說明四張卡與對照表的讀法
+- 說明文字同步：第 4 點改為四種基準並列（含 z 值與 σ 估法）、第 5 點保底改為「該列保底件數」、新增第 13 點（兩個開關）；Excel「說明」的參數表、核心邏輯、提示與 RAW 導讀亦加註新欄
+
+### 實作
+
+- `modes/safety_review.py`：新增 `_SSR_SAFETY_BASIS_ENVELOPE`／`_SSR_SAFETY_BASIS_SERVICE` 與 `_SSR_SAFETY_BASIS_LABELS` 兩項；`_normalize_ssr_safety_basis` 接受 `envelope`／`service` 及中文別名（未知值仍退回 `rate`）；新增 `_ssr_service_z`、`_ssr_demand_sigma`、`_ssr_momentum_factor`、`_ssr_band_floor_array`、`_normalize_ssr_band_floor`、`_normalize_momentum_bounds`、`_nanaverage`；`_add_combined_recommendation_columns` 加 `service_level`／`demand_momentum`／`momentum_bounds`／`band_floor` 四個參數，並把三處 `np.maximum(..., 3)` 統一改為逐列 `_floor_arr`；`transform_combined` 同步加參數與三條缺欄 warning；`_write_combined_guide_sheet` 的參數表、核心邏輯、提示、RAW 導讀與 ⑤／⑥ 兩張圖同步
+- `modes/common.py`：`_write_guide_sheet` 新增 `images`（多圖）與 `_guide_image_rows`（按圖檔比例換算列高）；`image` 單圖介面保持原樣
+- `modes/issues.py`：新增 `_safety_floor_ssr_note(units)`，保底註記按 `_safety_floor_units` 組句（缺欄時沿用 3 件）
+- `views/analyzer_page.py`：計算基準 radio 增至四項、服務水平下拉（僅服務水平基準顯示）、「🚀 需求調整與保底」收合區（動能開關＋夾限滑桿、分級保底開關＋三個件數輸入），並把參數傳入 transform 與說明頁 stats；結果頁加一行「本次計算基準／已啟用開關」
+- `views/usage_page.py`、`README.md`、`README.public.md` 同步（public 版沿用其化名寫法；兩張圖以圖片清單呈現）
+- `scripts/make_safety_basis_chart.py` → `assets/safety_basis_guide.png`
+- 測試：`tests/test_safety_extra_basis.py` 22 個（基準正規化、包絡＝兩者較大、σ 三個月估法與 Poisson 退回、服務水平公式與單調性、動能係數與夾限、分級保底對應與保底註記、說明頁兩張圖與 ⑤／⑥ 段、四項全關時逐格回歸）；`tests/test_guide_image.py` 改為驗證 ⑤／⑥ 兩張圖的錨點與不重疊；全套 `2027 passed, 4 skipped`
+
+### 順帶修正
+
+- `_ssr_read_target_file` 的千分位清理改為同時處理 `pandas 3.x` 的文字 `str` dtype（原本只判斷 `dtype == object`，「3,000」會被視為非數值而整列略過，導致 Target 清單讀取失敗）——此為 pandas 升級後已存在的問題，`tests/test_safety_target.py` 3 個測試因此由失敗回復通過
+
 ## v1.123.0 (2026-12-01)
 
 使用說明頁新增「🚚 轉貨模式選型對照」，把四個轉貨模式並排，先選型再看細則：

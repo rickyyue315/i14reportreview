@@ -59,13 +59,22 @@ def test_safety_guide_sheet_has_figure_after_section_5():
     _write_combined_guide_sheet(ws, {}, None)
 
     sheet = _roundtrip(wb)["說明"]
-    assert len(sheet._images) == 1
+    # v1.124.0：⑤ 月銷倍率（X/Y）兩步圖 ＋ ⑥ 四種基準與兩個選用開關
+    assert len(sheet._images) == 2
 
     sec5 = [r for r in range(1, sheet.max_row + 1)
             if str(sheet.cell(row=r, column=1).value or "").startswith("⑤")]
     assert sec5, "說明表應有 ⑤ Safety 計算邏輯圖 段"
     # 錨點為 0-based 列索引：等於標題的 1-based 列號 → 即落在標題的下一列
     assert sheet._images[0].anchor._from.row == sec5[0]
+
+    sec6 = [r for r in range(1, sheet.max_row + 1)
+            if str(sheet.cell(row=r, column=1).value or "").startswith("⑥ 四種計算基準")]
+    assert sec6, "說明表應有 ⑥ 四種計算基準與兩個選用開關 段"
+    assert sheet._images[1].anchor._from.row == sec6[0]
+    # 第二張圖排在 ⑤ 圖之下（不重疊）：⑥ 標題列在 ⑤ 圖片底部之後
+    _img5_bottom_rows = round(sheet._images[0].anchor.ext.cy / 9525 / 15)
+    assert sec6[0] >= sec5[0] + _img5_bottom_rows
 
 
 def test_guide_sheet_without_image_stays_plain():

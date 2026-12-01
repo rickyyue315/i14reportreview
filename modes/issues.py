@@ -245,9 +245,19 @@ def _d001_gap_advice(d001_qty: float, gap_n: int, is_warehouse: bool) -> str:
 
 
 
-# 建議方法加註：建議值受保底 3 件影響時，說明保底原因（保障自動補貨之最低設定）。
-# SSR 的 3 件來自基準底線 clip(min=3)（月銷倍率 OOS 底線或周轉天數所需量）；Hybrid 的 3 件來自 SAP MOQ 下調補底。
+# 建議方法加註：建議值受保底件數影響時，說明保底原因（保障自動補貨之最低設定）。
+# SSR 的保底件數預設 3（月銷倍率 OOS 底線或周轉天數所需量 clip）；開啟「銷量帶分級保底」後
+# 逐列不同（高銷 5 件等），故按 `_safety_floor_units` 逐列取實際件數；Hybrid 的 3 件來自 SAP MOQ 下調補底。
 _SAFETY_FLOOR3_SSR_NOTE = "；為保障自動補貨，最低建議設定為 3 件（最低 3 件保底）"
+
+
+def _safety_floor_ssr_note(units=3) -> str:
+    """SSR 保底註記：件數沿用該列實際保底（預設 3 件，與 _SAFETY_FLOOR3_SSR_NOTE 同文）。"""
+    try:
+        _units = int(units)
+    except (TypeError, ValueError):
+        _units = 3
+    return f"；為保障自動補貨，最低建議設定為 {_units} 件（最低 {_units} 件保底）"
 
 
 
@@ -417,6 +427,10 @@ def _build_combined_shop_issues(raw: pd.DataFrame) -> pd.DataFrame:
         .fillna(False)
         .astype(bool)
     )
+    # 保底件數逐列取實際值（預設 3；開啟銷量帶分級保底後按銷量帶），缺欄時沿用 3 件
+    floor_units_w = pd.to_numeric(
+        work.get("_safety_floor_units", _safe_default_series(3, work.index)), errors="coerce"
+    ).fillna(3)
     status_w = work.get("Shop Stock Status", _safe_default_series("", work.index)).fillna("").astype(str).str.strip()
 
     issue, desc, advice, sev = [], [], [], []
@@ -426,7 +440,7 @@ def _build_combined_shop_issues(raw: pd.DataFrame) -> pd.DataFrame:
         adj_txt = f"{float(adj_w.iloc[i]):g}" if pd.notna(adj_w.iloc[i]) else "未能確認"
         rec_val_txt = f"{float(rec_w.iloc[i]):g}" if pd.notna(rec_w.iloc[i]) else "未能確認"
         td_clause = _suggest_turnday_clause(rec_td_w.iloc[i])
-        floor_note = _SAFETY_FLOOR3_SSR_NOTE if bool(floor_w.iloc[i]) else ""
+        floor_note = _safety_floor_ssr_note(floor_units_w.iloc[i]) if bool(floor_w.iloc[i]) else ""
         status_txt = str(status_w.iloc[i]).strip()
         status_suffix = f"，狀態為{status_txt}" if status_txt else ""
         if delta > 0:

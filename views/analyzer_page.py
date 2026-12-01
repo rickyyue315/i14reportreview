@@ -1233,19 +1233,28 @@ if uploaded_file is not None:
         )
         safety_mode_value = "increase_only" if safety_mode == "只可增加" else "allow_both"
 
-        _SS_BASIS_OPTIONS = {"月銷倍率 (X/Y)": "rate", "周轉天數 (按 Nature)": "turnday"}
+        _SS_BASIS_OPTIONS = {
+            "月銷倍率 (X/Y)": "rate",
+            "周轉天數 (按 Nature)": "turnday",
+            "雙基準包絡 (取較嚴)": "envelope",
+            "服務水平 (統計)": "service",
+        }
         _ss_basis_label = st.radio(
             "📐 Safety 計算基準",
             options=list(_SS_BASIS_OPTIONS),
             index=0,
             horizontal=True,
             key="ss_safety_basis",
-            help="月銷倍率：建議值 = max(Y, Z 若 Z ≤ X，否則 X)（現行行為；X＝Overstock Cap 庫存上限、Y＝OOS Floor 缺貨底線、Z＝現有 Safety 設定）。周轉天數：建議值 = Safety 周轉所需量 = ceil(Sold Qty (P90D) ÷ 90 × 基準天數)，與 Safety Stock x NetStock Review 同口徑；兩種基準恆並列計算供對照，計算模式、新品保護與 ND／P90D 0 Sales 退場規則維持不變。"
+            help="月銷倍率：建議值 = max(Y, Z 若 Z ≤ X，否則 X)（現行行為；X＝Overstock Cap 庫存上限、Y＝OOS Floor 缺貨底線、Z＝現有 Safety 設定）。"
+                 "周轉天數：建議值 = Safety 周轉所需量 = ceil(Sold Qty (P90D) ÷ 90 × 基準天數)，與 Safety Stock x NetStock Review 同口徑。"
+                 "雙基準包絡：建議值取兩者較大（同時滿足缺貨底線與 N 日周轉，較保守）。"
+                 "服務水平：建議值 = 日均銷 × 基準天數 + z × σ 日均 × √基準天數（按需求波動加緩衝）。"
+                 "四種基準恆並列計算供對照，計算模式、新品保護與 ND／P90D 0 Sales 退場規則維持不變。"
         )
         _ss_safety_basis = _SS_BASIS_OPTIONS[_ss_basis_label]
-        _ss_days_disabled = (_ss_safety_basis != "turnday")
+        _ss_days_disabled = (_ss_safety_basis == "rate")
         if _ss_days_disabled:
-            st.caption("現時選用月銷倍率基準：以下三項基準天數不影響建議值，僅供 RAW「Safety 周轉所需量」對照欄參考。如需以周轉天數計算建議值，請改選「周轉天數 (按 Nature)」。")
+            st.caption("現時選用月銷倍率基準：以下三項基準天數不影響建議值，僅供 RAW「Safety 周轉所需量」對照欄參考。如需以周轉天數計算建議值，請改選「周轉天數 (按 Nature)」、「雙基準包絡」或「服務水平 (統計)」。")
         _ss_sd_cols = st.columns(3)
         with _ss_sd_cols[0]:
             _ss_sd_tourist = st.number_input(
@@ -1271,6 +1280,67 @@ if uploaded_file is not None:
         _ss_safety_days = {
             "Tourist": int(_ss_sd_tourist), "Mix": int(_ss_sd_mix), "Non Tourist": int(_ss_sd_nt),
         }
+
+        _SS_SERVICE_LEVEL_OPTIONS = {
+            90.0: "90%（z 1.28）", 95.0: "95%（z 1.64）", 97.5: "97.5%（z 1.96）", 99.0: "99%（z 2.33）",
+        }
+        _ss_service_key = float(st.session_state.get("ss_service_level", 95.0))
+        if _ss_safety_basis == "service":
+            _ss_service_key = st.selectbox(
+                "🎯 服務水平（統計基準用）",
+                options=list(_SS_SERVICE_LEVEL_OPTIONS),
+                index=1,
+                format_func=lambda v: _SS_SERVICE_LEVEL_OPTIONS[v],
+                key="ss_service_level",
+                help="服務水平越高，缺貨保護越強（緩衝越多）。建議值 = 日均銷 × 基準天數 + z × σ 日均 × √基準天數；"
+                     "σ 由 Sold Qty (M-2)／(M-1)／(CM - MTD) 三個月銷量估，缺欄時退回 Poisson 假設（√月均）。",
+            )
+
+        with st.expander("🚀 需求調整與保底（選用，預設全部關閉）", expanded=False):
+            st.caption(
+                "以下兩項為新增選項；**未勾選時計算、欄位與數值與舊版完全相同**，可逐項開啟比較差異。\n\n"
+                "- **需求動能調整**：月均／日均先乘「近兩個月 ÷ 前兩個月」係數（夾限），修正 P90D 三個月平均的滯後；"
+                "正在起飛的 SKU 建議值會上調、正在下滑的會下調。\n"
+                "- **銷量帶分級保底**：保底件數按同 SKU 銷量帶取值（預設高銷 5／中銷 3／低銷 2／零銷 0 件），"
+                "取代一刀切 3 件；高銷店 3 件可能不足一日銷售，低銷店 3 件可能過多。"
+            )
+            _ss_momentum_on = st.checkbox(
+                "啟用需求動能調整（P90D 滯後修正）",
+                value=False,
+                key="ss_momentum_on",
+                help="動能係數 m = clip(近兩個月（M-1＋CM-MTD 折月）÷ 前兩個月（M-2＋M-1）, 下限, 上限)。"
+                     "只乘需求基準（月均／日均），不改任何歷史欄位；係數逐列寫入 RAW「月銷動能係數」。"
+                     "缺 M-2／M-1 欄時係數一律為 1 並列 warning。",
+            )
+            _ss_momentum_bounds = (0.7, 1.3)
+            if _ss_momentum_on:
+                _ss_momentum_bounds = st.slider(
+                    "動能係數夾限（下限／上限）",
+                    min_value=0.5, max_value=1.5, value=(0.7, 1.3), step=0.05,
+                    key="ss_momentum_bounds",
+                    help="夾限避免單月促銷或退貨被當成趨勢。0.7–1.3 表示最多下調 30%／上調 30%；"
+                         "區間越窄越保守，1.0–1.0 等同不調整。",
+                )
+            _ss_band_floor_on = st.checkbox(
+                "啟用銷量帶分級保底",
+                value=False,
+                key="ss_band_floor_on",
+                help="保底件數按同 SKU 銷量帶（準則與 RAW「銷量帶」完全相同）取值；只適用於有銷量或 90 天內新品，"
+                     "舊品零銷量維持 0。受影響的店舖問題列會註記實際保底件數。",
+            )
+            _ss_band_floor = {}
+            if _ss_band_floor_on:
+                _bf1, _bf2, _bf3 = st.columns(3)
+                with _bf1:
+                    _bf_high = st.number_input("高銷最低件數", 0, 20, 5, 1, key="ss_bf_high")
+                with _bf2:
+                    _bf_mid = st.number_input("中銷最低件數", 0, 20, 3, 1, key="ss_bf_mid")
+                with _bf3:
+                    _bf_low = st.number_input("低銷最低件數", 0, 20, 2, 1, key="ss_bf_low")
+                _ss_band_floor = {
+                    "高銷": int(_bf_high), "中銷": int(_bf_mid), "低銷": int(_bf_low), "零銷": 0,
+                }
+                st.caption("零銷帶固定 0 件（無銷售不設安全庫存）；未列出的帶沿用 3 件。")
 
         with st.expander("🎯 指定總量分配（Target Safety，選用）", expanded=False):
             st.caption(
@@ -1501,6 +1571,10 @@ if uploaded_file is not None:
                     safety_basis=_ss_safety_basis,
                     safety_days=_ss_safety_days,
                     target_safety=_ss_target_map or None,
+                    service_level=_ss_service_key,
+                    demand_momentum=_ss_momentum_on,
+                    momentum_bounds=_ss_momentum_bounds,
+                    band_floor=_ss_band_floor or None,
                 )
                 buf = generate_excel_combined(
                     summary_df, raw_df, categories, progress_callback=_cb_excel,
@@ -1509,6 +1583,10 @@ if uploaded_file is not None:
                         "safety_mode": safety_mode_value,
                         "safety_basis": _ss_safety_basis,
                         "safety_days": _ss_safety_days,
+                        "service_level": _ss_service_key,
+                        "demand_momentum": _ss_momentum_on,
+                        "momentum_bounds": _ss_momentum_bounds,
+                        "band_floor": dict(_ss_band_floor),
                         "target_safety": dict(_ss_target_map),
                         "target_safety_source": _ss_target_file_src,
                         "rates_overstock": rates_overstock,
@@ -1524,6 +1602,9 @@ if uploaded_file is not None:
                     include_raw=_include_raw,
                 )
                 st.session_state.combined_processed = True
+                st.session_state.combined_basis = _ss_safety_basis
+                st.session_state.combined_momentum = bool(_ss_momentum_on)
+                st.session_state.combined_band_floor = bool(_ss_band_floor)
                 st.session_state.combined_summary_df = summary_df
                 st.session_state.combined_raw_df = raw_df
                 st.session_state.combined_categories = categories
@@ -1553,6 +1634,19 @@ if uploaded_file is not None:
             excel_data = st.session_state.combined_excel_data
 
             st.markdown('<div class="section-banner"><h3>📈 Safety Stock 數據分析摘要 (Safety Stock Analysis Dashboard)</h3></div>', unsafe_allow_html=True)
+            _run_basis_label = {
+                "rate": "月銷倍率 (X/Y)", "turnday": "周轉天數 (按 Nature)",
+                "envelope": "雙基準包絡 (取較嚴)", "service": "服務水平 (統計)",
+            }.get(st.session_state.get("combined_basis", "rate"), "月銷倍率 (X/Y)")
+            _run_extras = []
+            if st.session_state.get("combined_momentum"):
+                _run_extras.append("需求動能調整")
+            if st.session_state.get("combined_band_floor"):
+                _run_extras.append("銷量帶分級保底")
+            st.caption(
+                f"本次 Safety 計算基準：**{_run_basis_label}**"
+                + (f"；另已啟用 **{'、'.join(_run_extras)}**（可與上一次輸出比較差異）" if _run_extras else "")
+            )
             _top_download_button(excel_data, "I14 Safety Stock Review", "dl_top_combined")
 
             _total_row = summary_df[summary_df["Buyer"] == "總計"]

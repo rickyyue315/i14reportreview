@@ -58,6 +58,7 @@ from modes.framework import (
     _hybrid_om_groups_from_values,
     _hybrid_safety_days,
     _hybrid_safety_days_label,
+    _hybrid_sales_bands,
     _hybrid_sales_params,
 )
 
@@ -73,7 +74,19 @@ __all__ = [
     "_ND_REC_DISPLAY",
     "_SSR_SAFETY_BASIS_RATE",
     "_SSR_SAFETY_BASIS_TURNDAY",
+    "_SSR_SAFETY_BASIS_ENVELOPE",
+    "_SSR_SAFETY_BASIS_SERVICE",
     "_SSR_SAFETY_BASIS_LABELS",
+    "_SSR_SERVICE_LEVEL_Z",
+    "_SSR_SERVICE_LEVEL_DEFAULT",
+    "_SSR_BAND_FLOOR_DEFAULT",
+    "_SSR_MOMENTUM_BOUNDS_DEFAULT",
+    "_normalize_ssr_band_floor",
+    "_normalize_momentum_bounds",
+    "_ssr_service_z",
+    "_ssr_momentum_factor",
+    "_ssr_demand_sigma",
+    "_ssr_band_floor_array",
     "_SSR_SAFETY_DAYS_COLUMN",
     "_SSR_PIVOT_LEVEL_COL",
     "_SSR_SAFETY_LINE_COLUMN",
@@ -143,6 +156,10 @@ COMBINED_RAW_COLS = [
     "OOS Floor (Y)",
     "Safety 基準天數",
     "Safety 周轉所需量",
+    "需求標準差 (月)",
+    "服務水平 z",
+    "變異緩衝 (件)",
+    "月銷動能係數",
     "D001 Net Stock Qty (CM)",
     "Shop Stock Qty (CM)",
     "Sold Qty (P90D)",
@@ -162,11 +179,19 @@ COMBINED_RAW_COLS = [
 #   基準天數)，有效統計日數 = min(90, max(上市至參考日天數（含首尾）, 3))；與 Safety Stock x NetStock
 #   Review 同口徑；建議值直接取周轉所需量，有銷量或新品時含最低 3 件保底（舊品零銷量維持 0），
 #   不設 Overstock 上限）。
+# - "envelope"：雙基準包絡（建議值 = max(月銷倍率建議值, 周轉所需量)；兩個口徑都不可低過，
+#   優點是零新資料需求，代價是整體較保守）
+# - "service"：服務水平（統計安全庫存；建議值 = ceil(日均銷 × 基準天數 + z × σ 日均 × √基準天數)，
+#   z 按服務水平換算；σ 由 M-2／M-1／CM-MTD 三個月銷量估，不足兩個月時退回 Poisson √月均）
 _SSR_SAFETY_BASIS_RATE = "rate"
 _SSR_SAFETY_BASIS_TURNDAY = "turnday"
+_SSR_SAFETY_BASIS_ENVELOPE = "envelope"
+_SSR_SAFETY_BASIS_SERVICE = "service"
 _SSR_SAFETY_BASIS_LABELS = {
     _SSR_SAFETY_BASIS_RATE: "月銷倍率 (X/Y)",
     _SSR_SAFETY_BASIS_TURNDAY: "周轉天數 (按 Nature)",
+    _SSR_SAFETY_BASIS_ENVELOPE: "雙基準包絡 (取較嚴)",
+    _SSR_SAFETY_BASIS_SERVICE: "服務水平 (統計)",
 }
 
 # 周轉天數基準欄（與 Safety Stock x NetStock Review 同名同義，供對照與稽核）：
@@ -182,6 +207,10 @@ def _normalize_ssr_safety_basis(safety_basis) -> str:
     raw = str(safety_basis or "").strip().lower()
     if raw in (_SSR_SAFETY_BASIS_TURNDAY, "turnover", "days", "周轉天數"):
         return _SSR_SAFETY_BASIS_TURNDAY
+    if raw in (_SSR_SAFETY_BASIS_ENVELOPE, "雙基準", "包絡", "雙基準包絡"):
+        return _SSR_SAFETY_BASIS_ENVELOPE
+    if raw in (_SSR_SAFETY_BASIS_SERVICE, "服務水平", "統計", "service_level"):
+        return _SSR_SAFETY_BASIS_SERVICE
     return _SSR_SAFETY_BASIS_RATE
 
 
@@ -222,6 +251,175 @@ def _sold_days_denominator(df, ref_date=None, floor_days=None) -> np.ndarray:
     return days
 
 
+
+
+# ── 服務水平（統計安全庫存）──
+# 建議值 = ceil(日均銷 × 基準天數 + z × σ 日均 × √基準天數)：
+# 前半為「覆蓋基準天數的平均需求」（與周轉天數基準同義），後半為「需求波動的緩衝」。
+# σ 由 M-2、M-1、CM-MTD（折算為整月）三個月銷量估月標準差，再換算日均；
+# 可用月份少於兩個或三個月完全相同（σ=0）時退回 Poisson 假設 σ = √月均（避免全批變 0 緩衝）。
+_SSR_SERVICE_LEVEL_Z = {90.0: 1.2816, 95.0: 1.6449, 97.5: 1.9600, 99.0: 2.3263}
+_SSR_SERVICE_LEVEL_DEFAULT = 95.0
+
+
+def _ssr_service_z(level) -> float:
+    """服務水平（%）→ z 值：取最接近的標準檔位；直接傳 z（0.5–5）時原值採用；未知值退回 95%。"""
+    try:
+        v = float(level)
+    except (TypeError, ValueError):
+        v = float(_SSR_SERVICE_LEVEL_DEFAULT)
+    if not np.isfinite(v):
+        v = float(_SSR_SERVICE_LEVEL_DEFAULT)
+    if 0.5 <= v <= 5.0:
+        return float(v)
+    return float(_SSR_SERVICE_LEVEL_Z[min(_SSR_SERVICE_LEVEL_Z, key=lambda k: abs(k - v))])
+
+
+# ── 銷量帶分級保底（取代一刀切 3 件）──
+# 高銷店 3 件可能不足一日銷售，低銷店 3 件可能過多；分級後保底按同 SKU 銷量帶決定。
+# 只在「有銷量或 90 天內新品」的列生效（舊品零銷量維持 0，與現行準則一致）。
+_SSR_BAND_FLOOR_DEFAULT = {"高銷": 5, "中銷": 3, "低銷": 2, "零銷": 0}
+
+
+def _normalize_ssr_band_floor(band_floor) -> dict:
+    """分級保底輸入正規化：接受 {銷量帶: 件數}；缺帶沿用預設，數值夾 0–99 整數。"""
+    if not band_floor:
+        return {}
+    out = {}
+    for key in ("高銷", "中銷", "低銷", "零銷"):
+        if key in band_floor:
+            try:
+                val = int(round(float(band_floor[key])))
+            except (TypeError, ValueError):
+                continue
+            out[key] = max(0, min(99, val))
+    return out
+
+
+def _ssr_band_floor_array(df, band_floor, sold_p90d) -> np.ndarray:
+    """逐列保底件數：按同 SKU 銷量帶（準則與 RAW「銷量帶」完全相同）對應分級件數；
+    未提供分級、缺 SKU／銷量欄時一律沿用 3 件（現行行為）。"""
+    n = len(df)
+    if n == 0:
+        return np.zeros(0, dtype=int)
+    if not band_floor:
+        return np.full(n, 3, dtype=int)
+    mapping = dict(_SSR_BAND_FLOOR_DEFAULT)
+    mapping.update(band_floor or {})
+    if "SKU" not in df.columns or sold_p90d is None:
+        return np.full(n, 3, dtype=int)
+    sold = pd.Series(np.asarray(sold_p90d, dtype=float), index=df.index)
+    band = _hybrid_sales_bands(sold, df["SKU"])
+    return band.map(mapping).fillna(3).astype(int).to_numpy()
+
+
+# ── 需求動能係數（P90D 滯後修正）──
+# P90D 是 90 日累計平均，正在起飛或下滑的 SKU 要三個月才追上。動能以「近兩個月
+# （M-1＋CM-MTD 折算）」對「前兩個月（M-2＋M-1）」的比率表示，並夾限於可設定區間
+# （預設 0.7–1.3），避免單月促銷或退貨被當成趨勢。係數只乘「需求基準」（月均／日均），
+# 不改變任何歷史欄位。
+_SSR_MOMENTUM_BOUNDS_DEFAULT = (0.7, 1.3)
+
+
+def _normalize_momentum_bounds(bounds):
+    """動能係數夾限正規化：接受 (下限, 上限)；非法值退回 0.7–1.3。"""
+    lo, hi = _SSR_MOMENTUM_BOUNDS_DEFAULT
+    if bounds is None:
+        return lo, hi
+    try:
+        lo_v, hi_v = float(bounds[0]), float(bounds[1])
+    except (TypeError, ValueError, IndexError):
+        return lo, hi
+    if not (np.isfinite(lo_v) and np.isfinite(hi_v)) or lo_v <= 0 or hi_v < lo_v:
+        return lo, hi
+    return lo_v, hi_v
+
+
+def _nanaverage(values: list) -> np.ndarray:
+    """逐列忽略缺值的平均（全部缺值回 NaN），避免 np.nanmean 對全 NaN 列發 warning。"""
+    arr = np.vstack(values)
+    mask = np.isfinite(arr)
+    cnt = mask.sum(axis=0)
+    total = np.where(mask, arr, 0.0).sum(axis=0)
+    return np.divide(total, cnt, out=np.full(arr.shape[1], np.nan), where=cnt > 0)
+
+
+def _ssr_momentum_factor(df, mtd_days=None, month_total_days=None, bounds=None):
+    """逐列月銷動能係數。回傳 (係數陣列, 是否有足夠欄位)。
+
+    缺「Sold Qty (M-2)」或「Sold Qty (M-1)」、或分母（前兩個月）為 0 時係數為 1
+    （即不調整）；「Sold Qty (CM - MTD)」屬選填（缺欄時近月只取 M-1）。
+    負數（退貨大於銷售）按 0 計，避免動能反向放大。
+    """
+    n = len(df)
+    lo, hi = _normalize_momentum_bounds(bounds)
+    factor = np.ones(n, dtype=float)
+    if n == 0 or not {"Sold Qty (M-2)", "Sold Qty (M-1)"}.issubset(df.columns):
+        return factor, False
+
+    def _num(col):
+        v = pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=float)
+        return np.where(np.isfinite(v), np.maximum(v, 0.0), np.nan)
+
+    m2, m1 = _num("Sold Qty (M-2)"), _num("Sold Qty (M-1)")
+    if "Sold Qty (CM - MTD)" in df.columns and mtd_days and month_total_days and float(mtd_days) > 0:
+        cm_month = _num("Sold Qty (CM - MTD)") / float(mtd_days) * float(month_total_days)
+    else:
+        cm_month = np.full(n, np.nan)
+    recent = _nanaverage([m1, cm_month])
+    base = _nanaverage([m2, m1])
+    valid = np.isfinite(recent) & np.isfinite(base) & (base > 0)
+    ratio = np.ones(n, dtype=float)
+    ratio[valid] = recent[valid] / base[valid]
+    return np.clip(ratio, lo, hi), True
+
+
+def _ssr_demand_sigma(df, mtd_days=None, month_total_days=None, monthly_sold=None):
+    """逐列月需求標準差（件／月）。回傳 (σ 陣列, 是否用實際月份)。
+
+    σ 取 M-2、M-1、CM-MTD（折算整月）的樣本標準差；可用月份少於兩個、或三個月相同
+    （σ=0）時退回 Poisson 假設 √月均——寧可保守（有緩衝）亦不讓整批緩衝歸零。
+    """
+    n = len(df)
+    if n == 0:
+        return np.zeros(0), False
+    if monthly_sold is None:
+        if "Shop Monthly Sold Qty (P90D)" in df.columns:
+            monthly_sold = _safe_numeric(df["Shop Monthly Sold Qty (P90D)"])
+        elif "Sold Qty (P90D)" in df.columns:
+            monthly_sold = _safe_numeric(df["Sold Qty (P90D)"]) / 90.0 * 30.5
+        else:
+            monthly_sold = _safe_default_series(0.0, df.index)
+    mean_month = np.maximum(
+        pd.to_numeric(pd.Series(monthly_sold), errors="coerce").fillna(0.0).to_numpy(dtype=float), 0.0
+    )
+    poisson = np.sqrt(mean_month)
+
+    buckets = []
+    for col in ("Sold Qty (M-2)", "Sold Qty (M-1)"):
+        if col in df.columns:
+            raw = pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=float)
+            buckets.append(np.where(np.isfinite(raw), np.maximum(raw, 0.0), np.nan))
+    if "Sold Qty (CM - MTD)" in df.columns and mtd_days and month_total_days and float(mtd_days) > 0:
+        raw = pd.to_numeric(df["Sold Qty (CM - MTD)"], errors="coerce").to_numpy(dtype=float)
+        raw = np.where(np.isfinite(raw), np.maximum(raw, 0.0), np.nan)
+        buckets.append(raw / float(mtd_days) * float(month_total_days))
+    if len(buckets) < 2:
+        return poisson, False
+
+    arr = np.vstack(buckets)
+    mask = np.isfinite(arr)
+    cnt = mask.sum(axis=0)
+    mu = np.divide(np.where(mask, arr, 0.0).sum(axis=0), cnt, out=np.zeros(n), where=cnt > 0)
+    var = np.divide(
+        np.where(mask, (arr - mu) ** 2, 0.0).sum(axis=0),
+        np.maximum(cnt - 1, 1),
+        out=np.zeros(n),
+        where=cnt >= 2,
+    )
+    sd = np.sqrt(var)
+    use_actual = (cnt >= 2) & (sd > 0)
+    return np.where(use_actual, sd, poisson), True
 
 
 def _build_nd_rec_qty_nd(is_nd, is_p90d_0, n):
@@ -479,7 +677,9 @@ def _ssr_read_target_file(data, filename=""):
     best = best[~_skip_mask].copy()
 
     def _num(series):
-        if series.dtype == object:
+        # pandas 3.x 起文字欄預設為 str dtype（不再是 object），只判斷 object 會漏掉
+        # 千分位逗號的清理（「3,000」變 NaN），故兩種 dtype 皆視為文字處理。
+        if pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series):
             series = series.astype(str).str.replace(",", "", regex=False).str.strip()
         return pd.to_numeric(series, errors="coerce")
 
@@ -743,13 +943,15 @@ def _apply_target_safety(df, recommend_safety, delta, target_map, x_values, y_va
 def _add_combined_recommendation_columns(
     df, rates_overstock, rates_oos, mtd_days, month_total_days, safety_mode="increase_only",
     ref_date=None, safety_basis="rate", safety_days=None, sold_days_floor=None,
-    target_safety=None,
+    target_safety=None, service_level=None, demand_momentum=False,
+    momentum_bounds=None, band_floor=None,
 ):
     df = df.copy()
     safety_basis = _normalize_ssr_safety_basis(safety_basis)
     _ssr_days, _ = _hybrid_safety_days(safety_days)
     rates_overstock = rates_overstock or {"default": 0.50, "tourist": 0.30, "mix": 0.40}
     rates_oos = rates_oos or {"default": 0.50, "tourist": 0.50, "mix": 0.50}
+    _service_z = _ssr_service_z(service_level)
 
     # Shop Stock Status／Shop Nature 先去前後空格（與 overstock_p90d／清理層同一準則），
     # 帶空格的狀態值／Nature 不會漏觸發歸零 override 或誤套 default 倍率
@@ -773,12 +975,34 @@ def _add_combined_recommendation_columns(
     else:
         _is_new_early = np.zeros(len(df), dtype=bool)
 
+    # ── 需求動能係數（選用；只乘需求基準，不改任何歷史欄位）──
+    _n_rows = len(df)
+    _momentum, _momentum_ok = (
+        _ssr_momentum_factor(df, mtd_days, month_total_days, momentum_bounds)
+        if demand_momentum else (np.ones(_n_rows, dtype=float), True)
+    )
+    # 調整後月均／日均（動能關閉時恆等於原值，輸出與現行完全一致）
+    _monthly_adj = monthly_sold.values.astype(float) * _momentum
+
+    # ── 逐列保底件數（預設一律 3 件；開啟銷量帶分級保底時按同 SKU 銷量帶取值）──
+    _sold_p90d = np.maximum(
+        _safe_numeric(df.get("Sold Qty (P90D)", _safe_default_series(0, df.index))).values.astype(float), 0.0
+    )
+    _band_floor_map = _normalize_ssr_band_floor(band_floor)
+    _floor_arr = (
+        _ssr_band_floor_array(df, _band_floor_map, _sold_p90d)
+        if _band_floor_map else np.full(_n_rows, 3, dtype=int)
+    )
+    df.attrs["ssr_floor_band_used"] = bool(_band_floor_map) and "SKU" in df.columns
+    df.attrs["ssr_momentum_used"] = bool(demand_momentum) and bool(_momentum_ok)
+
     # Overstock cap X — Shop Monthly Sold Qty (P90D) 已是月均，直接乘 rate。
-    # 最低 3 件保底與 OOS 底線 Y 同一準則：只適用於「有銷量或新品」的列；
-    # 舊品零銷量（月均 ≤ 0 且非新品）不保底 → X = 0，令「可加可減」下建議值可歸零。
+    # 最低件數保底（預設 3 件，開啟分級時按銷量帶）與 OOS 底線 Y 同一準則：
+    # 只適用於「有銷量或新品」的列；舊品零銷量（月均 ≤ 0 且非新品）不保底 → X = 0，
+    # 令「可加可減」下建議值可歸零。
     def _compute_x(monthly_sold_arr, rate_arr, adj_ss_arr, floor_mask):
         x_pre = np.floor(monthly_sold_arr * rate_arr)
-        x = np.where(floor_mask, np.maximum(x_pre, 3), np.clip(x_pre, 0, None)).astype(int)
+        x = np.where(floor_mask, np.maximum(x_pre, _floor_arr), np.clip(x_pre, 0, None)).astype(int)
         over_adj = x > adj_ss_arr
         x[over_adj] = adj_ss_arr[over_adj].astype(int)
         return x
@@ -792,8 +1016,8 @@ def _add_combined_recommendation_columns(
     # X is the upper bound for "how much safety stock is reasonable"; it applies to
     # every row (so the combined recommendation = max(Y, Z if Z <= X else X) is well
     # defined per row), independent of whether any row currently has Overstock status.
-    _x_floor_mask = (monthly_sold.values > 0) | _is_new_early
-    x_values = _compute_x(monthly_sold.values, os_rate_arr, adj_ss.values, _x_floor_mask)
+    _x_floor_mask = (_monthly_adj > 0) | _is_new_early
+    x_values = _compute_x(_monthly_adj, os_rate_arr, adj_ss.values, _x_floor_mask)
 
     # OOS floor Y — Projected 月銷售採加權混合：
     #   w = mtd_days / month_total_days
@@ -803,10 +1027,12 @@ def _add_combined_recommendation_columns(
     # 欄位整個缺失或個別列缺值（NaN）時，該列退回純 MTD 線性外推。
     if mtd_days and mtd_days > 0:
         w = mtd_days / month_total_days
-        linear = (sold_qty / mtd_days) * month_total_days
+        # 動能係數只乘「前瞻」部分（P90D 月均／線性外推），MTD 實績照原值
+        _mom_ser = pd.Series(_momentum, index=df.index)
+        linear = (sold_qty / mtd_days) * month_total_days * _mom_ser
         if "Shop Monthly Sold Qty (P90D)" in df.columns:
             p90d_raw = pd.to_numeric(df["Shop Monthly Sold Qty (P90D)"], errors="coerce")
-            projected = sold_qty + (1.0 - w) * p90d_raw.fillna(0.0)
+            projected = sold_qty + (1.0 - w) * p90d_raw.fillna(0.0) * _mom_ser
             projected = projected.where(p90d_raw.notna(), linear)
         else:
             projected = linear
@@ -822,12 +1048,12 @@ def _add_combined_recommendation_columns(
 
     oos_rate_arr = _nature_rate_arr(shop_nature, _oos_default, _oos_tourist, _oos_mix)
 
-    # y_preclip 保留未套「最低 3 件」保底前的 OOS 底線，供 _safety_floor3 判定用；
-    # y_values 為現行輸出值（有預估銷量或新品時 clip min=3；舊品零銷量維持 0，不保底），兩者計算準則完全相同。
-    # 舊品零銷量不應被保底上調至 3 件（無銷售即無需缺貨保護）。
+    # y_preclip 保留未套最低件數保底前的 OOS 底線，供 _safety_floor3 判定用；
+    # y_values 為現行輸出值（有預估銷量或新品時 clip 至逐列保底件數；舊品零銷量維持 0，不保底），
+    # 兩者計算準則完全相同。舊品零銷量不應被保底上調（無銷售即無需缺貨保護）。
     y_preclip = np.ceil(projected.values * oos_rate_arr)
     _has_proj = (np.asarray(projected.values, dtype=float) > 0) | _is_new_early
-    y_values = np.where(_has_proj, np.maximum(y_preclip, 3), 0).astype(int)
+    y_values = np.where(_has_proj, np.maximum(y_preclip, _floor_arr), 0).astype(int)
 
     # Z = current Adj. Safety Stock
     z_values = adj_ss.values.astype(int)
@@ -844,29 +1070,57 @@ def _add_combined_recommendation_columns(
         np.where(shop_nature.values == "mix", _ssr_days.get("Mix", 9),
                  _ssr_days.get("Non Tourist", 7)),
     ).astype(float)
-    _sold_p90d = _safe_numeric(df.get("Sold Qty (P90D)", _safe_default_series(0, df.index))).values
-    _sold_p90d = np.maximum(_sold_p90d, 0.0)
     _sold_days = _sold_days_denominator(df, _ref_early, sold_days_floor)
-    _turn_preclip = np.ceil(_sold_p90d / _sold_days * _days_arr)
+    _sold_p90d_adj = _sold_p90d * _momentum
+    _turn_preclip = np.ceil(_sold_p90d_adj / _sold_days * _days_arr)
     _has_sold = (_sold_p90d > 0) | _is_new_early
-    _turn_values = np.where(_has_sold, np.maximum(_turn_preclip, 3), 0).astype(int)
+    _turn_values = np.where(_has_sold, np.maximum(_turn_preclip, _floor_arr), 0).astype(int)
+
+    # ── 服務水平基準（統計安全庫存）：平均需求 + z × 需求波動 ──
+    # 日均銷與周轉天數基準同一口徑（P90D ÷ 有效統計日數，含動能係數）；
+    # σ 由三個月銷量估月標準差再換算日均，σ_LT = σ 日均 × √基準天數。
+    _sigma_month, _sigma_actual = _ssr_demand_sigma(df, mtd_days, month_total_days, monthly_sold)
+    _sigma_lt = _sigma_month / np.sqrt(30.5) * np.sqrt(_days_arr)
+    _svc_raw = _sold_p90d_adj / _sold_days * _days_arr + _service_z * _sigma_lt
+    _svc_preclip = np.ceil(_svc_raw)
+    _svc_values = np.where(_has_sold, np.maximum(_svc_preclip, _floor_arr), 0).astype(int)
+    df.attrs["ssr_sigma_actual"] = bool(_sigma_actual)
 
     df["Overstock Cap (X)"] = x_values
     df["OOS Floor (Y)"] = y_values
     df[_SSR_SAFETY_DAYS_COLUMN] = _days_arr.astype(int)
     df[_SSR_SAFETY_LINE_COLUMN] = _turn_values
+    if safety_basis == _SSR_SAFETY_BASIS_SERVICE:
+        # 稽核欄：σ 月需求、z 值、z×σ_LT 緩衝件數（只於服務水平基準輸出）
+        df["需求標準差 (月)"] = np.round(_sigma_month, 1)
+        df["服務水平 z"] = _service_z
+        df["變異緩衝 (件)"] = np.where(
+            _has_sold, np.ceil(_service_z * _sigma_lt), 0
+        ).astype(int)
+    if demand_momentum:
+        df["月銷動能係數"] = np.round(_momentum, 2)
+
+    # 月銷倍率基準：建議值 = max(Y, Z if Z ≤ X else X)，其中
+    # X = Overstock Cap（庫存上限，RAW「Overstock Cap (X)」欄）、
+    # Y = OOS Floor（缺貨底線，RAW「OOS Floor (Y)」欄，含逐列保底）、
+    # Z = 現有 Safety 設定（來源檔案的 Adj. Safety Stock）。
+    _rate_combined = np.where(z_values <= x_values, np.maximum(y_values, z_values), np.maximum(y_values, x_values))
+    # 同一公式、改用未保底的 y_preclip：代表「沒有最低件數保底時」的建議值
+    _rate_pre = np.where(z_values <= x_values, np.maximum(y_preclip, z_values), np.maximum(y_preclip, x_values))
 
     if safety_basis == _SSR_SAFETY_BASIS_TURNDAY:
         combined = _turn_values
         combined_pre = _turn_preclip
+    elif safety_basis == _SSR_SAFETY_BASIS_ENVELOPE:
+        # 雙基準包絡（取較嚴）：同時滿足「不低於缺貨底線的月銷上限推論」與「不少於 N 日周轉」
+        combined = np.maximum(_rate_combined, _turn_values)
+        combined_pre = np.maximum(_rate_pre, _turn_preclip)
+    elif safety_basis == _SSR_SAFETY_BASIS_SERVICE:
+        combined = _svc_values
+        combined_pre = _svc_preclip
     else:
-        # 月銷倍率基準：建議值 = max(Y, Z if Z ≤ X else X)，其中
-        # X = Overstock Cap（庫存上限，RAW「Overstock Cap (X)」欄），
-        # Y = OOS Floor（缺貨底線，RAW「OOS Floor (Y)」欄，含最低 3 件保底），
-        # Z = 現有 Safety 設定（來源檔案的 Adj. Safety Stock）。
-        combined = np.where(z_values <= x_values, np.maximum(y_values, z_values), np.maximum(y_values, x_values))
-        # 同一公式、改用未保底的 y_preclip：代表「沒有最低 3 件保底時」的建議值
-        combined_pre = np.where(z_values <= x_values, np.maximum(y_preclip, z_values), np.maximum(y_preclip, x_values))
+        combined = _rate_combined
+        combined_pre = _rate_pre
 
     delta = combined - z_values
     if safety_mode == "increase_only":
@@ -944,13 +1198,15 @@ def _add_combined_recommendation_columns(
                 df[_SSR_TARGET_NOTE_COLUMN] = _note_col
             df.attrs["ssr_target_info"] = _target_info
 
-    # 保底影響偵測（供店舖問題 SKU 建議方法加註）：最終建議值停在 3 件，且未套最低
-    # 3 件保底時的本來建議值 < 3 → 建議值是因保底而停在 3（保障自動補貨）。
-    # 「只可增加」模式的最終值 = max(現有設定, 未保底建議值)，故 recommend_pre 亦取兩者較大。
+    # 保底影響偵測（供店舖問題 SKU 建議方法加註）：最終建議值停在該列的保底件數
+    # （預設 3 件；開啟分級保底時為該銷量帶的件數），且未套保底時的本來建議值低於保底
+    # → 建議值由保底決定。「只可增加」模式的最終值 = max(現有設定, 未保底建議值)，
+    # 故 recommend_pre 亦取兩者較大。
     recommend_pre = (
         combined_pre if safety_mode != "increase_only" else np.maximum(z_values, combined_pre)
     )
-    df["_safety_floor3"] = (recommend_safety == 3) & (recommend_pre < 3)
+    df["_safety_floor3"] = (recommend_safety == _floor_arr) & (recommend_pre < _floor_arr)
+    df["_safety_floor_units"] = _floor_arr
     if _target_mask is not None and _target_mask.any():
         # 指定總量分配的列，其建議值由公司指定而非保底決定 → 不標示保底影響
         df.loc[_target_mask, "_safety_floor3"] = False
@@ -960,10 +1216,11 @@ def _add_combined_recommendation_columns(
     df["Safety Qty Change 分類"] = np.where(delta > 0, "增加", np.where(delta < 0, "減少", "不變"))
 
     # 建議 Safety Stock 的周轉日數，與來源「Turnday (P90D Qty)」同一準則（P90D 日均）：
-    # = Recommend Safety Stock ÷ (Shop Monthly Sold Qty (P90D) ÷ 30)。
+    # = Recommend Safety Stock ÷ (Shop Monthly Sold Qty (P90D) ÷ 30)；
+    # 開啟動能調整時以調整後月均為分母，令周轉日數與建議值同一需求假設。
     # P90D 月均 = 0 時無周轉意義（來源為 inf），此處留空；Recommend = 0 顯示 0（零覆蓋）。
     rec_turnday = np.full(len(df), np.nan)
-    _monthly_arr = monthly_sold.values
+    _monthly_arr = _monthly_adj
     _monthly_pos = _monthly_arr > 0
     rec_turnday[_monthly_pos] = recommend_safety[_monthly_pos] / (_monthly_arr[_monthly_pos] / 30.0)
     df["Recommend Safety Stock Turnday"] = np.round(rec_turnday, 1)
@@ -1567,6 +1824,10 @@ def transform_combined(
     safety_days: dict | None = None,
     sold_days_floor: int | None = None,
     target_safety=None,
+    service_level=None,
+    demand_momentum: bool = False,
+    momentum_bounds=None,
+    band_floor=None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[str], list[str]]:
     missing = validate_input(df_input)
     if missing:
@@ -1577,6 +1838,27 @@ def transform_combined(
     _ssr_days, _ssr_day_warnings = _hybrid_safety_days(safety_days)
     warnings.extend(_ssr_day_warnings)
     _target_map = _ssr_normalize_target_map(target_safety)
+    _band_floor_map = _normalize_ssr_band_floor(band_floor)
+    _momentum_lo, _momentum_hi = _normalize_momentum_bounds(momentum_bounds)
+
+    # 新增基準／開關的資料前置檢核（缺欄時自動退回可行口徑並列 warning，不靜默）
+    if safety_basis == _SSR_SAFETY_BASIS_SERVICE and not (
+        {"Sold Qty (M-2)", "Sold Qty (M-1)"} & set(df_input.columns)
+    ):
+        warnings.append(
+            "選用「服務水平（統計）」基準，但來源檔缺少「Sold Qty (M-2)」「Sold Qty (M-1)」，"
+            "需求標準差改以 Poisson 假設（√月均銷量）估算，緩衝量可能偏保守。"
+        )
+    if demand_momentum and not {"Sold Qty (M-2)", "Sold Qty (M-1)"}.issubset(set(df_input.columns)):
+        warnings.append(
+            "已勾選「需求動能調整」，但來源檔缺少「Sold Qty (M-2)」或「Sold Qty (M-1)」，"
+            "動能係數一律為 1（不調整），建議值與未勾選時相同。"
+        )
+    if _band_floor_map and ("SKU" not in df_input.columns or "Sold Qty (P90D)" not in df_input.columns):
+        warnings.append(
+            "已勾選「銷量帶分級保底」，但來源檔缺少「SKU」或「Sold Qty (P90D)」，"
+            "保底件數一律沿用 3 件。"
+        )
 
     # Safety 來源欄相容檢查：顯示名一律視為來源名（Safety Stock (現時) = 來源檔案的 Adj. Safety Stock）
     _adj_avail = set(df_input.columns) | {_resolve_column_name(_ADJ_SAFETY_SOURCE_COL, set(df_input.columns))}
@@ -1603,6 +1885,8 @@ def transform_combined(
         df, rates_overstock, rates_oos, mtd_days, month_total_days, safety_mode=safety_mode,
         ref_date=ref_date, safety_basis=safety_basis, safety_days=_ssr_days,
         sold_days_floor=sold_days_floor, target_safety=_target_map or None,
+        service_level=service_level, demand_momentum=demand_momentum,
+        momentum_bounds=(_momentum_lo, _momentum_hi), band_floor=_band_floor_map or None,
     )
     _target_info = dict(raw.attrs.get("ssr_target_info") or {})
 
@@ -2079,9 +2363,20 @@ def _write_combined_guide_sheet(ws, stats, dimension):
         "Mix": int(_sd.get("Mix", 9)),
         "Non Tourist": int(_sd.get("Non Tourist", 7)),
     })
-    basis_txt = ("周轉天數 (按 Nature) — 建議值取 Safety 周轉所需量（有銷量或新品時最低 3 件，舊品零銷量維持 0）"
-                 if _basis == _SSR_SAFETY_BASIS_TURNDAY
-                 else "月銷倍率 (X/Y) — 建議值 = max(Y, Z if Z ≤ X else X)")
+    basis_txt = {
+        _SSR_SAFETY_BASIS_TURNDAY:
+            "周轉天數 (按 Nature) — 建議值取 Safety 周轉所需量（有銷量或新品時按保底件數，舊品零銷量維持 0）",
+        _SSR_SAFETY_BASIS_ENVELOPE:
+            "雙基準包絡 (取較嚴) — 建議值 = max(月銷倍率建議值, Safety 周轉所需量)，兩個口徑都不可低過",
+        _SSR_SAFETY_BASIS_SERVICE:
+            "服務水平 (統計) — 建議值 = ceil(日均銷 × 基準天數 + z × σ 日均 × √基準天數)",
+    }.get(_basis, "月銷倍率 (X/Y) — 建議值 = max(Y, Z if Z ≤ X else X)")
+    _svc_z = _ssr_service_z(st_.get("service_level"))
+    _sb_lo, _sb_hi = _normalize_momentum_bounds(st_.get("momentum_bounds"))
+    _band_floor_txt = (
+        {**_SSR_BAND_FLOOR_DEFAULT, **_normalize_ssr_band_floor(st_.get("band_floor"))}
+        if st_.get("band_floor") else {}
+    )
 
     _tgt_raw = st_.get("target_safety") or {}
     try:
@@ -2105,6 +2400,17 @@ def _write_combined_guide_sheet(ws, stats, dimension):
          f"{_HYBRID_DIMENSION_LABELS[dim]}（只影響 SUMMARY 區塊 ③ 的分組，不影響 Safety 建議計算）"),
         ("Safety Qty 計算模式", mode_txt),
         ("Safety 計算基準", f"{basis_txt}；基準天數：{_sd_label}"),
+        ("服務水平 z（統計基準用）",
+         f"z = {_svc_z:.4f}（服務水平 {float(st_.get('service_level') or _SSR_SERVICE_LEVEL_DEFAULT):g}%；"
+         "σ＝月需求標準差，由 M-2／M-1／CM-MTD 三個月銷量估，"
+         "可用月份少於兩個時退回 Poisson 假設 √月均）"),
+        ("需求動能調整",
+         (f"已啟用，夾限 {_sb_lo:g}–{_sb_hi:g}"
+          "（近兩個月 M-1＋CM-MTD 折月 ÷ 前兩個月 M-2＋M-1，只乘需求基準，不改歷史欄位）")
+         if st_.get("demand_momentum") else "未啟用（月銷基準照 P90D 原值）"),
+        ("銷量帶分級保底",
+         ("；".join(f"{k} {v} 件" for k, v in _band_floor_txt.items()) + "（按同 SKU 銷量帶，準則與 RAW「銷量帶」相同）")
+         if _band_floor_txt else "未啟用（一律 3 件；有銷量或 90 天內新品適用，舊品零銷量維持 0）"),
         ("指定總量分配 (Target Safety)", _tgt_txt),
         ("Overstock Rate",
          f"Tourist {os_t}%／Mix {os_m}%／Non Tourist {os_n}%（庫存上限 X = floor(月均銷售 × Rate)，有銷量或新品時另設最低 3 件；上限不超過現有 Safety）"),
@@ -2140,6 +2446,20 @@ def _write_combined_guide_sheet(ws, stats, dimension):
         "建議 Safety Stock（月銷倍率基準）= max(Y, Z if Z ≤ X else X)；"
         "建議 Safety Stock（周轉天數基準）= Safety 周轉所需量（Z = 現有 Safety 設定）；"
         "Safety Qty Change = 建議值 − Z（正=增加、負=減少、零=不變）。",
+        "建議 Safety Stock（雙基準包絡，選用）= max(月銷倍率建議值, Safety 周轉所需量)："
+        "同時滿足「不低於缺貨底線的上限推論」與「不少於基準天數的周轉」，屬較保守口徑；"
+        "兩個口徑原本已並列計算，故不需額外資料。",
+        "建議 Safety Stock（服務水平，選用）= ceil(日均銷 × 基準天數 + z × σ 日均 × √基準天數)："
+        "前半為基準天數的平均需求（與周轉天數基準同口徑），後半為需求波動緩衝；"
+        "z 按服務水平（90% 1.28／95% 1.64／97.5% 1.96／99% 2.33）；σ 由 M-2／M-1／CM-MTD 三個月銷量"
+        "估月標準差，可用月份少於兩個或三個月相同時退回 Poisson √月均；"
+        "RAW 另附「需求標準差 (月)」「服務水平 z」「變異緩衝 (件)」三欄供稽核。",
+        "需求動能調整（選用開關，可套用於任何基準）：月均／日均先乘動能係數 "
+        "m = clip(近兩個月（M-1＋CM-MTD 折月）÷ 前兩個月（M-2＋M-1）, 下限, 上限)，"
+        "修正 P90D 三個月平均的滯後；係數逐列寫入 RAW「月銷動能係數」，"
+        "未啟用時不輸出該欄、計算與現行完全相同。",
+        "銷量帶分級保底（選用開關）：保底件數按同 SKU 銷量帶取值（預設 高銷 5／中銷 3／低銷 2／零銷 0），"
+        "取代一刀切 3 件；只影響原本撞保底的列，受影響的店舖問題列按實際件數註記。",
         "指定總量分配（Target Safety，選用）：只覆寫被指定的 SKU。各店權重 = 0.5 ×（該店 Sold Qty (P90D) ÷ 同 SKU 合計）"
         "+ 0.5 ×（該店現有 Safety ÷ 同 SKU 合計），再按指定全線合計以最大餘數法分配整數件，"
         "分配總和恆等於指定值；某一半合計為 0 時該半不參與，兩半皆為 0 時退回均分。"
@@ -2160,9 +2480,9 @@ def _write_combined_guide_sheet(ws, stats, dimension):
         "銷量存貨分類（常開顯示欄）：高銷且店舖周轉日數 < 缺貨線 → 高銷缺貨；低銷且周轉 ≥ 積壓線且"
         "庫存 ≥ 保底件數 → 低銷積壓；零銷且庫存 ≥ 保底件數 → 零銷積壓；其餘 → 正常（門檻見上方 ①）；"
         "兩欄與 Safety 建議計算互相獨立。",
-        "建議值受最低 3 件保底影響時（最終建議值 = 3 件且未套保底前 < 3），"
-        "店舖問題 SKU 的建議方法加註保底原因；保底只適用於有銷量或 90 天內上市的新品，"
-        "舊品零銷量不會因保底而被上調至 3 件；建議方法亦附「建議周轉約 X 日」。",
+        "建議值受保底件數影響時（最終建議值 = 該列保底件數，且未套保底前低於該件數），"
+        "店舖問題 SKU 的建議方法加註保底原因與實際件數；保底只適用於有銷量或 90 天內上市的新品，"
+        "舊品零銷量不會因保底而被上調；建議方法亦附「建議周轉約 X 日」。",
     ]
 
     sheet_rows = [
@@ -2170,6 +2490,7 @@ def _write_combined_guide_sheet(ws, stats, dimension):
         ("RAW", "全部店舖×SKU 逐列明細與判定欄",
          "留意「Shop Stock Status」「Safety Qty Change」「Recommend Safety Stock Turnday」「銷量帶」「銷量存貨分類」；"
          "有指定總量分配時另見「Target Safety (全線合計)」「Safety 分配佔比」「Target 分配提示」；"
+         "選用服務水平基準時另見「需求標準差 (月)」「服務水平 z」「變異緩衝 (件)」，啟用需求動能時見「月銷動能係數」；"
          "「只可增加」模式不會出現「減少」（指定總量分配的列除外），且 RP Type＝ND 列不作上調"),
         ("Shop Stock Status", "採購人員×品牌之庫存異常交叉統計", "各 Buyer／品牌的分類分佈概覽"),
         ("By Shop", "各店舖層級彙總", "留意「安全庫存調整總量」與需增／需減 SKU 數較多的店舖"),
@@ -2192,17 +2513,29 @@ def _write_combined_guide_sheet(ws, stats, dimension):
         "分配值超出 X 或低於 Y 的店舖會列在「Target 分配提示」，SUMMARY ④ 亦有逐 SKU 店數統計。"
         "此類 Safety 屬臨時性質（如配合大堆頭陳列），陳列期完結後需自行調回，"
         "否則下一次 Review 會計出「需減少」。",
-        "建議值最低 3 件為保障自動補貨的保底，只適用於有銷量或 90 天內上市的新品；"
-        "舊品零銷量維持 0（不為滯銷品項設安全庫存）；受影響的店舖問題列會加註原因。",
+        "建議值最低件數為保障自動補貨的保底（預設 3 件；開啟分級保底後按銷量帶），"
+        "只適用於有銷量或 90 天內上市的新品；舊品零銷量維持 0（不為滯銷品項設安全庫存）；"
+        "受影響的店舖問題列會加註實際保底件數。",
+        "雙基準包絡／服務水平／需求動能／分級保底四項均為新增選項，預設全部關閉；"
+        "未啟用時計算、欄位與數值與舊版完全相同，可逐項開啟比較差異。",
+        "切換計算基準前先看本頁最下方 ⑥「四種計算基準與兩個選用開關」：⑤ 為月銷倍率的 X／Y 兩步圖，"
+        "⑥ 為四種基準的公式、適合情況與同一 SKU 的對照結果。",
+        "服務水平基準的 σ 需要「Sold Qty (M-2)」「Sold Qty (M-1)」；缺欄時自動改用 Poisson 假設"
+        "（√月均銷量）並列 warning，不會停止計算。",
         "分類維度只改變 SUMMARY 區塊 ③ 的分組顯示，不影響任何 Safety 建議計算。",
     ]
 
     _write_guide_sheet(
         ws, title="Safety Stock Review 說明與導讀",
-        subtitle="本頁講解此報告的 Review 邏輯與本次執行參數，並逐頁說明應留意的部分；各項判定以 RAW 逐列欄位為準。最下方的 ⑤ 為 Safety 計算邏輯圖。",
+        subtitle="本頁講解此報告的 Review 邏輯與本次執行參數，並逐頁說明應留意的部分；各項判定以 RAW 逐列欄位為準。最下方 ⑤ 為月銷倍率（X／Y）兩步計算圖、⑥ 為四種基準與兩個選用開關的選型圖。",
         params=params, logic=logic, sheet_rows=sheet_rows, tips=tips,
         image="assets/safety_logic_guide.png",
-        image_section="⑤ Safety 計算邏輯圖（與本報告建議值同一準則：Z＝Safety Stock (現時)、X0＝Overstock Cap、Y＝OOS Floor）",
+        image_section="⑤ Safety 計算邏輯圖（月銷倍率基準；與本報告建議值同一準則：Z＝Safety Stock (現時)、X0＝Overstock Cap、Y＝OOS Floor）",
         image_width_px=900,
+        images=[{
+            "path": "assets/safety_basis_guide.png",
+            "section": "⑥ 四種計算基準與兩個選用開關（選型與對照例子；只有選中的基準決定建議值）",
+            "width_px": 900,
+        }],
     )
 

@@ -1017,11 +1017,30 @@ def _add_guide_image(ws, path, anchor="A1", width_px=900):
         return False
 
 
+def _guide_image_rows(path, width_px, row_px=15.0):
+    """估算說明圖佔用的列數（供多張圖順排；缺 Pillow 或讀不到尺寸時回 26 列）。"""
+    try:
+        from PIL import Image as _PILImage
+        p = Path(path)
+        if not p.is_absolute():
+            p = Path(__file__).resolve().parent.parent / p
+        with _PILImage.open(p) as im:
+            w, h = im.size
+        if not w:
+            return 26
+        return max(2, int(round(float(width_px) * (float(h) / float(w)) / float(row_px)))) + 2
+    except Exception:
+        return 26
+
+
 def _write_guide_sheet(ws, *, title, subtitle, params, logic, sheet_rows, tips,
-                       image=None, image_section=None, image_width_px=900):
+                       image=None, image_section=None, image_width_px=900,
+                       images=None):
     """通用「說明」導讀表 writer：版面與 _write_hybrid_guide_sheet 相同。
     params: [(標籤, 內容)]；logic: [段落]；sheet_rows: [(工作表, 內容, 建議留意)]；tips: [段落]。
-    image: 選填說明圖路徑（相對路徑以專案根目錄為基準），置於 ④ 之後另開一節。"""
+    image: 選填單張說明圖路徑（相對路徑以專案根目錄為基準），置於 ④ 之後另開一節；
+    images: 選填多圖清單 [{"path", "section", "width_px"}]，排在 image 之後，
+    每張圖之後按實際尺寸預留列高，令下一節標題不會壓在圖上。"""
     def _dw(text):
         # 顯示寬度估算（全形字元約 2、半形約 1），供換行高度估算
         return sum(2 if ord(ch) > 0x2E7F else 1 for ch in str(text))
@@ -1104,6 +1123,18 @@ def _write_guide_sheet(ws, *, title, subtitle, params, logic, sheet_rows, tips,
     for text in tips:
         _bullet(text)
 
+    _imgs = []
     if image:
-        _sec(image_section or "⑤ 計算邏輯圖")
-        _add_guide_image(ws, image, anchor=f"A{r}", width_px=image_width_px)
+        _imgs.append({
+            "path": image,
+            "section": image_section or "⑤ 計算邏輯圖",
+            "width_px": image_width_px,
+        })
+    for _im in (images or []):
+        if isinstance(_im, dict) and _im.get("path"):
+            _imgs.append(_im)
+    for _idx, _im in enumerate(_imgs):
+        _sec(_im.get("section") or f"⑤ 說明圖（{_idx + 1}）")
+        _w_px = int(_im.get("width_px", 900) or 900)
+        _add_guide_image(ws, _im["path"], anchor=f"A{r}", width_px=_w_px)
+        r += _guide_image_rows(_im["path"], _w_px)
