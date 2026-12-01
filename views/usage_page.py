@@ -333,7 +333,7 @@ MODES = [
 8. 本模式不看銷售記錄（90 日有貨準則與新品除外不適用）；轉貨單「轉出店 Sold Qty (P90D)」欄供核對仍在售的轉出列
      """),
 
-    ("🚚 ND 清貨轉貨(同 OM)",
+    ("🚚 ND 清貨轉貨(同 OM) (轉貨模式)",
      """
 - 參照「D 清貨轉貨／D2 清貨轉貨（ND 限定）」的邏輯：由指定 ND 店舖清往 **同一個 OM** 的 RF 缺貨店，接收量按該店的 **Safety Stock 缺口**決定（不按銷售比例派完）
 - 讀取檔案後先列出候選轉出店舖（RP Type＝ND 且 Shop Stock Qty (CM) > 0；清貨範圍選「只清無銷量 ND」時另須 Sold Qty (P90D) ≤ 0），由使用者勾選指定轉出店舖（Site Code｜Shop Name）；未勾選轉出店舖不能執行
@@ -369,7 +369,7 @@ MODES = [
 10. A4 的「不作來源的 Shop Nature」只作用於來源側（被排除的店舖仍可收貨），與側邊欄的整體 Shop Nature 篩選（兩側同時生效）是兩回事；兩者同時使用時以較窄者為準
 11. RF 過剩作來源只在「全部 ND」時生效（「只清無銷量 ND」下 RF 只收不出）；RF 轉出量受 50%／2 件上限約束，故「轉出店 Shop Stock Qty (CM) 調前」與「轉出店可轉出量 (件)」可能不同，核對時以後者為準
      """),
-    ("🧹 強制清貨（全 SKU）",
+    ("🧹 強制清貨（全 SKU） (轉貨模式)",
      """
 - 對應 KiLo E 家族「強制清貨清單」：退倉、換季、轉陳列時把指定店舖的貨**全數清走**，不只看 ND、也不看銷量
 - **清單＝上載的整份 I14 檔**（每個 Site Code × SKU 一列），不需要額外的 ALL 欄或清單檔
@@ -605,8 +605,8 @@ st.markdown("""
         <li>✅ <b>Past 90 Days 0 Sales</b> <span style="color:#0369a1;font-size:0.84em">(Sold Qty (M-2)／Sold Qty (M-1)／Sold Qty (CM - MTD)／Shop Stock Qty (LM)／Shop Stock Qty (CM)／Site Code)</span></li>
         <li>✅ <b>P90D 0 Sales Review(轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／Sold Qty (P90D)／Shop Stock Qty (CM)；Item_Shop 缺欄時 Shop Name 留空並列 warning)</span></li>
         <li>✅ <b>ND SKU with Stock Review(轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／RP Type／Sold Qty (P90D)／Shop Stock Qty (CM)；RP Type 缺失即停止；Item_Shop 缺欄時 Shop Name 留空並列 warning)</span></li>
-        <li>✅ <b>強制清貨（全 SKU）</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／Sold Qty (P90D)／Shop Stock Qty (CM)／RP Type／Adj. Safety Stock；OM 選填)</span></li>
-        <li>✅ <b>ND 清貨轉貨(同 OM)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／RP Type／Sold Qty (P90D)／Shop Stock Qty (CM)／Adj. Safety Stock 或 Safety Stock (現時)；RP Type 或 Safety 缺失即停止；OM 為選填，缺欄時全部店舖視為同一組並列 warning)</span></li>
+        <li>✅ <b>強制清貨（全 SKU） (轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／Sold Qty (P90D)／Shop Stock Qty (CM)／RP Type／Adj. Safety Stock；OM 選填)</span></li>
+        <li>✅ <b>ND 清貨轉貨(同 OM) (轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／RP Type／Sold Qty (P90D)／Shop Stock Qty (CM)／Adj. Safety Stock 或 Safety Stock (現時)；RP Type 或 Safety 缺失即停止；OM 為選填，缺欄時全部店舖視為同一組並列 warning)</span></li>
         <li>✅ <b>Forecast Review</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／Sold Qty (M-2)／Sold Qty (M-1)／Sold Qty (CM - MTD)／Sold Qty (P90D)／Shop Stock Qty (CM))</span></li>
         <li>✅ <b>Safety Stock 月度變化分析</b> <span style="color:#0369a1;font-size:0.84em">(MONTH／YEAR（尾部欄位，恒為必要）／Site Code／Adj. Safety Stock／RP Type／Sold Qty (CM - MTD)／Net Sales (CM - MTD)／Shop Stock Qty (CM))</span></li>
         <li>✅ <b>店舖精簡SKU模式</b> <span style="color:#0369a1;font-size:0.84em">(Sold Qty (P90D)／Shop Stock Qty (LLM)、(LM) 或 (CM) 至少一個；三者同時缺失才停止；金額口徑須 Net Sales (M-2)／(M-1)／(CM - MTD)，缺欄時只出件數判定並列 warning；Top 比例可選 70%／80%)</span></li>

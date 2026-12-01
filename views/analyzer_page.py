@@ -335,10 +335,10 @@ st.markdown("""
     <div class="step"><span class="n">4</span><b>執行並下載</b><small>儀表板預覽＋一鍵匯出</small></div>
 </div>
 """, unsafe_allow_html=True)
-mode_options = ["Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "NDRF 月份對比", "Safety Stock Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM)", "強制清貨（全 SKU）", "Stock Checking", "Safety Stock x NetStock Review", "Forecast Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
+mode_options = ["Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "NDRF 月份對比", "Safety Stock Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM) (轉貨模式)", "強制清貨（全 SKU） (轉貨模式)", "Stock Checking", "Safety Stock x NetStock Review", "Forecast Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
 st.markdown("""
 <div class="mode-category-grid">
-    <div class="mode-cat-chip"><b>🔄 調貨與補貨</b>Stock Checking · Safety Stock x NetStock Review · P90D 0 Sales Review(轉貨模式) · ND SKU with Stock Review(轉貨模式) · ND 清貨轉貨(同 OM) · 強制清貨（全 SKU）</div>
+    <div class="mode-cat-chip"><b>🔄 調貨與補貨</b>Stock Checking · Safety Stock x NetStock Review · P90D 0 Sales Review(轉貨模式) · ND SKU with Stock Review(轉貨模式) · ND 清貨轉貨(同 OM) (轉貨模式) · 強制清貨（全 SKU） (轉貨模式)</div>
     <div class="mode-cat-chip"><b>🔒 安全庫存</b>Safety Stock Review · Forecast Review · Safety Stock 月度變化分析</div>
     <div class="mode-cat-chip"><b>📦 庫存健康</b>Overstock · OOS · Stock Impact · 90 日零銷售 · P90D 0 Sales</div>
     <div class="mode-cat-chip"><b>✂️ 商品與對比</b>Carry SKU · SKU 精簡 · 店舖精簡 · NDRF 月份對比 · RAW 明細轉化（含／不含 Value）</div>
@@ -360,8 +360,8 @@ MODE_DESCRIPTIONS = {
     "P90D 0 Sales Review(個別店舖)": "供個別店舖查閱自身 P90D 0 Sales 情況（Shop Stock Qty (LM) 及 (CM) 須大於 0；LLM 欄存在時（2026-10-26 起來源報表）另須 (LLM) 大於 0——三個月快照皆有貨才算 90 日真坐貨），分類固定以 MAKE UP 分類統計；輸出各店全部 SKU 明細（ALL SKU，包括 MAKE UP 與 Non-MAKE UP，不設列數上限與店舖回覆欄，按庫存由大至小排序），以及 Shop Nature 與 OM 分佈，另按 SKU 統計出現店舖數、店舖總數（分母）及佔比，並按 Buyer 統計出現店舖數。",
     "P90D 0 Sales Review(轉貨模式)": "先指定轉出店舖（0 Sales 且有庫存），其 0 Sales 有庫存列全數轉出，分配予同 SKU 有銷售記錄的店舖（不分 OM；預設按件數自動集中——3 件或以下集中 1 間、4–6 件 2 間，10–30 件最多 5 間、之後每 30 件加 1 間，0302 - MINIATURE 每間 4 件，減少每店只收 1 件與出貨分箱，可改為不限／固定 1–2 間／3–4 間；轉出總量力求全數接收）。",
     "ND SKU with Stock Review(轉貨模式)": "先指定轉出店舖（RP Type＝ND 且有庫存），其 ND 有庫存列全數轉出，分配予同 SKU 有銷售記錄（Sold Qty (P90D) > 0）的 RF 店舖（不分 OM；預設按件數自動集中——3 件或以下集中 1 間、4–6 件 2 間，10–30 件最多 5 間、之後每 30 件加 1 間，0302 - MINIATURE 每間 4 件，減少每店只收 1 件與出貨分箱，可改為不限／固定 1–2 間／3–4 間；轉出總量力求全數接收）。",
-    "強制清貨（全 SKU）": "E 家族「強制清貨清單」：把已選店舖的貨全數清走（退倉、換季、轉陳列），清單＝上載的整份 I14 檔。來源不限 RP Type——ND 全清（不看銷量）、RF 只出「庫存 − Safety」以上（保留 Safety）；接收店不必有 Safety 缺口，只受上限 max(Safety × 2, 3) 件限制；配對範圍可切換同一個 OM（預設）或跨 OM。接收次序：無貨優先 → 低於 Safety → 容量內接收，同級按 Sold Qty (P90D) 降序。",
-    "ND 清貨轉貨(同 OM)": "參照 D 清貨轉貨／D2 清貨轉貨（ND 限定）邏輯新增：先指定轉出店舖（RP Type＝ND 且有庫存），只配同一個 OM 的 RF 缺貨店，接收量按該店 Safety Stock 缺口決定——緊急缺貨（淨 0 且有銷量）補 max(Safety, 2)、潛在缺貨（淨 < Safety）補至 Safety，緊急優先；清貨範圍可切換「只清無銷量 ND（D2）」或「全部 ND（D，無銷量先清）」；每個來源可設不限／最多 2 間／最多 2 間（優化：每間可收需求 ×2），並會避免來源轉後剩 1 件。缺貨判定預設用總庫存（含在途 PO／Pending Receive），避免重複補貨；另可勾選「RF 過剩作來源」（只在全部 ND 時生效，可轉量 = min(總−Safety, max(總×50%, 2), 淨)，同組最高銷量 RF 店受保護）；可排除某些 Shop Nature 作來源（例如 Tourist 只收不出），並可設接收優先次序 Tourist → Mix → Non Tourist；優化版的上限倍數可選 1×／1.5×／2× 並可加最少 3 件，另可勾選輸出「合併轉貨單」（同一接收店同一 SKU 合併成一行）。",
+    "強制清貨（全 SKU） (轉貨模式)": "E 家族「強制清貨清單」：把已選店舖的貨全數清走（退倉、換季、轉陳列），清單＝上載的整份 I14 檔。來源不限 RP Type——ND 全清（不看銷量）、RF 只出「庫存 − Safety」以上（保留 Safety）；接收店不必有 Safety 缺口，只受上限 max(Safety × 2, 3) 件限制；配對範圍可切換同一個 OM（預設）或跨 OM。接收次序：無貨優先 → 低於 Safety → 容量內接收，同級按 Sold Qty (P90D) 降序。",
+    "ND 清貨轉貨(同 OM) (轉貨模式)": "參照 D 清貨轉貨／D2 清貨轉貨（ND 限定）邏輯新增：先指定轉出店舖（RP Type＝ND 且有庫存），只配同一個 OM 的 RF 缺貨店，接收量按該店 Safety Stock 缺口決定——緊急缺貨（淨 0 且有銷量）補 max(Safety, 2)、潛在缺貨（淨 < Safety）補至 Safety，緊急優先；清貨範圍可切換「只清無銷量 ND（D2）」或「全部 ND（D，無銷量先清）」；每個來源可設不限／最多 2 間／最多 2 間（優化：每間可收需求 ×2），並會避免來源轉後剩 1 件。缺貨判定預設用總庫存（含在途 PO／Pending Receive），避免重複補貨；另可勾選「RF 過剩作來源」（只在全部 ND 時生效，可轉量 = min(總−Safety, max(總×50%, 2), 淨)，同組最高銷量 RF 店受保護）；可排除某些 Shop Nature 作來源（例如 Tourist 只收不出），並可設接收優先次序 Tourist → Mix → Non Tourist；優化版的上限倍數可選 1×／1.5×／2× 並可加最少 3 件，另可勾選輸出「合併轉貨單」（同一接收店同一 SKU 合併成一行）。",
     "Stock Checking": "檢查遊客區缺貨，並由其他區域調貨補足（ND 店舖不作調入需求方，仍可作來源）；0 銷售有庫存須符合 90 日真坐貨（三個月快照皆無銷售、LM／LLM 有貨、非 90 天內新品）才全數可轉出。",
     "Safety Stock x NetStock Review": "以調貨事件審查安全庫存設定是否合理。",
     "Forecast Review": "按品項計算建議訂貨量，並檢視店舖覆蓋日數（店舖覆蓋與缺貨／風險店數只計 RF 店舖，ND 店已停補貨不納入）。",
@@ -429,8 +429,8 @@ def _sales_threshold_inputs(prefix: str):
 
 _OP90DT_MODE = "P90D 0 Sales Review(轉貨模式)"
 _NDTR_MODE = "ND SKU with Stock Review(轉貨模式)"
-_NDCLR_MODE = "ND 清貨轉貨(同 OM)"
-_FCLR_MODE = "強制清貨（全 SKU）"
+_NDCLR_MODE = "ND 清貨轉貨(同 OM) (轉貨模式)"
+_FCLR_MODE = "強制清貨（全 SKU） (轉貨模式)"
 _RAW_CONVERT_MODE = "RAW 明細轉化"
 _RAW_CONVERT_NO_VALUE_MODE = "RAW 明細轉化 (不含 Value)"
 _RAW_CONVERT_MODES = (_RAW_CONVERT_MODE, _RAW_CONVERT_NO_VALUE_MODE)
@@ -875,8 +875,8 @@ MODE_KEYS = {
     "P90D 0 Sales Review(個別店舖)": {"prefix": "op90ds_", "processed": False, "raw_df": None, "by_shop": None, "top10": None, "by_nature": None, "by_om": None, "by_sku": None, "by_buyer": None, "excel_data": None, "warnings": []},
     "P90D 0 Sales Review(轉貨模式)": {"prefix": "op90dt_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
     "ND SKU with Stock Review(轉貨模式)": {"prefix": "ndtr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
-    "強制清貨（全 SKU）": {"prefix": "fclr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
-    "ND 清貨轉貨(同 OM)": {"prefix": "ndclr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
+    _FCLR_MODE: {"prefix": "fclr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
+    _NDCLR_MODE: {"prefix": "ndclr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
     "Stock Checking": {"prefix": "stock_chk_", "processed": False, "summary_df": None, "raw_df": None, "stats": None, "excel_data": None, "warnings": []},
     "Safety Stock x NetStock Review": {"prefix": "hybrid_", "processed": False, "raw_df": None, "sc_summary": None, "diagnosis": None, "diagnosis_om": None, "diag_summary": None, "stats": None, "excel_data": None, "params": None, "warnings": []},
     "Forecast Review": {"prefix": "fc_", "processed": False, "main_df": None, "coverage_df": None, "buyer_df": None, "raw_df": None, "stats": None, "excel_data": None, "warnings": []},

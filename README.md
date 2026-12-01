@@ -8,7 +8,7 @@
 |------|------|
 | 檔案上傳與驗證 | 上傳 By SKUxShop Excel (.xlsx)，自動檢核必要欄位 |
 | 資料清理 | 全部模式共用：剔除表格尾部的 `Total` 合計列與 `Applied filters` 註腳（以 Column A 判定，不依賴第一欄標題）、`117 - Marketing` 列與 Buyer 空白列；首屏「有效資料行數」顯示剔除後行數及剔除數量，Total 列不參與任何統計與分配 |
-| 模式選擇 | Overstock Review / OOS Review / Carry SKU Review / SKU 精簡 Review / 店舖精簡SKU模式 / 店舖精簡SKU模式（指定店舖） / NDRF 月份對比 / Safety Stock Review / Stock Impact Analysis / Stock Impact Analysis（簡化）/ Past 90 Days 0 Sales / P90D 0 Sales Review(Shop回覆) / P90D 0 Sales Review(個別店舖) / P90D 0 Sales Review（轉貨模式） / ND SKU with Stock Review（轉貨模式） / ND 清貨轉貨（同 OM） / 強制清貨（全 SKU） / Stock Checking / Safety Stock x NetStock Review / Safety Stock 月度變化分析 / Forecast Review / RAW 明細轉化 / RAW 明細轉化 (不含 Value) |
+| 模式選擇 | Overstock Review / OOS Review / Carry SKU Review / SKU 精簡 Review / 店舖精簡SKU模式 / 店舖精簡SKU模式（指定店舖） / NDRF 月份對比 / Safety Stock Review / Stock Impact Analysis / Stock Impact Analysis（簡化）/ Past 90 Days 0 Sales / P90D 0 Sales Review(Shop回覆) / P90D 0 Sales Review(個別店舖) / P90D 0 Sales Review（轉貨模式） / ND SKU with Stock Review（轉貨模式） / ND 清貨轉貨（同 OM）（轉貨模式） / 強制清貨（全 SKU）（轉貨模式） / Stock Checking / Safety Stock x NetStock Review / Safety Stock 月度變化分析 / Forecast Review / RAW 明細轉化 / RAW 明細轉化 (不含 Value) |
 | Overstock 分析 | 篩選 P90D 零銷售及超過月均兩倍之庫存過賸品項 |
 | OOS 分析 | 篩選缺貨（0 Stock）、潛在缺貨（Turnday < 7）及 Safety Qty 不足 |
 | SKU 精簡分析 | 針對 RP Type = ND 的 SKU 建議退倉（Warehouse 可退倉、Vendor 另有安排），依 Supply Source × Shop Stock Status 雙層分類 |
