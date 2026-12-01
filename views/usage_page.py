@@ -349,8 +349,9 @@ MODES = [
 - 按 SKU 統計出現 P90D 0 Sales 的店舖數（已刪除重複），另計算「店舖總數 (分母)」（本次上載資料經 Shop Nature 篩選後的店舖總數）、「無銷售店舖佔比」（無銷售店舖數 ÷ 店舖總數）及排名，按無銷售店舖數由大至小排序，方便識別最多店舖積壓的 SKU
 - 另設「最多店舖無銷售SKU」摘要工作表：按無銷售店舖數取前 20 個 SKU，附 SKU 屬性、無銷售店舖數、店舖總數 (分母)、無銷售店舖佔比及庫存總數；完整清單仍保留於 By SKU
 - 按 Buyer 統計出現 P90D 0 Sales 的店舖數（已刪除重複），按出現店舖數由大至小排序，方便識別最多店舖積壓的採購負責人
-- 七個工作表均不含 Value／COGS／GP 欄位
-- 輸出：By Shop、店舖90日零銷售Top 10 SKU回覆、最多店舖無銷售SKU、By Nature、By OM、By SKU、By Buyer
+- **Block 數統計**：來源檔有 `Shop Blocked Qty (CM)`（店舖已安排退貨）且有 P90D 0 Sales 待退列時另加一頁，按 SKU 彙總待退件數——出現店舖數、行數、待退件數合計、待退後剩餘庫存合計、全數待退店舖數；只計 P90D 0 Sales 且待退件數大於 0 的列，**包括待退後 Shop Stock Qty (CM) 已扣至 0（全數待退）而被主表剔除的列**——這些列在主表完全看不到，須靠此頁核對
+- 所有工作表均不含 Value／COGS／GP 欄位
+- 輸出：By Shop、店舖90日零銷售Top 10 SKU回覆、最多店舖無銷售SKU、By Nature、By OM、By SKU、By Buyer（有 P90D 0 Sales 待退資料時另加「Block 數統計」）
      """,
      """
 針對 `Shop Stock Status` 去除前後空格後完全相符者收錄：
@@ -359,6 +360,7 @@ MODES = [
 3. SKU 數一律已刪除重複；庫存總數為 Shop Stock Qty (CM) 加總
 4. 以 Item Class 或 Adj. MCH1 分類時，分組欄按固定順序排列（Item Class：A1→D；MCH1：編號排序），空白值歸入「空白」組
 5. 店舖總數（分母）＝清理及 Shop Nature 篩選後的上載資料店舖數（Site Code 已刪除重複、空白不計），不是只有 P90D 0 Sales 的店舖數；無銷售店舖佔比＝出現店舖數 ÷ 店舖總數，Excel 以 0.0% 顯示
+6. Block 數統計只計 Shop Stock Status 為 P90D 0 Sales 且 Shop Blocked Qty (CM) 大於 0 的列，不受主表「Shop Stock Qty (CM) 大於 0」準則限制（待退件數已於清理階段由 Shop Stock Qty (CM) 扣走，全數待退的列在主表會被剔除）；來源檔沒有該欄時不輸出此頁
      """),
 
     ("📦 P90D 0 Sales Review(個別店舖)",

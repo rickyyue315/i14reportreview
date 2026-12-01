@@ -1,5 +1,37 @@
 # 版本記錄
 
+## v1.125.0 (2026-12-01)
+
+P90D 0 Sales Review(Shop回覆) 新增「Block 數統計」工作表，按 SKU 列出店舖已安排退貨（`Shop Blocked Qty (CM)`）的件數。
+
+### 背景
+
+自 2026-11-24 起來源報表新增 `Shop Blocked Qty (CM)`（店舖已安排退貨、系統尚未扣減），本模式在清理階段已由 `Shop Stock Qty (CM)` 扣走此欄。副作用是待退件數在主表完全看不到：扣減後 CM 為 0 的列（全數待退）更會被「CM > 0」準則剔除，既不在 By Shop 也不在 By SKU——店舖回覆時無法分辨「已安排退貨」與「仍待回覆」。
+
+### 新增工作表
+
+- 只計 `Shop Stock Status` 為 Overstock (P90D 0 Sales) 且 `Shop Blocked Qty (CM)` 大於 0 的列，**包括扣減後 CM 為 0 而被主表剔除的列**
+- 每個 SKU 一列：排名、SKU 屬性（SKU Desc／Brand／Buyer／MAKE UP 分類／Adj. MCH1／Item Class／Item Status／Launch Date）、出現店舖數、P90D 0 Sales 行數、Shop Blocked Qty (CM) 總數、待退後 Shop Stock Qty (CM) 總數、全數待退店舖數（待退後剩餘為 0 的店舖）
+- 按待退件數由大至小排序（同件數按出現店舖數、再按 SKU），末列「總計」
+- 來源檔沒有該欄、或沒有 P90D 0 Sales 待退列時不輸出此工作表（維持原有頁數）
+- 位置在「By SKU」之後、「By Buyer」之前；欄位同樣不含 Value／COGS／GP
+
+### 介面
+
+- 結果頁新增「🚫 Block 數統計」分頁；摘要第二排加第 4 張卡「待退件數（Blocked）」（件數＋SKU 數／店舖數），無待退資料時顯示「—」
+- CM 排除 warning 加註「其中 N 列為全數待退：Shop Blocked Qty (CM) 已扣至 0，可於「Block 數統計」查看」，不再一律寫成「現時無貨，可能已調離」
+
+### 實作
+
+- `modes/overstock_p90d.py`：新增 `_OP90D_BLOCKED_SHEET`／`_OP90D_BLOCKED_COLUMNS`／`_OP90D_BLOCKED_EXTRA_KEY`、`_op90d_blocked_detail()`、`_build_op90d_blocked_by_sku()`；`_prepare_filtered()` 改為回傳 `(raw, blocked_detail)`；`transform_overstock_p90d()` 加 `extra_outputs` 參數（原有六個回傳值不變，舊呼叫不受影響）；`generate_excel_overstock_p90d()` 加 `blocked_by_sku`
+- `views/analyzer_page.py`：transform 傳入 `extra_outputs`、新增分頁與摘要卡、session state 加 `op90d_blocked_by_sku`
+- `views/usage_page.py`：模式說明與判定準則第 6 點同步
+
+### 驗證
+
+- 新增 `tests/test_op90d_blocked_stats.py` 12 項：按 SKU 彙總（同店多列、跨店、全數待退）、只計 P90D 0 Sales 狀態、零待退不入表、全數待退列主表剔除但統計保留、待退大於庫存按 0 件計、缺欄空表、Excel 有／無此頁與欄名、原有六個回傳值不變
+- 以 `By SKUxShop_110940603001_Blocked SKU_24Nov2026.xlsx` 實測：25 列待退、合計 135 件、涉及 25 間店舖（其中 24 間全數待退），與來源檔逐列核對一致；全套測試 `2039 passed, 4 skipped`
+
 ## v1.124.0 (2026-12-01)
 
 Safety Stock Review 新增四種計算邏輯，全部以「新增選項」形式加入（預設不選用／不勾選）：**雙基準包絡**、**服務水平統計**、**需求動能調整**、**銷量帶分級保底**。原有兩條基準（月銷倍率、周轉天數）與全部欄名、工作表、排序、數值一律不變——四項全部關閉時，輸出與 v1.123.0 逐格相同（已有回歸測試斷言）。

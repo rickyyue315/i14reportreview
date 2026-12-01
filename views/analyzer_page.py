@@ -76,7 +76,7 @@ from transformer import (
     _SHOP_BLOCKED_QTY_COLUMN, shop_blocked_qty_summary,
     count_valid_source_rows,
     _build_op90d_by_sku, _build_op90d_by_buyer,
-    _build_op90d_top_no_sales_sku,
+    _build_op90d_top_no_sales_sku, _build_op90d_blocked_by_sku,
     _HYBRID_FULL_SAFETY_SHEET,
     transform_safety_monthly, generate_excel_safety_monthly,
     safety_monthly_dashboard_metrics, _SAFM_PIVOT_METRICS,
@@ -871,7 +871,7 @@ MODE_KEYS = {
 	    "Stock Impact Analysis": {"prefix": "stock_impact_", "processed": False, "summary_brand": None, "summary_buyer": None, "summary_category": None, "sku_diagnosis": None, "inv_distribution": None, "raw_slim": None, "excel_data": None, "warnings": []},
     "Stock Impact Analysis (簡化)": {"prefix": "stock_impact_simp_", "processed": False, "raw_df": None, "sku_monthly_analysis": None, "sku_soh_summary": None, "excel_data": None, "warnings": []},
     "Past 90 Days 0 Sales": {"prefix": "p90ds_", "processed": False, "summary_df": None, "raw_df": None, "excel_data": None, "warnings": []},
-    "P90D 0 Sales Review(Shop回覆)": {"prefix": "op90d_", "processed": False, "raw_df": None, "by_shop": None, "top10": None, "by_nature": None, "by_om": None, "by_sku": None, "top_no_sales_sku": None, "by_buyer": None, "excel_data": None, "warnings": [], "include_makeup": False, "breakdown_value": "makeup"},
+    "P90D 0 Sales Review(Shop回覆)": {"prefix": "op90d_", "processed": False, "raw_df": None, "by_shop": None, "top10": None, "by_nature": None, "by_om": None, "by_sku": None, "top_no_sales_sku": None, "by_buyer": None, "blocked_by_sku": None, "excel_data": None, "warnings": [], "include_makeup": False, "breakdown_value": "makeup"},
     "P90D 0 Sales Review(個別店舖)": {"prefix": "op90ds_", "processed": False, "raw_df": None, "by_shop": None, "top10": None, "by_nature": None, "by_om": None, "by_sku": None, "by_buyer": None, "excel_data": None, "warnings": []},
     "P90D 0 Sales Review(轉貨模式)": {"prefix": "op90dt_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
     "ND SKU with Stock Review(轉貨模式)": {"prefix": "ndtr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
@@ -4448,17 +4448,20 @@ if uploaded_file is not None:
                     st.session_state.p90ds_warnings = _warnings
                 elif mode == "P90D 0 Sales Review(Shop回覆)":
                     _op90d_breakdown = _op90d_bd_options.get(_op90d_bd_label, "makeup")
+                    _op90d_extra = {}
                     raw_df, by_shop_df, top10_df, by_nature_df, by_om_df, _warnings = transform_overstock_p90d(
                         df_input,
                         progress_callback=_cb_transform,
                         shop_natures=selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
                         include_makeup=bool(st.session_state.get("op90d_include_makeup", False)),
                         breakdown=_op90d_breakdown,
+                        extra_outputs=_op90d_extra,
                     )
                     by_sku_df = _build_op90d_by_sku(raw_df)
                     top_no_sales_df = _build_op90d_top_no_sales_sku(by_sku=by_sku_df)
                     by_buyer_df = _build_op90d_by_buyer(raw_df)
-                    buf = generate_excel_overstock_p90d(by_shop_df, top10_df, by_nature_df, by_om_df, progress_callback=_cb_excel, include_raw=_include_raw, by_sku=by_sku_df, by_buyer=by_buyer_df, top_no_sales_sku=top_no_sales_df)
+                    blocked_by_sku_df = _op90d_extra.get("blocked_by_sku")
+                    buf = generate_excel_overstock_p90d(by_shop_df, top10_df, by_nature_df, by_om_df, progress_callback=_cb_excel, include_raw=_include_raw, by_sku=by_sku_df, by_buyer=by_buyer_df, top_no_sales_sku=top_no_sales_df, blocked_by_sku=blocked_by_sku_df)
                     st.session_state.op90d_processed = True
                     st.session_state.op90d_raw_df = raw_df
                     st.session_state.op90d_by_shop = by_shop_df
@@ -4468,6 +4471,7 @@ if uploaded_file is not None:
                     st.session_state.op90d_by_sku = by_sku_df
                     st.session_state.op90d_top_no_sales_sku = top_no_sales_df
                     st.session_state.op90d_by_buyer = by_buyer_df
+                    st.session_state.op90d_blocked_by_sku = blocked_by_sku_df
                     st.session_state.op90d_excel_data = buf
                     st.session_state.op90d_warnings = _warnings
                     st.session_state.op90d_breakdown_value = _op90d_breakdown
@@ -5531,6 +5535,7 @@ if uploaded_file is not None:
                     by_buyer_df = _build_op90d_by_buyer(raw_df)
                 except Exception:
                     by_buyer_df = None
+            blocked_by_sku_df = st.session_state.get("op90d_blocked_by_sku")
             excel_data = st.session_state.op90d_excel_data
 
             st.markdown('<div class="section-banner"><h3>📦 P90D 0 Sales 分析摘要</h3></div>', unsafe_allow_html=True)
@@ -5589,7 +5594,7 @@ if uploaded_file is not None:
 
             st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
 
-            r2_col1, r2_col2, r2_col3 = st.columns(3)
+            r2_col1, r2_col2, r2_col3, r2_col4 = st.columns(4)
             with r2_col1:
                 st.markdown(f"""
                 <div class="metric-card" style="border-left-color: #8b5cf6;">
@@ -5625,11 +5630,39 @@ if uploaded_file is not None:
                     <div class="metric-desc">{_top_ns_desc}</div>
                 </div>
                 """, unsafe_allow_html=True)
+            with r2_col4:
+                _blk_total = None
+                if blocked_by_sku_df is not None and not blocked_by_sku_df.empty:
+                    _blk_total_rows = blocked_by_sku_df[
+                        blocked_by_sku_df["SKU"].astype(str).str.strip() == "總計"
+                    ]
+                    if not _blk_total_rows.empty:
+                        _blk_total = _blk_total_rows.iloc[0]
+                    _blk_skus = len(blocked_by_sku_df) - (0 if _blk_total is None else 1)
+                else:
+                    _blk_skus = 0
+                if _blk_total is not None:
+                    _blk_qty_val = _blk_total.get("Shop Blocked Qty (CM) 總數")
+                    _blk_shops_val = _blk_total.get("出現店舖數")
+                    _blk_qty = int(_blk_qty_val) if pd.notna(_blk_qty_val) else 0
+                    _blk_shops = int(_blk_shops_val) if pd.notna(_blk_shops_val) else 0
+                    _blk_value = f"{_blk_qty:,}"
+                    _blk_desc = f"{_blk_skus:,} 個 SKU／{_blk_shops:,} 間店舖已安排退貨"
+                else:
+                    _blk_value = "—"
+                    _blk_desc = "來源檔無「Shop Blocked Qty (CM)」或全部為 0"
+                st.markdown(f"""
+                <div class="metric-card" style="border-left-color: #14b8a6;">
+                    <div class="metric-title">待退件數（Blocked）</div>
+                    <div class="metric-value" style="color: #14b8a6;">{_blk_value}</div>
+                    <div class="metric-desc">{_blk_desc}</div>
+                </div>
+                """, unsafe_allow_html=True)
 
         
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
-            tab_shop, tab_top, tab_sku, tab_buyer, tab_nature, tab_om = st.tabs(["🏪 By Shop（店舖統計）", "📝 店舖90日零銷售Top 10 SKU回覆", "🏆 最多店舖無銷售 SKU", "👤 By Buyer（出現店舖數）", "🏬 By Nature", "🗺️ By OM"])
+            tab_shop, tab_top, tab_sku, tab_block, tab_buyer, tab_nature, tab_om = st.tabs(["🏪 By Shop（店舖統計）", "📝 店舖90日零銷售Top 10 SKU回覆", "🏆 最多店舖無銷售 SKU", "🚫 Block 數統計", "👤 By Buyer（出現店舖數）", "🏬 By Nature", "🗺️ By OM"])
             _op90d_bd_name = {"makeup": "MAKE UP 分類", "item_class": "Item Class", "mch1": "Adj. MCH1",
                               "makeup_item": "MAKE UP × Item Class", "makeup_mch1": "MAKE UP × Adj. MCH1"}.get(
                 st.session_state.get("op90d_breakdown_value", "makeup"), "MAKE UP 分類")
@@ -5707,6 +5740,23 @@ if uploaded_file is not None:
                             st.info("無符合資料")
                 else:
                     st.info("無符合資料")
+            with tab_block:
+                st.markdown("#### 待退件數（Shop Blocked Qty (CM)）— 按 SKU 彙總")
+                st.caption(
+                    "只計 Shop Stock Status 為 P90D 0 Sales 且「Shop Blocked Qty (CM)」大於 0 的列；"
+                    "包括待退後 Shop Stock Qty (CM) 為 0（全數待退）而被主表剔除的列。"
+                    "「待退後 Shop Stock Qty (CM) 總數」為扣走待退件數後的剩餘庫存；"
+                    "「全數待退店舖數」為待退後剩餘為 0 的店舖數。"
+                )
+                if blocked_by_sku_df is not None and not blocked_by_sku_df.empty:
+                    st.dataframe(blocked_by_sku_df, width='stretch', hide_index=True)
+                    st.caption(
+                        f"共 {len(blocked_by_sku_df) - 1:,} 個 SKU；完整資料見下載 Excel 的「Block 數統計」工作表。"
+                    )
+                else:
+                    st.info(
+                        "無待退資料：來源檔沒有「Shop Blocked Qty (CM)」欄，或沒有 P90D 0 Sales 而待退件數大於 0 的列。"
+                    )
             with tab_buyer:
                 st.markdown("#### 各 Buyer 出現 P90D 0 Sales 的店舖數（按出現店舖數由大至小排序）")
                 if by_buyer_df is not None and not by_buyer_df.empty:

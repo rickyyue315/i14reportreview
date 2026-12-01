@@ -403,6 +403,7 @@ SUMMARY 工作表統計 Safety Qty Change 分類（增加 / 減少 / 不變）�
 | 店舖問題 SKU | 每間店舖需行動列（問題＋建議方法；Stock Checking／Safety Stock Review／混合模式；Safety Stock Review 與混合模式的建議方法附建議值周轉日數，建議值受最低 3 件保底影響時另加註保底原因；Stock Checking 與 Safety Stock Review 表末另附「銷量帶」「銷量存貨分類」兩欄） |
 | Shop Stock Status | 採購人員 x 品牌之庫存異常交叉統計表 |
 | By Shop | 各店舖層級之彙總分析 |
+| Block 數統計 | P90D 0 Sales Review(Shop回覆) — 按 SKU 彙總店舖已安排退貨的件數（出現店舖數／行數／Shop Blocked Qty (CM) 總數／待退後 Shop Stock Qty (CM) 總數／全數待退店舖數）；只計 P90D 0 Sales 且待退件數大於 0 的列，包括待退後 CM 為 0（全數待退）而被主表剔除的列；來源缺欄或無待退列時不輸出此工作表 |
 | SUMMARY | 分類統計 — ① Safety Qty Change 分類（增加/減少/不變）與 ② ND 建議分類，另附 ③ Safety Qty Change 分類 × 分類維度交叉表（列數／SKU 數／Safety Qty Change 合計，含總計列；分組按所選分類維度切換）、④ 指定總量分配逐 SKU 對帳（僅有指定 SKU 時）、⑤ 影響範圍統計（多少個 Brand／Buyer／店舖有 ND 退場／Safety 設定不足／Safety 設定過高），以及兩張「店舖問題 SKU」的樞紐分析表：⑥ Buyer＞Brand（黃底小計，可收合）、⑦ Site Code／Shop Name（表頭可篩選），欄為 問題類型 × 行數／加總 - Safety Qty Change（Safety Stock Review） |
 | 分析摘要 | 儀表板 — 關鍵指標總覽 |
 | Summary | SKU 級調貨彙總 — 庫存/月銷加總、TurnDay、涉及店舖數、佔比、調貨提示、存貨偏重提示（門檻按維度切換：nature／rp／both 為分組庫存佔比 ≥40% 且較銷量佔比高 ≥20 個百分點，om 為 ≥25% 且差距 ≥12 個百分點，nature_om／sales_nature 為 ≥12% 且差距 ≥8 個百分點，sales 為 ≥30% 且差距 ≥15 個百分點；店舖數為同 SKU 同組 Site Code 不重複計數，空白不計；混合模式按所選分類維度分組——nature 三組／rp 兩組 RF／ND／both 六組／om 動態 OM 名單／nature_om 三 Nature × OM／sales 四銷量帶／sales_nature 三 Nature × 四帶 12 組；Stock Checking 與混合模式的 Summary 均以醒目橘底加強顯示偏重提示與偏重分組的庫存佔比欄；混合模式另於以銷量／銷量＋Shop Nature 分類時以醒目紅底標示零銷組庫存佔比大於 0% 的儲存格（零銷售而仍有存貨，理論上全屬 Overstock））（Stock Checking 及混合模式均按所選分類維度分組——Stock Checking 於 v1.37.0 起支援七選一維度，調貨計算不隨維度改變） |

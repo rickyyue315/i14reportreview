@@ -15,7 +15,8 @@ CM 與 LLM 的排除列數分別列 warning）。
 MAKE UP 判定：``Adj. MCH1`` 去除前後空格後等於 ``02 - MAKE UP`` 者為 MAKE UP，
 其餘（含空白）一律為 Non-MAKE UP。
 
-輸出六個工作表（不輸出 RAW，所有欄位均不含 Value／COGS／GP）：
+輸出六個工作表（不輸出 RAW，所有欄位均不含 Value／COGS／GP；來源檔有
+Shop Blocked Qty (CM) 且有 P90D 0 Sales 待退列時另加第七個「Block 數統計」）：
 1. By Shop — 各店舖 P90D 0 Sales SKU 總數（已刪除重複）、庫存總數及各分類 SKU 數與庫存總數；
    分類維度可切換：MAKE UP 分類、Item Class、Adj. MCH1、交叉維度（MAKE UP × Item Class、
    MAKE UP × Adj. MCH1：每個店舖／分組按 MAKE UP／Non-MAKE UP 逐列，欄為次分類分項與小計）
@@ -25,7 +26,11 @@ MAKE UP 判定：``Adj. MCH1`` 去除前後空格後等於 ``02 - MAKE UP`` 者�
 3. By Nature — 按 Shop Nature 分佈（分組欄隨分類維度變動）
 4. By OM — 按 OM 分佈（分組欄隨分類維度變動）
 5. By SKU — 按 SKU 統計出現 P90D 0 Sales 的店舖數（已刪除重複），按出現店舖數由大至小排序
-6. By Buyer — 按 Buyer 統計出現 P90D 0 Sales 的店舖數（已刪除重複），按出現店舖數由大至小排序
+6. Block 數統計 — 按 SKU 彙總「Shop Blocked Qty (CM)」（店舖已安排退貨的件數）：
+   只計 Shop Stock Status 為 P90D 0 Sales 且待退件數大於 0 的列，包括扣減後
+   Shop Stock Qty (CM) 為 0（全數待退）而被主表剔除的列；待退件數為 0、
+   或來源檔沒有該欄時不輸出此工作表
+7. By Buyer — 按 Buyer 統計出現 P90D 0 Sales 的店舖數（已刪除重複），按出現店舖數由大至小排序
 
 個別店舖版（P90D 0 Sales Review(個別店舖)）：篩選準則相同，分類固定以 MAKE UP 分類；
 明細工作表為「店舖90日零銷售ALL SKU」，列出各店舖全部 SKU（包括 MAKE UP 與
@@ -44,6 +49,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 
 from modes.common import (
+    _SHOP_BLOCKED_QTY_COLUMN,
     _auto_width,
     _cached_shop_names,
     _clean_dataframe,
@@ -73,6 +79,7 @@ __all__ = [
     "_build_op90d_by_sku",
     "_build_op90d_top_no_sales_sku",
     "_build_op90d_by_buyer",
+    "_build_op90d_blocked_by_sku",
     "_OP90D_STATUS",
     "_OP90D_MAKEUP_MCH1",
     "_OP90D_BREAKDOWN_MAKEUP",
@@ -96,6 +103,9 @@ __all__ = [
     "_OP90D_TOP_NO_SALES_COLUMNS",
     "_OP90D_TOP_NO_SALES_DEFAULT",
     "_OP90D_BY_BUYER_COLUMNS",
+    "_OP90D_BLOCKED_SHEET",
+    "_OP90D_BLOCKED_COLUMNS",
+    "_OP90D_BLOCKED_EXTRA_KEY",
 ]
 
 _OP90D_STATUS = "Overstock (P90D 0 Sales)"
@@ -108,8 +118,12 @@ _OP90D_TOTAL_SHOPS_ATTR = "_op90d_total_shops"
 # LLM 排除列數（Shop Stock Status 為 P90D 0 Sales 且 LM > 0，但 LLM = 0 而按 90 日準則排除）
 _OP90D_LLM_EXCLUDED_ATTR = "_op90d_llm_excluded"
 
-# CM 排除列數（Shop Stock Status 為 P90D 0 Sales 且 LM > 0，但 CM = 0——現時無貨，可能已調離）
+# CM 排除列數（Shop Stock Status 為 P90D 0 Sales 且 LM > 0，但 CM = 0——現時無貨：
+# 可能已安排退貨（Blocked 扣至 0）或已調離）
 _OP90D_CM_EXCLUDED_ATTR = "_op90d_cm_excluded"
+
+# 上述 CM 排除列中，因全數待退（Shop Blocked Qty (CM) 扣至 0）而排除的列數
+_OP90D_CM_BLOCKED_EXCLUDED_ATTR = "_op90d_cm_blocked_excluded"
 
 _OP90D_MAKEUP_LABEL = "MAKE UP"
 _OP90D_NON_MAKEUP_LABEL = "Non-MAKE UP"
@@ -265,6 +279,34 @@ _OP90D_BY_BUYER_COLUMNS = [
     "Shop Stock Qty (CM) 總數",
 ]
 
+# ── Block 數統計（依 SKU 彙總 Shop Blocked Qty (CM)）─────────────────────────
+# 2026-11-24 起來源報表新增 Shop Blocked Qty (CM)（店舖已安排退貨）：本模式的
+# Shop Stock Qty (CM) 已於清理階段扣走此欄，待退件數在主表完全看不到，
+# 扣減後為 0（全數待退）的列更會被 CM > 0 準則剔除。此工作表把待退件數獨立列出，
+# 只計 Shop Stock Status 為 P90D 0 Sales 且待退件數大於 0 的列（含已被主表剔除者），
+# 供店舖回覆流程核對「已安排退貨」與「仍待回覆」的分界。
+_OP90D_BLOCKED_SHEET = "Block 數統計"
+# 待退明細（_op90d_blocked_detail）只在 transform 內短暫存在，經 extra_outputs 交回介面；
+# 不併入 raw（raw 已被 CM > 0 準則篩過，全數待退的列不在其中）
+_OP90D_BLOCKED_EXTRA_KEY = "blocked_by_sku"
+_OP90D_BLOCKED_COLUMNS = [
+    "排名",
+    "SKU",
+    "SKU Desc",
+    "Brand",
+    "Buyer",
+    "MAKE UP 分類",
+    "Adj. MCH1",
+    "Item Class",
+    "Item Status",
+    "Launch Date",
+    "出現店舖數",
+    "P90D 0 Sales 行數",
+    "Shop Blocked Qty (CM) 總數",
+    "待退後 Shop Stock Qty (CM) 總數",
+    "全數待退店舖數",
+]
+
 # 以文字形式輸出的識別欄：Excel 內不套用千分位數值格式
 # Launch Date 亦列入——來源常為 YYYYMMDD 數字（如 20260501），套用千分位會誤顯示為 20,260,501
 _OP90D_TEXT_COLUMNS = frozenset({
@@ -313,8 +355,49 @@ def _representative_nature(group: pd.DataFrame) -> str:
     return str(vals.value_counts().index[0])
 
 
+_OP90D_BLOCKED_DETAIL_COLUMNS = [
+    "SKU", "Site Code", "SKU Desc", "Brand", "Buyer", "Adj. MCH1",
+    "Item Class", "Item Status", "Launch Date",
+    "Shop Blocked Qty (CM)", "Shop Stock Qty (CM)",
+]
+
+
+def _op90d_blocked_detail(df: pd.DataFrame, status: pd.Series,
+                          blocked: pd.Series | None = None) -> pd.DataFrame:
+    """抽出待退明細：Shop Stock Status 為 P90D 0 Sales 且 Shop Blocked Qty (CM) 大於 0。
+
+    ``df`` 須為已清理的資料（Shop Blocked Qty (CM) 已由 Shop Stock Qty (CM) 扣走），
+    故明細內的「Shop Stock Qty (CM)」＝待退後剩餘件數。``blocked`` 可傳入已計好的
+    待退件數序列，避免重複轉數值。來源檔沒有該欄、或沒有符合的列時回傳空表。
+    """
+    if df is None or df.empty:
+        return pd.DataFrame(columns=_OP90D_BLOCKED_DETAIL_COLUMNS)
+    avail = set(df.columns)
+    blocked_col = _resolve_column_name(_SHOP_BLOCKED_QTY_COLUMN, avail)
+    if blocked_col is None:
+        return pd.DataFrame(columns=_OP90D_BLOCKED_DETAIL_COLUMNS)
+    if blocked is None:
+        blocked = _safe_numeric(df[blocked_col])
+        blocked = blocked.where(blocked > 0, 0.0)
+    mask = (status == _OP90D_STATUS) & (blocked > 0)
+    if not bool(mask.any()):
+        return pd.DataFrame(columns=_OP90D_BLOCKED_DETAIL_COLUMNS)
+    detail = pd.DataFrame(index=df.index[mask])
+    for col in _OP90D_BLOCKED_DETAIL_COLUMNS[:9]:
+        actual = _resolve_column_name(col, avail)
+        detail[col] = df.loc[mask, actual] if actual is not None else ""
+    detail["Shop Blocked Qty (CM)"] = blocked[mask]
+    qty_col = _resolve_column_name("Shop Stock Qty (CM)", avail)
+    detail["Shop Stock Qty (CM)"] = (
+        _safe_numeric(df.loc[mask, qty_col]) if qty_col is not None else 0.0
+    )
+    return detail
+
+
 def _prepare_filtered(df_input: pd.DataFrame, shop_natures: list[str] | None = None,
-                      progress_callback=None) -> pd.DataFrame:
+                      progress_callback=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """回傳 ``(raw, blocked_detail)``：raw 為符合 90 日準則的 P90D 0 Sales 列；
+    blocked_detail 為待退明細（見 ``_op90d_blocked_detail``），供「Block 數統計」用。"""
     missing = validate_input(df_input)
     if missing:
         raise ValueError(f"缺少必要欄位: {', '.join(missing)}")
@@ -329,19 +412,29 @@ def _prepare_filtered(df_input: pd.DataFrame, shop_natures: list[str] | None = N
     _total_shops = int(_site_all.replace("", pd.NA).dropna().nunique())
     if df.empty:
         df.attrs[_OP90D_TOTAL_SHOPS_ATTR] = _total_shops
-        return df
+        return df, pd.DataFrame(columns=_OP90D_BLOCKED_DETAIL_COLUMNS)
     df = _compute_raw_extra_columns(df)
     df["SKU"] = df["SKU"].apply(_safe_sku)
     status = df.get("Shop Stock Status", _safe_default_series("", df.index)).fillna("").astype(str).str.strip()
     stock_lm = _safe_numeric(df.get("Shop Stock Qty (LM)", _safe_default_series(0, df.index)))
     stock_cm = _safe_numeric(df.get("Shop Stock Qty (CM)", _safe_default_series(0, df.index)))
+    # 待退件數（Shop Blocked Qty (CM)）：已於 _clean_dataframe 由 Shop Stock Qty (CM) 扣走，
+    # 此處只讀原欄，供「Block 數統計」及排除原因說明使用
+    blocked_col = _resolve_column_name(_SHOP_BLOCKED_QTY_COLUMN, set(df.columns))
+    blocked_all = None
+    if blocked_col is not None:
+        blocked_all = _safe_numeric(df[blocked_col])
+        blocked_all = blocked_all.where(blocked_all > 0, 0.0)
     # 90 日真坐貨準則：三個月快照（LLM／LM／CM）皆須大於 0——任何一個月為 0
     # 都代表期間曾有調貨／派貨移動（LM 或 LLM 為 0＝曾調走後再派貨；CM 為 0＝
     # 現時已無貨，可能已調離），不算 90 日 0 銷售坐貨。
     base_mask = (status == _OP90D_STATUS) & (stock_lm > 0) & (stock_cm > 0)
-    cm_excluded = int(
-        ((status == _OP90D_STATUS) & (stock_lm > 0) & ~(stock_cm > 0)).sum()
-    )
+    cm_excluded_mask = (status == _OP90D_STATUS) & (stock_lm > 0) & ~(stock_cm > 0)
+    cm_excluded = int(cm_excluded_mask.sum())
+    # 其中因全數待退（Blocked 已扣至 0）而被排除的列數——與「已調離」分開說明
+    cm_blocked_excluded = 0
+    if blocked_all is not None:
+        cm_blocked_excluded = int((cm_excluded_mask & (blocked_all > 0)).sum())
     # LLM 欄存在時（2026-10-26 起來源報表）另須 LLM > 0：M-2 無貨的列 90 日內
     # 內非全程有貨，不算真坐貨；來源 Shop Stock Status 不改邏輯仍標 P90D 0 Sales，
     # 排除列數存 attrs 供上層列 warning。
@@ -351,16 +444,20 @@ def _prepare_filtered(df_input: pd.DataFrame, shop_natures: list[str] | None = N
         stock_llm = _safe_numeric(df[llm_col])
         llm_excluded = int((base_mask & ~(stock_llm > 0)).sum())
         base_mask &= stock_llm > 0
+    # 待退明細：在 CM > 0 篩選之前抽取，保留全數待退（扣減後 CM = 0、
+    # 會被主表剔除）的列，供「Block 數統計」工作表使用
+    blocked_detail = _op90d_blocked_detail(df, status, blocked_all)
     raw = df[base_mask].copy()
     raw.attrs[_OP90D_TOTAL_SHOPS_ATTR] = _total_shops
     raw.attrs[_OP90D_LLM_EXCLUDED_ATTR] = llm_excluded
     raw.attrs[_OP90D_CM_EXCLUDED_ATTR] = cm_excluded
+    raw.attrs[_OP90D_CM_BLOCKED_EXCLUDED_ATTR] = cm_blocked_excluded
     if raw.empty:
-        return raw
+        return raw, blocked_detail
     raw["MAKE UP 分類"] = _classify_makeup(raw["Adj. MCH1"])
     raw["_is_makeup"] = (raw["MAKE UP 分類"] == _OP90D_MAKEUP_LABEL).astype(int)
     raw["_stock_cm"] = _safe_numeric(raw.get("Shop Stock Qty (CM)", _safe_default_series(0, raw.index)))
-    return raw
+    return raw, blocked_detail
 
 
 def _op90d_group_series(df: pd.DataFrame, breakdown: str) -> pd.Series:
@@ -924,6 +1021,83 @@ def _build_op90d_by_sku(raw: pd.DataFrame, total_shops: int | None = None) -> pd
     return by_sku[_OP90D_BY_SKU_COLUMNS]
 
 
+def _build_op90d_blocked_by_sku(detail: pd.DataFrame | None = None) -> pd.DataFrame:
+    """按 SKU 彙總待退件數（Shop Blocked Qty (CM)，店舖已安排退貨）。
+
+    ``detail`` 為 ``_op90d_blocked_detail`` 的輸出：只含 Shop Stock Status 為
+    P90D 0 Sales 且待退件數大於 0 的列，包括扣減後 Shop Stock Qty (CM) 為 0
+    （全數待退）而被主表剔除的列——這些列在 By Shop／By SKU 完全看不到。
+
+    每個 SKU 一列：出現店舖數、行數、待退件數合計、待退後剩餘庫存合計、
+    全數待退店舖數（待退後剩餘為 0 的店舖）；屬性欄取出現次數最多者為代表值。
+    按待退件數由大至小排序（同件數按出現店舖數），另加「總計」列；
+    來源檔沒有 Shop Blocked Qty (CM) 欄或沒有待退列時回傳空表。
+    """
+    empty = pd.DataFrame(columns=_OP90D_BLOCKED_COLUMNS)
+    if detail is None or len(detail) == 0:
+        return empty
+    df = detail.copy()
+    df["SKU"] = df.get("SKU", _safe_default_series("", df.index)).apply(_safe_sku)
+    df = df[df["SKU"].astype(str).str.strip() != ""]
+    if df.empty:
+        return empty
+    df["Site Code"] = df.get("Site Code", _safe_default_series("", df.index)).fillna("").astype(str).str.strip()
+    df["MAKE UP 分類"] = _classify_makeup(df.get("Adj. MCH1", _safe_default_series("", df.index)))
+    df["_blocked"] = _safe_numeric(df.get("Shop Blocked Qty (CM)", _safe_default_series(0, df.index)))
+    df["_remain"] = _safe_numeric(df.get("Shop Stock Qty (CM)", _safe_default_series(0, df.index)))
+
+    def _site_nunique(series: pd.Series) -> int:
+        return int(series.replace("", pd.NA).dropna().astype(str).str.strip().replace("", pd.NA).dropna().nunique())
+
+    rows = []
+    for sku, group in df.groupby("SKU", dropna=False, observed=True):
+        rows.append({
+            "SKU": str(sku).strip(),
+            "SKU Desc": _op90d_representative(group.get("SKU Desc", _safe_default_series("", group.index))),
+            "Brand": _op90d_representative(group.get("Brand", _safe_default_series("", group.index))),
+            "Buyer": _op90d_representative(group.get("Buyer", _safe_default_series("", group.index))),
+            "MAKE UP 分類": _op90d_representative(group.get("MAKE UP 分類", _safe_default_series("", group.index))),
+            "Adj. MCH1": _op90d_representative(group.get("Adj. MCH1", _safe_default_series("", group.index))),
+            "Item Class": _op90d_representative(group.get("Item Class", _safe_default_series("", group.index))),
+            "Item Status": _op90d_representative(group.get("Item Status", _safe_default_series("", group.index))),
+            "Launch Date": _op90d_representative_value(group.get("Launch Date", _safe_default_series("", group.index))),
+            "出現店舖數": _site_nunique(group["Site Code"]),
+            "P90D 0 Sales 行數": int(len(group)),
+            "Shop Blocked Qty (CM) 總數": int(float(group["_blocked"].sum())),
+            "待退後 Shop Stock Qty (CM) 總數": int(float(group["_remain"].sum())),
+            "全數待退店舖數": _site_nunique(group.loc[group["_remain"] <= 0, "Site Code"]),
+        })
+    blocked_by_sku = pd.DataFrame(rows, columns=_OP90D_BLOCKED_COLUMNS)
+    blocked_by_sku = blocked_by_sku.sort_values(
+        ["Shop Blocked Qty (CM) 總數", "出現店舖數", "SKU"],
+        ascending=[False, False, True],
+        kind="stable",
+    ).reset_index(drop=True)
+    total_row = {
+        "排名": None,
+        "SKU": "總計",
+        "SKU Desc": "",
+        "Brand": "",
+        "Buyer": "",
+        "MAKE UP 分類": "",
+        "Adj. MCH1": "",
+        "Item Class": "",
+        "Item Status": "",
+        "Launch Date": "",
+        "出現店舖數": _site_nunique(df["Site Code"]),
+        "P90D 0 Sales 行數": int(len(df)),
+        "Shop Blocked Qty (CM) 總數": int(float(df["_blocked"].sum())),
+        "待退後 Shop Stock Qty (CM) 總數": int(float(df["_remain"].sum())),
+        "全數待退店舖數": _site_nunique(df.loc[df["_remain"] <= 0, "Site Code"]),
+    }
+    blocked_by_sku = pd.DataFrame(
+        list(blocked_by_sku.to_dict("records")) + [total_row],
+        columns=_OP90D_BLOCKED_COLUMNS,
+    )
+    blocked_by_sku["排名"] = pd.array(list(range(1, len(blocked_by_sku))) + [pd.NA], dtype="Int64")
+    return blocked_by_sku[_OP90D_BLOCKED_COLUMNS]
+
+
 def _build_op90d_top_no_sales_sku(
     raw: pd.DataFrame | None = None,
     top_n: int = _OP90D_TOP_NO_SALES_DEFAULT,
@@ -1008,6 +1182,7 @@ def transform_overstock_p90d(
     shop_natures: list[str] | None = None,
     include_makeup: bool = False,
     breakdown: str = _OP90D_BREAKDOWN_MAKEUP,
+    extra_outputs: dict | None = None,
 ):
     """篩選 P90D 0 Sales 列（狀態值見 _OP90D_STATUS，且 Shop Stock Qty LM／CM 須大於 0；LLM 欄存在時 (LLM) 亦須大於 0），輸出店舖統計、Top 10、Nature 及 OM 分佈。
 
@@ -1016,12 +1191,16 @@ def transform_overstock_p90d(
     makeup（MAKE UP 分類）、item_class（Item Class）、mch1（Adj. MCH1）、
     makeup_item／makeup_mch1（交叉維度：以 MAKE UP／Non-MAKE UP 為主分類逐列，
     欄為次分類分項 SKU 數與小計）。
+    ``extra_outputs`` 傳入 dict 時，另把「Block 數統計」表按
+    ``_OP90D_BLOCKED_EXTRA_KEY`` 寫入（不改變原有六個回傳值）。
     """
     if breakdown not in _OP90D_BREAKDOWNS:
         breakdown = _OP90D_BREAKDOWN_MAKEUP
     if progress_callback:
         progress_callback(0.0, "驗證輸入資料...")
-    raw = _prepare_filtered(df_input, shop_natures=shop_natures, progress_callback=progress_callback)
+    raw, blocked_detail = _prepare_filtered(
+        df_input, shop_natures=shop_natures, progress_callback=progress_callback
+    )
     if breakdown in (_OP90D_BREAKDOWN_ITEM_CLASS, _OP90D_BREAKDOWN_MAKEUP_ITEM) and not raw.empty:
         if _resolve_column_name("Item Class", set(raw.columns)) is None:
             raise ValueError("缺少必需欄位: Item Class（以 Item Class 分類時必須提供）")
@@ -1044,9 +1223,14 @@ def transform_overstock_p90d(
         warnings.append("沒有符合「P90D 0 Sales（Shop Stock Qty LM／CM 皆大於 0，LLM 欄存在時 (LLM) 亦須大於 0）」的資料。")
     _cm_excluded = int(raw.attrs.get(_OP90D_CM_EXCLUDED_ATTR, 0) or 0)
     if _cm_excluded:
+        _cm_blocked = int(raw.attrs.get(_OP90D_CM_BLOCKED_EXCLUDED_ATTR, 0) or 0)
+        _cm_note = (
+            f"（其中 {_cm_blocked} 列為全數待退：Shop Blocked Qty (CM) 已扣至 0，可於「Block 數統計」查看）"
+            if _cm_blocked else ""
+        )
         warnings.append(
             f"有 {_cm_excluded} 列 Shop Stock Status 為 P90D 0 Sales 且 Shop Stock Qty (LM) 大於 0，"
-            "但 Shop Stock Qty (CM) 為 0（現時無貨，可能已調離），已排除。"
+            f"但 Shop Stock Qty (CM) 為 0（現時無貨：可能已安排退貨或已調離），已排除。{_cm_note}"
         )
     _llm_excluded = int(raw.attrs.get(_OP90D_LLM_EXCLUDED_ATTR, 0) or 0)
     if _llm_excluded:
@@ -1067,6 +1251,9 @@ def transform_overstock_p90d(
             label = _OP90D_BREAKDOWN_LABELS[breakdown]
             warnings.append(f"「{label}」有 {blank_count} 列為空白，已歸入「空白」組。")
 
+    if extra_outputs is not None:
+        extra_outputs[_OP90D_BLOCKED_EXTRA_KEY] = _build_op90d_blocked_by_sku(blocked_detail)
+
     if progress_callback:
         progress_callback(0.7, "完成資料轉換...")
     return raw, by_shop, top10, by_nature, by_om, warnings
@@ -1084,7 +1271,9 @@ def transform_overstock_p90d_shop(
     """
     if progress_callback:
         progress_callback(0.0, "驗證輸入資料...")
-    raw = _prepare_filtered(df_input, shop_natures=shop_natures, progress_callback=progress_callback)
+    raw, _blocked_detail = _prepare_filtered(
+        df_input, shop_natures=shop_natures, progress_callback=progress_callback
+    )
 
     if progress_callback:
         progress_callback(0.35, "建立店舖統計...")
@@ -1104,9 +1293,14 @@ def transform_overstock_p90d_shop(
         warnings.append("沒有符合「P90D 0 Sales（Shop Stock Qty LM／CM 皆大於 0，LLM 欄存在時 (LLM) 亦須大於 0）」的資料。")
     _cm_excluded = int(raw.attrs.get(_OP90D_CM_EXCLUDED_ATTR, 0) or 0)
     if _cm_excluded:
+        _cm_blocked = int(raw.attrs.get(_OP90D_CM_BLOCKED_EXCLUDED_ATTR, 0) or 0)
+        _cm_note = (
+            f"（其中 {_cm_blocked} 列為全數待退：Shop Blocked Qty (CM) 已扣至 0，可於「Block 數統計」查看）"
+            if _cm_blocked else ""
+        )
         warnings.append(
             f"有 {_cm_excluded} 列 Shop Stock Status 為 P90D 0 Sales 且 Shop Stock Qty (LM) 大於 0，"
-            "但 Shop Stock Qty (CM) 為 0（現時無貨，可能已調離），已排除。"
+            f"但 Shop Stock Qty (CM) 為 0（現時無貨：可能已安排退貨或已調離），已排除。{_cm_note}"
         )
     _llm_excluded = int(raw.attrs.get(_OP90D_LLM_EXCLUDED_ATTR, 0) or 0)
     if _llm_excluded:
@@ -1177,12 +1371,15 @@ def generate_excel_overstock_p90d(
     by_buyer: pd.DataFrame | None = None,
     top_sheet_title: str | None = None,
     top_no_sales_sku: pd.DataFrame | None = None,
+    blocked_by_sku: pd.DataFrame | None = None,
 ) -> BytesIO:
     """產生 Excel 工作表（無 RAW；include_raw 僅為介面相容而保留，不影響輸出）。
 
     ``by_sku``／``by_buyer`` 為 None 時略過對應工作表（保持舊有呼叫相容）；
     傳入統計表時分別另加「By SKU」及「By Buyer」工作表。
     ``top_no_sales_sku`` 傳入時另加「最多店舖無銷售SKU」摘要工作表（取前 N 個 SKU）。
+    ``blocked_by_sku`` 有資料時另加「Block 數統計」工作表（按 SKU 彙總待退件數）；
+    空表或 None 時不輸出該工作表。
     ``top_sheet_title`` 指定明細工作表名稱，預設為店舖回覆版名稱；
     個別店舖版傳入 ``_OP90D_ALL_SKU_SHEET``。
     """
@@ -1193,6 +1390,7 @@ def generate_excel_overstock_p90d(
     )
     for name, frame in (("By Shop", by_shop), (top_title, top10), ("By Nature", by_nature), ("By OM", by_om),
                           ("By SKU", by_sku), ("By Buyer", by_buyer),
+                          (_OP90D_BLOCKED_SHEET, blocked_by_sku),
                           (_OP90D_TOP_NO_SALES_SHEET, top_no_sales_sku)):
         if frame is not None and not frame.empty:
             banned = [c for c in frame.columns if _is_banned_column(c)]
@@ -1245,7 +1443,16 @@ def generate_excel_overstock_p90d(
         ws_sku = wb.create_sheet(title="By SKU")
         _write_op90d_table(ws_sku,
                            list(by_sku.columns) if by_sku is not None else _OP90D_BY_SKU_COLUMNS,
-                           by_sku, progress_callback, 0.82, 0.88, "By SKU", auto_filter=True)
+                           by_sku, progress_callback, 0.82, 0.86, "By SKU", auto_filter=True)
+
+    if blocked_by_sku is not None and not blocked_by_sku.empty:
+        if progress_callback:
+            progress_callback(0.87, f"建立 {_OP90D_BLOCKED_SHEET}...")
+        ws_block = wb.create_sheet(title=_OP90D_BLOCKED_SHEET)
+        _write_op90d_table(ws_block,
+                           list(blocked_by_sku.columns),
+                           blocked_by_sku, progress_callback, 0.87, 0.89,
+                           _OP90D_BLOCKED_SHEET, auto_filter=True)
 
     if by_buyer is not None:
         if progress_callback:
