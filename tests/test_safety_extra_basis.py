@@ -346,3 +346,23 @@ def test_guide_sheet_has_two_images_and_sections():
     assert "⑤ Safety 計算邏輯圖" in text
     assert "⑥ 四種計算基準與兩個選用開關" in text
     assert len(ws._images) == 2
+
+
+def test_guide_sheet_explains_service_level_z():
+    """服務水平的「意思」與 z 對照表要寫進 ① 參數表，不只是一個數值。"""
+    wb = Workbook()
+    ws = wb.active
+    _write_combined_guide_sheet(ws, {"safety_basis": "service", "service_level": 97.5}, "nature")
+    text = " ".join(str(c.value) for row in ws.iter_rows() for c in row if c.value is not None)
+    assert "服務水平（統計基準用）" in text
+    assert "缺貨風險約 2.5%" in text
+    assert "本次已套用" in text
+    assert "97.5% 1.9600" in text          # z 對照表（不只印選中那一個）
+    assert "σ 日均 × √基準天數" in text      # z 只乘緩衝項
+    assert "ddof=1" in text                # σ 估法
+
+    # 未選用服務水平基準時，兩列仍照錄並標明「本次未套用」
+    ws2 = Workbook().active
+    _write_combined_guide_sheet(ws2, {"safety_basis": "rate"}, "nature")
+    text2 = " ".join(str(c.value) for row in ws2.iter_rows() for c in row if c.value is not None)
+    assert "本次未套用" in text2

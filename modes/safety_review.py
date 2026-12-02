@@ -83,6 +83,7 @@ __all__ = [
     "_SSR_MOMENTUM_BOUNDS_DEFAULT",
     "_normalize_ssr_band_floor",
     "_normalize_momentum_bounds",
+    "_ssr_service_level",
     "_ssr_service_z",
     "_ssr_momentum_factor",
     "_ssr_demand_sigma",
@@ -260,6 +261,19 @@ def _sold_days_denominator(df, ref_date=None, floor_days=None) -> np.ndarray:
 # 可用月份少於兩個或三個月完全相同（σ=0）時退回 Poisson 假設 σ = √月均（避免全批變 0 緩衝）。
 _SSR_SERVICE_LEVEL_Z = {90.0: 1.2816, 95.0: 1.6449, 97.5: 1.9600, 99.0: 2.3263}
 _SSR_SERVICE_LEVEL_DEFAULT = 95.0
+
+
+def _ssr_service_level(level) -> float:
+    """服務水平正規化為 90／95／97.5／99 其中之一（供說明頁顯示）；直接傳 z 時取最接近檔位。"""
+    try:
+        v = float(level)
+    except (TypeError, ValueError):
+        v = float(_SSR_SERVICE_LEVEL_DEFAULT)
+    if not np.isfinite(v):
+        v = float(_SSR_SERVICE_LEVEL_DEFAULT)
+    if 0.5 <= v <= 5.0:
+        return float(min(_SSR_SERVICE_LEVEL_Z, key=lambda k: abs(_SSR_SERVICE_LEVEL_Z[k] - v)))
+    return float(min(_SSR_SERVICE_LEVEL_Z, key=lambda k: abs(k - v)))
 
 
 def _ssr_service_z(level) -> float:
@@ -2371,7 +2385,9 @@ def _write_combined_guide_sheet(ws, stats, dimension):
         _SSR_SAFETY_BASIS_SERVICE:
             "服務水平 (統計) — 建議值 = ceil(日均銷 × 基準天數 + z × σ 日均 × √基準天數)",
     }.get(_basis, "月銷倍率 (X/Y) — 建議值 = max(Y, Z if Z ≤ X else X)")
-    _svc_z = _ssr_service_z(st_.get("service_level"))
+    _svc_level = _ssr_service_level(st_.get("service_level"))
+    _svc_z = _ssr_service_z(_svc_level)
+    _svc_in_use = (_basis == _SSR_SAFETY_BASIS_SERVICE)
     _sb_lo, _sb_hi = _normalize_momentum_bounds(st_.get("momentum_bounds"))
     _band_floor_txt = (
         {**_SSR_BAND_FLOOR_DEFAULT, **_normalize_ssr_band_floor(st_.get("band_floor"))}
@@ -2400,10 +2416,17 @@ def _write_combined_guide_sheet(ws, stats, dimension):
          f"{_HYBRID_DIMENSION_LABELS[dim]}（只影響 SUMMARY 區塊 ③ 的分組，不影響 Safety 建議計算）"),
         ("Safety Qty 計算模式", mode_txt),
         ("Safety 計算基準", f"{basis_txt}；基準天數：{_sd_label}"),
+        ("服務水平（統計基準用）",
+         f"{_svc_level:g}%（缺貨風險約 {100 - _svc_level:g}%）"
+         + ("——本次已套用" if _svc_in_use else "——本次未套用（其他基準不受此數值影響）")
+         + "：指補貨週期內有該百分比機會不缺貨，其餘情況即缺貨風險。"
+           "可選 90%／95%／97.5%／99%；數值越高，波動緩衝越多、建議值與庫存越高。"),
         ("服務水平 z（統計基準用）",
-         f"z = {_svc_z:.4f}（服務水平 {float(st_.get('service_level') or _SSR_SERVICE_LEVEL_DEFAULT):g}%；"
-         "σ＝月需求標準差，由 M-2／M-1／CM-MTD 三個月銷量估，"
-         "可用月份少於兩個時退回 Poisson 假設 √月均）"),
+         f"z = {_svc_z:.4f}（對應 {_svc_level:g}%）；標準常態分位數對照："
+         "90% 1.2816／95% 1.6449／97.5% 1.9600／99% 2.3263。"
+         "z 只乘「需求波動緩衝」（σ 日均 × √基準天數），不改變平均需求項。"
+         "σ＝月需求標準差，由 Sold Qty (M-2)／(M-1)／(CM - MTD 折月) 三個月銷量估（ddof=1）；"
+         "可用月份少於兩個或三個月相同（σ = 0）時退回 Poisson 假設 √月均。"),
         ("需求動能調整",
          (f"已啟用，夾限 {_sb_lo:g}–{_sb_hi:g}"
           "（近兩個月 M-1＋CM-MTD 折月 ÷ 前兩個月 M-2＋M-1，只乘需求基準，不改歷史欄位）")
@@ -2413,13 +2436,13 @@ def _write_combined_guide_sheet(ws, stats, dimension):
          if _band_floor_txt else "未啟用（一律 3 件；有銷量或 90 天內新品適用，舊品零銷量維持 0）"),
         ("指定總量分配 (Target Safety)", _tgt_txt),
         ("Overstock Rate",
-         f"Tourist {os_t}%／Mix {os_m}%／Non Tourist {os_n}%（庫存上限 X = floor(月均銷售 × Rate)，有銷量或新品時另設最低 3 件；上限不超過現有 Safety）"),
+         f"Tourist {os_t}%／Mix {os_m}%／Non Tourist {os_n}%（庫存上限 X = floor(月均銷售 × Rate)，有銷量或新品時按保底件數（預設最低 3 件，可切換銷量帶分級）；上限不超過現有 Safety）"),
         ("OOS Rate",
-         f"Tourist {oos_t}%／Mix {oos_m}%／Non Tourist {oos_n}%（缺貨底線 Y = ceil(月銷預估 × Rate)；有銷量或新品時最低 3 件，舊品零銷量維持 0）"),
+         f"Tourist {oos_t}%／Mix {oos_m}%／Non Tourist {oos_n}%（缺貨底線 Y = ceil(月銷預估 × Rate)；有銷量或新品時按保底件數（預設最低 3 件，可切換銷量帶分級），舊品零銷量維持 0）"),
         ("Safety 基準天數",
          f"{_sd_label}（Safety 周轉所需量 = ceil(Sold Qty (P90D) ÷ 有效統計日數 × 基準天數)；"
          "有效統計日數 = min(90, max(上市至參考日天數（含首尾）, 3))，上市滿 90 日者為 90；"
-         "有銷量或新品時最低 3 件，舊品零銷量維持 0；與調貨段無關）"),
+         "有銷量或新品時按保底件數（預設最低 3 件），舊品零銷量維持 0；與調貨段無關）"),
         ("MTD 日期",
          f'MTD {st_.get("mtd_days", "—")} 日（當月共 {st_.get("month_total_days", "—")} 日；'
          "月銷預估 = MTD 實績 + 剩餘日數 × P90D 月均，月初以 P90D 為主）"),
@@ -2433,15 +2456,15 @@ def _write_combined_guide_sheet(ws, stats, dimension):
     ]
 
     logic = [
-        "Overstock Cap (X) = floor(月均銷售 × Overstock Rate)，有銷量或新品時另設最低 3 件（舊品零銷量 X = 0），上限不超過現有 Safety 設定"
+        "Overstock Cap (X) = floor(月均銷售 × Overstock Rate)，有銷量或新品時按保底件數（預設最低 3 件，可切換銷量帶分級；舊品零銷量 X = 0），上限不超過現有 Safety 設定"
         "（Safety Stock (現時)，即來源檔案的 Adj. Safety Stock）。",
-        "OOS Floor (Y) = ceil(月銷預估 × OOS Rate)；有銷量或 90 天內上市的新品時最低 3 件，"
+        "OOS Floor (Y) = ceil(月銷預估 × OOS Rate)；有銷量或 90 天內上市的新品時按保底件數（預設最低 3 件），"
         "舊品零銷量維持 0（不為滯銷品項設安全庫存）；月銷預估 = MTD 實績 + 剩餘日數 × P90D 月均"
         "（月初以 P90D 為主，月尾收斂至 MTD；P90D 缺值時退回純 MTD 線性外推）。",
         "Safety 周轉所需量 = ceil(Sold Qty (P90D) ÷ 有效統計日數 × Safety 基準天數)；"
         "有效統計日數 = min(90, max(上市至參考日天數（含首尾）, 3))（上市未滿 90 日的新品只按實際可售日數"
         "換算日均，避免以 90 日作分母低估銷量；上市日缺值或無法解析時按 90 日）；"
-        "有銷量或 90 天內上市的新品時最低 3 件，舊品零銷量維持 0"
+        "有銷量或 90 天內上市的新品時按保底件數（預設最低 3 件），舊品零銷量維持 0"
         "（與 Safety Stock x NetStock Review 同口徑；負數 P90D 按 0 計算）。",
         "建議 Safety Stock（月銷倍率基準）= max(Y, Z if Z ≤ X else X)；"
         "建議 Safety Stock（周轉天數基準）= Safety 周轉所需量（Z = 現有 Safety 設定）；"
@@ -2451,8 +2474,12 @@ def _write_combined_guide_sheet(ws, stats, dimension):
         "兩個口徑原本已並列計算，故不需額外資料。",
         "建議 Safety Stock（服務水平，選用）= ceil(日均銷 × 基準天數 + z × σ 日均 × √基準天數)："
         "前半為基準天數的平均需求（與周轉天數基準同口徑），後半為需求波動緩衝；"
-        "z 按服務水平（90% 1.28／95% 1.64／97.5% 1.96／99% 2.33）；σ 由 M-2／M-1／CM-MTD 三個月銷量"
+        "z 按服務水平（90% 1.2816／95% 1.6449／97.5% 1.9600／99% 2.3263，"
+        "即補貨週期內不缺貨的機率，數值越高緩衝越多）；σ 由 M-2／M-1／CM-MTD 三個月銷量"
         "估月標準差，可用月份少於兩個或三個月相同時退回 Poisson √月均；"
+        "選法：90% 較積極（緩衝最少、缺貨風險約 10%）、95% 為預設、97.5%／99% 較保守"
+        "（適合高毛利、補貨週期長或陳列不能斷貨的店）；σ 只有三個月樣本，"
+        "建議先由 90% 試行並抽 10–20 個 SKU 核對；"
         "RAW 另附「需求標準差 (月)」「服務水平 z」「變異緩衝 (件)」三欄供稽核。",
         "需求動能調整（選用開關，可套用於任何基準）：月均／日均先乘動能係數 "
         "m = clip(近兩個月（M-1＋CM-MTD 折月）÷ 前兩個月（M-2＋M-1）, 下限, 上限)，"
@@ -2522,6 +2549,8 @@ def _write_combined_guide_sheet(ws, stats, dimension):
         "⑥ 為四種基準的公式、適合情況與同一 SKU 的對照結果。",
         "服務水平基準的 σ 需要「Sold Qty (M-2)」「Sold Qty (M-1)」；缺欄時自動改用 Poisson 假設"
         "（√月均銷量）並列 warning，不會停止計算。",
+        "服務水平與 z 只影響「服務水平（統計）」基準的波動緩衝；改用其他基準後，"
+        "① 的兩列仍會照錄（含本次選用與否），但不影響任何建議值。",
         "分類維度只改變 SUMMARY 區塊 ③ 的分組顯示，不影響任何 Safety 建議計算。",
     ]
 
