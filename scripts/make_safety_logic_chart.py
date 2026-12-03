@@ -92,10 +92,10 @@ def step_band(y, h, num, title, formula, lines, accent, accent_bg):
 
 
 # ── 標題 ──
-T(0.05, 0.974, "Safety Stock 計算邏輯", size=25, weight="bold")
+T(0.05, 0.974, "Safety Stock 計算邏輯（進階：月銷倍率基準）", size=23.5, weight="bold")
 T(0.05, 0.947,
-  "Safety Stock Review｜計算單位＝一間店舖 × 一個 SKU（報表一行）。系統用銷量算出上限 X0 與底線 Y，再以兩者為界調整你現時的設定 Z。",
-  size=10.6, color=SUB)
+  "Safety Stock Review｜介面預設採用「周轉天數」基準（見右下角與圖 ⑥）；本圖詳解「進階設定 → 月銷倍率 (X/Y)」的兩步計算流程。",
+  size=10.2, color=SUB)
 
 # ── 一句話 ──
 box(0.05, 0.884, 0.90, 0.042, HEAD_BG)
@@ -247,13 +247,13 @@ T(_rx + 0.012, 0.194,
   "• 新品（90 日內）：照公式，不套零銷量歸零",
   size=8.2, color=INK, ls=1.62, va="top")
 
-box(_rx, 0.026, _rw, 0.092, "#F7F9FB", ec=LINE, lw=0.9)
-T(_rx + 0.012, 0.102, "另一個基準：周轉天數（按 Nature）", size=9.3, color=TEAL, weight="bold")
+box(_rx, 0.026, _rw, 0.092, GREEN_BG, ec=GREEN, lw=1.1)
+T(_rx + 0.012, 0.102, "介面預設基準：周轉天數（按 Nature）", size=9.3, color=GREEN, weight="bold")
 T(_rx + 0.012, 0.088,
   "• 建議值 = ceil（P90D ÷ 有效日數 × 基準天數）\n"
-  "• 有效日數 = min(90, 上市至參考日（含首尾）)，舊品 90\n"
+  "• 有效日數 = min(90, max(上市至參考日（含首尾）, 3))\n"
   "• 預設 Tourist 10／Mix 9／Non Tourist 7（可調 7–10）\n"
-  "• 兩個基準恆並列計算，切換只決定建議值用哪條",
+  "• 與 Safety Stock x NetStock Review 同口徑，日常預設採用",
   size=8.2, color=INK, ls=1.62, va="top")
 
 # ── 頁尾 ──

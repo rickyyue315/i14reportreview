@@ -260,9 +260,8 @@ MODES = [
     ("🔒 Safety Stock Review",
      """
 - 全面審查各 SKU×Shop 的安全庫存設定是否合理
-- 支援四種 Safety 計算基準（可切換，預設月銷倍率）：月銷倍率（Overstock Cap／OOS Floor）、周轉天數（Safety 周轉所需量，與 Safety Stock x NetStock Review 同口徑，預設 Tourist 10／Mix 9／Non Tourist 7 日）、雙基準包絡（取兩者較大）、服務水平統計（平均需求＋z × σ 波動緩衝）
-- 結合 Overstock Cap（庫存上限）與 OOS Floor（缺貨底線），雙向平衡調整 Safety Stock
-- 支援逐 Site 檢視、Overstock / OOS Rate 自訂、Safety 只增或加減模式
+- 介面精簡為主畫面 3 項日常設定（計算模式、目標周轉天數、參考日期），**預設採用周轉天數公式**（`ceil(日均銷量 × 目標天數)`，預設 Tourist 10／Mix 9／Non Tourist 7 日，與 Safety Stock x NetStock Review 同口徑）
+- 其餘基準（月銷倍率 X/Y、雙基準包絡、服務水平統計）及倍率、動能、分級保底、Shop Nature 篩選、分類維度等全部收於「⚙️ 進階設定」摺疊區，按需展開使用
 - 🎯 **指定總量分配（Target Safety，選用）**：公司強制大幅加減 Safety 時（如配合大堆頭陳列），可**上載 Target 清單**（.xlsx／.csv，每個 SKU 一列）或在表格填寫（自動帶入來源檔的 Brand／SKU Desc／Vendor MC／Buyer／現時Safety Qty），指定該 SKU 的**全線 Safety 合計**，由系統按「各半（P90D 銷量 50% ＋ 現有 Safety 50%）」分配到每間 RF 店；只覆寫被指定的 SKU，其餘按原基準計算
 - 可選擇 **分類維度**（七選一，預設「以 Shop Nature 分類」，選項與 Safety Stock x NetStock Review 相同）：決定 SUMMARY「③ Safety Qty Change 分類 × 分類維度交叉表」的分組；所有維度均只改分組顯示，Safety 建議計算不變
 - RAW／店舖問題 SKU 恆附 **銷量帶** 與 **銷量存貨分類** 顯示欄（缺貨線 7 日／積壓線 30 日／保底 2 件，UI 可調）；結果頁「🧮 分類交叉表」tab 另顯示銷量 × 存貨分類分佈，以及影響範圍統計（多少個 Brand／Buyer／店舖有 Safety 設定不足、設定過高或 ND 退場）與 Buyer／Brand、店舖兩張問題類型樞紐分析表
@@ -270,30 +269,29 @@ MODES = [
 - 新增「🏪 店舖問題 SKU」：每間店舖需行動列（Safety 需增加／減少、ND 退場；New SKU 標記不收錄），按店舖分組、店內按嚴重度排序，逐列顯示問題說明與建議方法（調整量以「增加／減少 X 件」標明方向；另附行動指引與建議值周轉日數，建議值受保底件數影響時按實際件數加註原因——保底只適用於有銷量或 90 天內上市的新品，舊品零銷量維持 0）
      """,
      """
-全面審查 Safety Stock 設定，計算平衡建議值（計算基準四選一，預設月銷倍率；四種基準恆並列計算供對照）：
-1. **Overstock Cap (X)** = floor(月均銷售 × Overstock Rate)，上限不超過現有 Safety 設定（Safety Stock (現時)，即來源檔案的 Adj. Safety Stock）
-2. **OOS Floor (Y)** = ceil(月銷預估 × OOS Rate)，有銷量或 90 天內上市的新品時按保底件數（預設最低 3 件，開啟分級保底後按銷量帶；舊品零銷量維持 0，不為滯銷品項設安全庫存）；月銷預估 = MTD 實績 + 剩餘日數 × P90D 月均（加權混合，月初以 P90D 為主避免頭幾日外推失真，月尾收斂至 MTD；P90D 欄位缺失時退回純 MTD 線性外推）
-3. **Safety 周轉所需量** = ceil(Sold Qty (P90D) ÷ 90 × Safety 基準天數)，有銷量或 90 天內上市的新品時按保底件數（預設最低 3 件；舊品零銷量維持 0；與 Safety Stock x NetStock Review 同口徑；基準天數預設 Tourist 10／Mix 9／Non Tourist 7 日，可調 7–10；負數 P90D 按 0 計算）
-4. **建議 Safety Stock**（月銷倍率基準）= max(Y, Z if Z ≤ X else X)；**建議 Safety Stock**（周轉天數基準）= Safety 周轉所需量；**建議 Safety Stock**（雙基準包絡）= max(月銷倍率建議值, 周轉所需量)，同時滿足缺貨底線與 N 日周轉；**建議 Safety Stock**（服務水平統計）= ceil(日均銷 × 基準天數 + z × σ 日均 × √基準天數)，z 按 90%／95%／97.5%／99% 換算（1.28／1.64／1.96／2.33；服務水平即補貨週期內不缺貨的機率，95% 則缺貨風險約 5%），σ 由 Sold Qty (M-2)／(M-1)／(CM - MTD) 三個月銷量估月標準差、不足兩個月時退回 Poisson √月均，RAW 另附「需求標準差 (月)」「服務水平 z」「變異緩衝 (件)」三欄；其中 Z = 現有 Safety 設定（Safety Stock (現時)，即來源檔案的 Adj. Safety Stock）
-5. **Recommend Safety Stock Turnday** = 建議值 ÷ (P90D 月均 ÷ 30)，與來源「Turnday (P90D Qty)」同一準則（P90D 日均），可直接對比現時與建議的周轉日數；P90D 月均 = 0 時留空（無周轉意義），建議值 = 0 顯示 0（零覆蓋）；店舖問題 SKU 的建議方法以「增加／減少 X 件」標明調整方向，並顯示「建議周轉約 X 日」；建議值受保底件數影響（最終建議值 = 該列保底件數，且未套保底前低於該件數）時，建議方法加註「為保障自動補貨，最低建議設定為 N 件（最低 N 件保底）」；保底只適用於有銷量或 90 天內上市的新品，舊品零銷量維持 0
-6. **Safety Qty Change** = 建議 Safety Stock − Z（正數=增加、負數=減少、零=不變），並輸出「Safety Qty Change 分類」欄（增加 / 減少 / 不變；「只可增加」模式下不會出現「減少」，唯一例外是下方第 12 點的指定總量分配）
-7. **New SKU 保護** — Launch Date 距 MTD 截止日期 90 天內（≈3 個月）的列排除「P90D 0 Sales → Safety=0/ND」override（新品未出單屬上架時間問題），改走正常基準計算，並在「Recommendation of new Safety Qty / ND」標記 New SKU (3 Month)；Launch Date 缺失或無法解析時視為非新品
-8. **計算模式** — 「只可增加」：全表只有增加或保持原有 Safety，且 RP Type＝ND 的列一律不作上調（ND＝不執行自動補貨，Safety 不能 > 0 件，建議值維持現有設定、不會進入店舖問題 SKU），ND / P90D 0 Sales 的歸零+ND 退場建議不套用（ND 欄僅保留 New SKU 標記）；「可加可減」：允許減少並套用退場建議（ND 列 → 0；P90D 0 Sales 舊品 → ND 建議，並依 Adj. MCH1 / Adj. SST 加註：02 - MAKE UP → ND(02 - MAKE UP)、03 - Private Label 系 → ND(Private Label)、兩者皆是 → ND(Private Label - MAKE UP)）
-9. 品項分為 Overstock / OOS / Balanced (Safety Adjusted) 三類，標示調整原因
-10. **SUMMARY 工作表** — 統計 Safety Qty Change 分類（增加 / 減少 / 不變）與 Recommendation of new Safety Qty / ND 分類（空白維持 / New SKU / 0 已是 ND / ND 系列加註）各行數與 SKU 數；總計列 SKU 數為全表不重複 SKU（同一 SKU 可跨分類）；另附 **③ Safety Qty Change 分類 × 分類維度交叉表**（各分組列數／SKU 數／Safety Qty Change 合計，含總計列；非標準 Shop Nature 值如 Other 不佔分組欄、只計入合計）；有指定總量分配時再加 **④ 逐 SKU 對帳**（Target 全線合計／已分配／差額／參與店舖數／超出庫存上限店數／低於缺貨底線店數，差額應為 0）；最後 **⑤ 影響範圍統計** 以 Brand／Buyer／店舖（以 Site Code 計）為單位，統計有多少個有 **ND 退場／Safety 設定不足／Safety 設定過高**（只計「店舖問題 SKU」的需行動列；有任何一列屬該問題類型即計入，同一對象可同時計入多欄；「無需行動」＝該表沒有任何列），並附兩張仿樞紐分析表的 **⑥ 按 Buyer／Brand**（每個 Buyer 一列黃底小計，其下為 Brand 明細，可按左側「−」收合）與 **⑦ 按店舖**（Site Code／Shop Name，表頭設自動篩選）：欄為 問題類型 × 量值（行數／加總 - Safety Qty Change）再加總計，只列出有需行動列的對象，沒有列的問題類型留白。問題類型與「店舖問題 SKU」相同（Safety Qty Change > 0 → Safety 設定不足；< 0 → Safety 設定過高；＝ 0 而有 ND 建議或已是 ND → ND 退場），故數字與該表、以及自行以該表做成的樞紐分析一致
-11. **分類維度與銷量分類** — 分類維度七選一，只改 SUMMARY 區塊 ③ 的分組欄位（分組鍵與 Safety Stock x NetStock Review 同一準則；來源缺「OM」欄或全欄空白時 OM 兩個維度退回 Shop Nature；RAW 缺「銷量帶」欄時銷量兩個維度退回 Shop Nature 鍵）。RAW 恆附「銷量帶」與「銷量存貨分類」：銷量帶＝同 SKU 內按 Sold Qty (P90D) 排名分帶（前 25%＝高銷、最低 25%＝低銷、其餘＝中銷、P90D≤0＝零銷；有銷店舖少於 4 間時不區分高低）；銷量存貨分類＝高銷且店舖周轉日數（Shop Stock Qty (CM) ÷ 月銷 × 30.5，月銷缺欄時以 Sold Qty (P90D) ÷ 90 × 30.5 換算）低於缺貨線（預設 7 日）→「高銷缺貨」；低銷且周轉日數達積壓線（預設 30 日）且庫存達保底件數（預設 2 件）→「低銷積壓」；零銷且庫存達保底件數→「零銷積壓」；其餘→「正常」。來源缺「Sold Qty (P90D)」時不輸出銷量兩欄並列 warning；缺「Shop Stock Qty (CM)」時只輸出銷量帶並列 warning
-12. **指定總量分配（Target Safety，選用）** — 公司強制大幅加減 Safety 時（例如配合大堆頭陳列、推廣期），在側欄「🎯 指定總量分配」**上載 Target 清單**（.xlsx／.csv，欄位：Brand／SKU／SKU Desc／Vendor MC／Buyer／現時Safety／我想輸入的Safety Qty，只有 SKU 與數量為必要；每個 SKU 一列，數量為**全線合計**而非每店件數），或在表格填寫（表格會自動帶入來源檔每個 SKU 的 Brand／SKU Desc／Vendor MC／Buyer／現時Safety Qty，只需填 Target）。表格除 SKU 與「Target Safety (全線合計)」外均為唯讀；「現時Safety Qty」是該 SKU 在本次資料全部店舖的 Safety 合計；SKU 超過 1,000 個時會提示改用方法一，以免表格過大；來源檔尾部忘記刪除的 Total 合計列與「Applied filters: …」註腳列會自動略過（不會變成一個叫 nan 的 SKU），略過列數會顯示在表上方。上載後系統即時讀取並顯示：讀到幾個 SKU、目標合計、哪些 SKU 在本次資料找不到、以及清單的「現時Safety」與本次資料全線合計的差異（只作核對，不參與計算），核對無誤再按「執行報表轉換與分析」。欄名會自動辨認（空白、全半形、括號寫法不拘）；Excel 會逐頁尋找同時有 SKU 與數量欄的工作表，故可另加說明頁。系統只覆寫被指定的 SKU，其餘 SKU 一律按上方計算基準計算，兩者可同時使用。分配權重 = 50% ×（該店 Sold Qty (P90D) ÷ 同 SKU 合計）＋ 50% ×（該店現有 Safety ÷ 同 SKU 合計），再按指定總量以**最大餘數法**分配整數件，分配總和恆等於指定值（某一半合計為 0 時該半不參與，兩半皆為 0 時退回均分）。RP Type＝ND 的店舖不參與（Safety 必須為 0）。分配值直接取代該 SKU 的建議值，**不受 Overstock Cap／OOS Floor 限制，亦不受「只可增加」限制**（否則指定值永遠達不到），逐店落差寫入 RAW 的「Target 分配提示」（超出庫存上限 X／低於缺貨底線 Y）。RAW 另附「Target Safety (全線合計)」與「Safety 分配佔比」兩欄。注意：此類 Safety 屬臨時性質，陳列期完結後需自行調回，否則下一次 Review 會計出「需減少」
-13. **需求動能調整與銷量帶分級保底（選用，預設全部關閉）** — 兩項皆為新增開關，未勾選時計算、欄位與數值與舊版完全相同：
+全面審查 Safety Stock 設定，計算平衡建議值（介面預設周轉天數；「進階設定」可切換四種計算基準，四種基準恆並列計算供對照）：
+1. **【預設基準】周轉天數（Safety 周轉所需量）** = ceil(Sold Qty (P90D) ÷ 有效統計日數 × Safety 基準天數)，有效統計日數 = min(90, max(上市至參考日天數（含首尾）, 3))（舊品為 90 日，新品按實際可售日數避免低估）；有銷量或 90 天內上市的新品時按保底件數（預設最低 3 件，開啟分級保底後按銷量帶），舊品零銷量維持 0；與 Safety Stock x NetStock Review 同口徑（基準天數預設 Tourist 10／Mix 9／Non Tourist 7 日，可調 7–10；負數 P90D 按 0 計算）
+2. **【進階基準】月銷倍率 (X/Y)**（收於「⚙️ 進階設定」）：**Overstock Cap (X)** = floor(月均銷售 × Overstock Rate)，上限不超過現有 Safety 設定（Safety Stock (現時)，即來源檔案的 Adj. Safety Stock）；**OOS Floor (Y)** = ceil(月銷預估 × OOS Rate)，月銷預估 = MTD 實績 + 剩餘日數 × P90D 月均（月初以 P90D 為主，月尾收斂至 MTD；P90D 欄位缺失時退回純 MTD 線性外推）；建議值 = max(Y, Z if Z ≤ X else X)
+3. **【進階基準】雙基準包絡與服務水平（統計）**（收於「⚙️ 進階設定」）：**雙基準包絡** = max(月銷倍率建議值, 周轉所需量)，同時滿足缺貨底線與 N 日周轉；**服務水平統計** = ceil(日均銷 × 基準天數 + z × σ 日均 × √基準天數)，z 按 90%／95%／97.5%／99% 換算（1.28／1.64／1.96／2.33；服務水平即補貨週期內不缺貨的機率），σ 由 Sold Qty (M-2)／(M-1)／(CM - MTD) 三個月銷量估月標準差、不足兩個月時退回 Poisson √月均，RAW 另附「需求標準差 (月)」「服務水平 z」「變異緩衝 (件)」三欄；其中 Z = 現有 Safety 設定（Safety Stock (現時)，即來源檔案的 Adj. Safety Stock）
+4. **Recommend Safety Stock Turnday** = 建議值 ÷ (P90D 月均 ÷ 30)，與來源「Turnday (P90D Qty)」同一準則（P90D 日均），可直接對比現時與建議的周轉日數；P90D 月均 = 0 時留空（無周轉意義），建議值 = 0 顯示 0（零覆蓋）；店舖問題 SKU 的建議方法以「增加／減少 X 件」標明調整方向，並顯示「建議周轉約 X 日」；建議值受保底件數影響（最終建議值 = 該列保底件數，且未套保底前低於該件數）時，建議方法加註「為保障自動補貨，最低建議設定為 N 件（最低 N 件保底）」；保底只適用於有銷量或 90 天內上市的新品，舊品零銷量維持 0
+5. **Safety Qty Change** = 建議 Safety Stock − Z（正數=增加、負數=減少、零=不變），並輸出「Safety Qty Change 分類」欄（增加 / 減少 / 不變；「只可增加」模式下不會出現「減少」，唯一例外是下方第 11 點的指定總量分配）
+6. **New SKU 保護** — Launch Date 距 MTD 截止日期 90 天內（≈3 個月）的列排除「P90D 0 Sales → Safety=0/ND」override（新品未出單屬上架時間問題），改走正常基準計算，並在「Recommendation of new Safety Qty / ND」標記 New SKU (3 Month)；Launch Date 缺失或無法解析時視為非新品
+7. **計算模式** — 「只可增加」：全表只有增加或保持原有 Safety，且 RP Type＝ND 的列一律不作上調（ND＝不執行自動補貨，Safety 不能 > 0 件，建議值維持現有設定、不會進入店舖問題 SKU），ND / P90D 0 Sales 的歸零+ND 退場建議不套用（ND 欄僅保留 New SKU 標記）；「可加可減」：允許減少並套用退場建議（ND 列 → 0；P90D 0 Sales 舊品 → ND 建議，並依 Adj. MCH1 / Adj. SST 加註：02 - MAKE UP → ND(02 - MAKE UP)、03 - Private Label 系 → ND(Private Label)、兩者皆是 → ND(Private Label - MAKE UP)）
+8. 品項分為 Overstock / OOS / Balanced (Safety Adjusted) 三類，標示調整原因
+9. **SUMMARY 工作表** — 統計 Safety Qty Change 分類（增加 / 減少 / 不變）與 Recommendation of new Safety Qty / ND 分類（空白維持 / New SKU / 0 已是 ND / ND 系列加註）各行數與 SKU 數；總計列 SKU 數為全表不重複 SKU（同一 SKU 可跨分類）；另附 **③ Safety Qty Change 分類 × 分類維度交叉表**（各分組列數／SKU 數／Safety Qty Change 合計，含總計列；非標準 Shop Nature 值如 Other 不佔分組欄、只計入合計）；有指定總量分配時再加 **④ 逐 SKU 對帳**（Target 全線合計／已分配／差額／參與店舖數／超出庫存上限店數／低於缺貨底線店數，差額應為 0）；最後 **⑤ 影響範圍統計** 以 Brand／Buyer／店舖（以 Site Code 計）為單位，統計有多少個有 **ND 退場／Safety 設定不足／Safety 設定過高**（只計「店舖問題 SKU」的需行動列；有任何一列屬該問題類型即計入，同一對象可同時計入多欄；「無需行動」＝該表沒有任何列），並附兩張仿樞紐分析表的 **⑥ 按 Buyer／Brand**（每個 Buyer 一列黃底小計，其下為 Brand 明細，可按左側「−」收合）與 **⑦ 按店舖**（Site Code／Shop Name，表頭設自動篩選）：欄為 問題類型 × 量值（行數／加總 - Safety Qty Change）再加總計，只列出有需行動列的對象，沒有列的問題類型留白。問題類型與「店舖問題 SKU」相同（Safety Qty Change > 0 → Safety 設定不足；< 0 → Safety 設定過高；＝ 0 而有 ND 建議或已是 ND → ND 退場），故數字與該表、以及自行以該表做成的樞紐分析一致
+10. **分類維度與銷量分類**（收於「⚙️ 進階設定」）— 分類維度七選一，只改 SUMMARY 區塊 ③ 的分組欄位（分組鍵與 Safety Stock x NetStock Review 同一準則；來源缺「OM」欄或全欄空白時 OM 兩個維度退回 Shop Nature；RAW 缺「銷量帶」欄時銷量兩個維度退回 Shop Nature 鍵）。RAW 恆附「銷量帶」與「銷量存貨分類」：銷量帶＝同 SKU 內按 Sold Qty (P90D) 排名分帶（前 25%＝高銷、最低 25%＝低銷、其餘＝中銷、P90D≤0＝零銷；有銷店舖少於 4 間時不區分高低）；銷量存貨分類＝高銷且店舖周轉日數（Shop Stock Qty (CM) ÷ 月銷 × 30.5，月銷缺欄時以 Sold Qty (P90D) ÷ 90 × 30.5 換算）低於缺貨線（預設 7 日）→「高銷缺貨」；低銷且周轉日數達積壓線（預設 30 日）且庫存達保底件數（預設 2 件）→「低銷積壓」；零銷且庫存達保底件數→「零銷積壓」；其餘→「正常」。來源缺「Sold Qty (P90D)」時不輸出銷量兩欄並列 warning；缺「Shop Stock Qty (CM)」時只輸出銷量帶並列 warning
+11. **指定總量分配（Target Safety，選用）** — 公司強制大幅加減 Safety 時（例如配合大堆頭陳列、推廣期），在側欄「🎯 指定總量分配」**上載 Target 清單**（.xlsx／.csv，欄位：Brand／SKU／SKU Desc／Vendor MC／Buyer／現時Safety／我想輸入的Safety Qty，只有 SKU 與數量為必要；每個 SKU 一列，數量為**全線合計**而非每店件數），或在表格填寫（表格會自動帶入來源檔每個 SKU 的 Brand／SKU Desc／Vendor MC／Buyer／現時Safety Qty，只需填 Target）。表格除 SKU 與「Target Safety (全線合計)」外均為唯讀；「現時Safety Qty」是該 SKU 在本次資料全部店舖的 Safety 合計；SKU 超過 1,000 個時會提示改用方法一，以免表格過大；來源檔尾部忘記刪除的 Total 合計列與「Applied filters: …」註腳列會自動略過（不會變成一個叫 nan 的 SKU），略過列數會顯示在表上方。上載後系統即時讀取並顯示：讀到幾個 SKU、目標合計、哪些 SKU 在本次資料找不到、以及清單的「現時Safety」與本次資料全線合計的差異（只作核對，不參與計算），核對無誤再按「執行報表轉換與分析」。欄名會自動辨認（空白、全半形、括號寫法不拘）；Excel 會逐頁尋找同時有 SKU 與數量欄的工作表，故可另加說明頁。系統只覆寫被指定的 SKU，其餘 SKU 一律按上方計算基準計算，兩者可同時使用。分配權重 = 50% ×（該店 Sold Qty (P90D) ÷ 同 SKU 合計）＋ 50% ×（該店現有 Safety ÷ 同 SKU 合計），再按指定總量以**最大餘數法**分配整數件，分配總和恆等於指定值（某一半合計為 0 時該半不參與，兩半皆為 0 時退回均分）。RP Type＝ND 的店舖不參與（Safety 必須為 0）。分配值直接取代該 SKU 的建議值，**不受 Overstock Cap／OOS Floor 限制，亦不受「只可增加」限制**（否則指定值永遠達不到），逐店落差寫入 RAW 的「Target 分配提示」（超出庫存上限 X／低於缺貨底線 Y）。RAW 另附「Target Safety (全線合計)」與「Safety 分配佔比」兩欄。注意：此類 Safety 屬臨時性質，陳列期完結後需自行調回，否則下一次 Review 會計出「需減少」
+12. **需求動能調整與銷量帶分級保底（收於「⚙️ 進階設定」，預設全部關閉）**：
     - **需求動能調整**：月均／日均先乘動能係數 m = clip(近兩個月（M-1＋CM-MTD 折月）÷ 前兩個月（M-2＋M-1）, 下限, 上限)，預設夾限 0.7–1.3，修正 P90D 三個月平均的滯後（上升 SKU 上調、下滑 SKU 下調）；係數逐列寫入 RAW「月銷動能係數」；缺 M-2／M-1 欄時係數為 1 並列 warning
     - **銷量帶分級保底**：保底件數按同 SKU 銷量帶取值（預設 高銷 5／中銷 3／低銷 2／零銷 0 件，可調），取代一刀切 3 件；只適用於有銷量或 90 天內新品，受影響的店舖問題列註記實際件數
      """,
-     ({"path": "assets/safety_logic_guide.png", "inline": True, "first": True,
-       "caption": "🖼️ **Safety 計算邏輯圖（月銷倍率基準）**：Z＝Safety Stock (現時)（來源檔 Adj. Safety Stock）、X0＝Overstock Cap 上限、Y＝OOS Floor 底線。"
-                  "圖中公式與系統建議值同一準則；點擊圖片可放大，或另存作內部講解用。"},
-      {"path": "assets/safety_basis_guide.png", "inline": True,
-       "caption": "🖼️ **四種計算基準與兩個選用開關**：上排四張卡為月銷倍率（max(Y, min(Z, X0))）、周轉天數、雙基準包絡、服務水平統計；"
+     ({"path": "assets/safety_basis_guide.png", "inline": True, "first": True,
+       "caption": "🖼️ **四種計算基準與兩個選用開關（介面預設：周轉天數）**：上排左起為周轉天數（介面預設）、月銷倍率（進階／舊版相容）、雙基準包絡、服務水平統計；"
                   "下排兩張卡為需求動能調整（夾限 0.7–1.3）與銷量帶分級保底（高銷 5／中銷 3／低銷 2／零銷 0 件）；"
-                  "最下方以同一份資料對照四種基準的結果差異，並列出 σ 的估法與退回條件。"})),
+                  "最下方以同一份資料對照四種基準的結果差異，並列出 σ 的估法與退回條件。"},
+      {"path": "assets/safety_logic_guide.png", "inline": True,
+       "caption": "🖼️ **Safety 計算邏輯圖（進階：月銷倍率基準）**：詳解「進階設定 → 月銷倍率 (X/Y)」兩步公式（Z＝Safety Stock (現時)、X0＝Overstock Cap 上限、Y＝OOS Floor 底線）；"
+                  "右下角附介面預設的周轉天數公式速覽。點擊圖片可放大，或另存作內部講解用。"})),
 
     ("📦 Stock Impact Analysis",
      """

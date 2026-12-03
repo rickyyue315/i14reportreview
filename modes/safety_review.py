@@ -2456,23 +2456,21 @@ def _write_combined_guide_sheet(ws, stats, dimension):
     ]
 
     logic = [
-        "Overstock Cap (X) = floor(月均銷售 × Overstock Rate)，有銷量或新品時按保底件數（預設最低 3 件，可切換銷量帶分級；舊品零銷量 X = 0），上限不超過現有 Safety 設定"
-        "（Safety Stock (現時)，即來源檔案的 Adj. Safety Stock）。",
-        "OOS Floor (Y) = ceil(月銷預估 × OOS Rate)；有銷量或 90 天內上市的新品時按保底件數（預設最低 3 件），"
-        "舊品零銷量維持 0（不為滯銷品項設安全庫存）；月銷預估 = MTD 實績 + 剩餘日數 × P90D 月均"
-        "（月初以 P90D 為主，月尾收斂至 MTD；P90D 缺值時退回純 MTD 線性外推）。",
-        "Safety 周轉所需量 = ceil(Sold Qty (P90D) ÷ 有效統計日數 × Safety 基準天數)；"
+        "【預設基準】Safety 周轉所需量（周轉天數基準）= ceil(Sold Qty (P90D) ÷ 有效統計日數 × Safety 基準天數)；"
         "有效統計日數 = min(90, max(上市至參考日天數（含首尾）, 3))（上市未滿 90 日的新品只按實際可售日數"
         "換算日均，避免以 90 日作分母低估銷量；上市日缺值或無法解析時按 90 日）；"
         "有銷量或 90 天內上市的新品時按保底件數（預設最低 3 件），舊品零銷量維持 0"
-        "（與 Safety Stock x NetStock Review 同口徑；負數 P90D 按 0 計算）。",
-        "建議 Safety Stock（月銷倍率基準）= max(Y, Z if Z ≤ X else X)；"
-        "建議 Safety Stock（周轉天數基準）= Safety 周轉所需量（Z = 現有 Safety 設定）；"
-        "Safety Qty Change = 建議值 − Z（正=增加、負=減少、零=不變）。",
-        "建議 Safety Stock（雙基準包絡，選用）= max(月銷倍率建議值, Safety 周轉所需量)："
+        "（與 Safety Stock x NetStock Review 同口徑；負數 P90D 按 0 計算；介面預設採用本公式）。",
+        "【進階基準】月銷倍率 (X/Y)：Overstock Cap (X) = floor(月均銷售 × Overstock Rate)，有銷量或新品時按保底件數"
+        "（預設最低 3 件，舊品零銷量 X = 0），上限不超過現有 Safety 設定（Safety Stock (現時)，即 Adj. Safety Stock）；"
+        "OOS Floor (Y) = ceil(月銷預估 × OOS Rate)，月銷預估 = MTD 實績 + 剩餘日數 × P90D 月均"
+        "（月初以 P90D 為主，月尾收斂至 MTD；P90D 缺值時退回純 MTD 線性外推）；"
+        "建議 Safety Stock（月銷倍率基準）= max(Y, Z if Z ≤ X else X)。",
+        "Safety Qty Change = 建議值 − Z（Z = 現有 Safety 設定；正=增加、負=減少、零=不變）。",
+        "【進階基準】雙基準包絡（選用）= max(月銷倍率建議值, Safety 周轉所需量)："
         "同時滿足「不低於缺貨底線的上限推論」與「不少於基準天數的周轉」，屬較保守口徑；"
         "兩個口徑原本已並列計算，故不需額外資料。",
-        "建議 Safety Stock（服務水平，選用）= ceil(日均銷 × 基準天數 + z × σ 日均 × √基準天數)："
+        "【進階基準】服務水平（統計，選用）= ceil(日均銷 × 基準天數 + z × σ 日均 × √基準天數)："
         "前半為基準天數的平均需求（與周轉天數基準同口徑），後半為需求波動緩衝；"
         "z 按服務水平（90% 1.2816／95% 1.6449／97.5% 1.9600／99% 2.3263，"
         "即補貨週期內不缺貨的機率，數值越高緩衝越多）；σ 由 M-2／M-1／CM-MTD 三個月銷量"
@@ -2543,10 +2541,10 @@ def _write_combined_guide_sheet(ws, stats, dimension):
         "建議值最低件數為保障自動補貨的保底（預設 3 件；開啟分級保底後按銷量帶），"
         "只適用於有銷量或 90 天內上市的新品；舊品零銷量維持 0（不為滯銷品項設安全庫存）；"
         "受影響的店舖問題列會加註實際保底件數。",
-        "雙基準包絡／服務水平／需求動能／分級保底四項均為新增選項，預設全部關閉；"
-        "未啟用時計算、欄位與數值與舊版完全相同，可逐項開啟比較差異。",
-        "切換計算基準前先看本頁最下方 ⑥「四種計算基準與兩個選用開關」：⑤ 為月銷倍率的 X／Y 兩步圖，"
-        "⑥ 為四種基準的公式、適合情況與同一 SKU 的對照結果。",
+        "介面預設採用「周轉天數 (按 Nature)」且兩個選用開關（需求動能／銷量帶分級保底）預設關閉；"
+        "如需改用月銷倍率、雙基準包絡或服務水平統計，可於介面「進階設定」切換並用同一份檔比較差異。",
+        "切換計算基準前先看本頁最下方 ⑥「四種計算基準與兩個選用開關」：⑥ 為四種基準的公式、適合情況與同一 SKU 對照，"
+        "⑤ 為進階月銷倍率（X／Y）的兩步計算圖（右下附預設周轉天數公式）。",
         "服務水平基準的 σ 需要「Sold Qty (M-2)」「Sold Qty (M-1)」；缺欄時自動改用 Poisson 假設"
         "（√月均銷量）並列 warning，不會停止計算。",
         "服務水平與 z 只影響「服務水平（統計）」基準的波動緩衝；改用其他基準後，"
@@ -2556,14 +2554,14 @@ def _write_combined_guide_sheet(ws, stats, dimension):
 
     _write_guide_sheet(
         ws, title="Safety Stock Review 說明與導讀",
-        subtitle="本頁講解此報告的 Review 邏輯與本次執行參數，並逐頁說明應留意的部分；各項判定以 RAW 逐列欄位為準。最下方 ⑤ 為月銷倍率（X／Y）兩步計算圖、⑥ 為四種基準與兩個選用開關的選型圖。",
+        subtitle="本頁講解此報告的 Review 邏輯與本次執行參數，並逐頁說明應留意的部分；各項判定以 RAW 逐列欄位為準。介面預設採用周轉天數基準；最下方 ⑤ 為進階月銷倍率（X／Y）兩步計算圖、⑥ 為四種基準與兩個選用開關的選型對照圖。",
         params=params, logic=logic, sheet_rows=sheet_rows, tips=tips,
         image="assets/safety_logic_guide.png",
-        image_section="⑤ Safety 計算邏輯圖（月銷倍率基準；與本報告建議值同一準則：Z＝Safety Stock (現時)、X0＝Overstock Cap、Y＝OOS Floor）",
+        image_section="⑤ Safety 計算邏輯圖（進階：月銷倍率基準；右下附介面預設周轉天數公式）",
         image_width_px=900,
         images=[{
             "path": "assets/safety_basis_guide.png",
-            "section": "⑥ 四種計算基準與兩個選用開關（選型與對照例子；只有選中的基準決定建議值）",
+            "section": "⑥ 四種計算基準與兩個選用開關（選型與對照例子；介面預設周轉天數，只有選中的基準決定建議值）",
             "width_px": 900,
         }],
     )
