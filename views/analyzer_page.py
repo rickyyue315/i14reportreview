@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import calendar
+import math
 import re
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -1155,12 +1156,7 @@ if uploaded_file is not None:
             97.5: "97.5%（較高保護，防斷貨）",
             99.0: "99%（極高保護，緩衝最多）",
         }
-        _SS_SERVICE_EXAMPLE = {
-            90.0: ("90%", "4.2", "14.2", 15),
-            95.0: ("95%", "5.4", "15.4", 16),
-            97.5: ("97.5%", "6.5", "16.5", 17),
-            99.0: ("99%", "7.7", "17.7", 18),
-        }
+        _SS_SERVICE_LEVEL_Z = {90.0: 1.2816, 95.0: 1.6449, 97.5: 1.9600, 99.0: 2.3263}
 
         # ── 主畫面：保留日常必選項目（調整方向、計算方式、目標周轉天數、報表截止日期）──
         st.info(
@@ -1203,28 +1199,34 @@ if uploaded_file is not None:
         _ss_days_disabled = (_ss_safety_basis == "rate")
 
         _ss_service_key = float(st.session_state.get("ss_service_level", 95.0))
+        _ex_days_t = int(st.session_state.get("ss_sd_tourist", _HYBRID_SAFETY_DAYS_DEFAULT["Tourist"]))
+        _ex_days_m = int(st.session_state.get("ss_sd_mix", _HYBRID_SAFETY_DAYS_DEFAULT["Mix"]))
+        _ex_days_n = int(st.session_state.get("ss_sd_nt", _HYBRID_SAFETY_DAYS_DEFAULT["Non Tourist"]))
         if _ss_safety_basis == "turnday":
+            _ex_turn_t = max(3, _ex_days_t)
             st.caption(
                 "**說明**：按「日均銷量 × 目標天數」向上取整，最簡單直觀，並與 Safety Stock x NetStock Review 口徑一致（有銷量或 90 日內新品最少保底 3 件）。\n\n"
-                "**簡易例子**：Tourist 店目標 10 日，過去 90 日售出 90 件（日均 1 件）→ 1 × 10 ＝ 10，建議設 **10 件**。"
+                f"**簡易例子**：Tourist 店目標 {_ex_days_t} 日，過去 90 日售出 90 件（日均 1 件）→ 1 × {_ex_days_t} ＝ {_ex_days_t}，建議設 **{_ex_turn_t} 件**。"
             )
         elif _ss_safety_basis == "rate":
             st.caption(
-                "**說明**：沿用舊版上限（Overstock 比率）與底線（OOS 比率）百分比公式，以防缺貨為主，方便與過往報表對帳。\n\n"
-                "**簡易例子**：Tourist 店月均售 30 件、現有安全庫存 5 件（預設上限 30%／底線 50%）：上限取 9 與現有 5 較小者（5 件），底線 30 × 50% ＝ 15 件 → 建議設 **15 件**。"
+                "**說明**：沿用舊版上限（Overstock 比率）與底線（OOS 比率）百分比公式，以防缺貨為主，方便與過往報表對帳。"
+                "Overstock 比率控制建議上限（數值越低越積極減庫存）；OOS 比率控制缺貨底線（數值越高防缺貨越強）。"
             )
         elif _ss_safety_basis == "envelope":
             st.caption(
-                "**說明**：同時計算「周轉天數」與「月銷倍率」並取較高者，確保兩個標準均達標（較保守、防缺貨優先）。\n\n"
-                "**簡易例子**：同上貨品，「周轉天數」計出 10 件、「月銷倍率」計出 15 件 → 取較高者，建議設 **15 件**。"
+                "**說明**：同時計算「周轉天數」與「月銷倍率」並取較高者，確保兩個標準均達標（較保守、防缺貨優先）。"
             )
         else:
-            _svc_pct, _svc_buf, _svc_raw_ex, _svc_rec = _SS_SERVICE_EXAMPLE.get(
-                _ss_service_key, _SS_SERVICE_EXAMPLE[95.0]
-            )
+            _ex_z = _SS_SERVICE_LEVEL_Z.get(_ss_service_key, 1.6449)
+            _ex_sigma_month = math.sqrt(((20 - 80 / 3) ** 2 + (30 - 80 / 3) ** 2 + (30 - 80 / 3) ** 2) / 2)
+            _ex_buf = _ex_z * (_ex_sigma_month / math.sqrt(30.5) * math.sqrt(_ex_days_t))
+            _ex_raw = _ex_days_t + _ex_buf
+            _ex_rec = max(3, int(math.ceil(_ex_raw)))
+            _ex_pct_txt = f"{_ss_service_key:g}%"
             st.caption(
                 "**說明**：在「周轉天數」基礎上，按過去三個月銷量波動額外加上統計緩衝；波動越大或所選比率越高，緩衝越多。\n\n"
-                f"**簡易例子**：同上貨品，周轉天數基礎 10 件；若近三個月售 20／30／30 件，選 **{_svc_pct}** 加緩衝約 {_svc_buf} 件 → {_svc_raw_ex} 向上取整，建議設 **{_svc_rec} 件**。"
+                f"**簡易例子**：Tourist 店目標 {_ex_days_t} 日（日均 1 件，基礎 {_ex_days_t} 件）；若近三個月售 20／30／30 件，選 **{_ex_pct_txt}** 加緩衝約 {_ex_buf:.1f} 件 → {_ex_raw:.1f} 向上取整，建議設 **{_ex_rec} 件**。"
             )
 
         if _ss_safety_basis == "service":
@@ -1238,7 +1240,6 @@ if uploaded_file is not None:
             )
 
         if _ss_safety_basis in ("rate", "envelope"):
-            st.caption("舊版百分比倍率設定：Overstock 比率控制建議上限（數值越低越積極減庫存）；OOS 比率控制缺貨底線（數值越高防缺貨越強）。")
             col_os1, col_os2, col_os3 = st.columns(3)
             with col_os1:
                 os_rate_tourist = st.slider("Overstock 上限比率 - Tourist (%)", 0, 100, 30, 1, key="os_tourist_cb")
@@ -1253,6 +1254,50 @@ if uploaded_file is not None:
                 oos_rate_mix = st.slider("OOS 底線比率 - Mix (%)", 0, 100, 50, 1, key="oos_mix_cb")
             with col_oos3:
                 oos_rate_non_tourist = st.slider("OOS 底線比率 - Non Tourist (%)", 0, 100, 50, 1, key="oos_non_tourist_cb")
+
+            # 即時試算：移動任一比率滑桿或切換調整方向，即時反映對低庫存（5 件）及高庫存（25 件）的影響
+            def _fmt_delta(rec_val: int, cur_val: int) -> str:
+                diff = rec_val - cur_val
+                if diff > 0:
+                    return f"+{diff}"
+                if diff < 0:
+                    return f"{diff}"
+                return "不變"
+
+            def _rate_preview_md(nature_label: str, os_pct: int, oos_pct: int, turn_days: int) -> str:
+                _ex_m = 30
+                _x0 = max(3, int(math.floor(_ex_m * os_pct / 100.0)))
+                _y = max(3, int(math.ceil(_ex_m * oos_pct / 100.0)))
+                _turn_req = max(3, turn_days)
+                _low_base = max(_y, min(_x0, 5))
+                _high_base = max(_y, min(_x0, 25))
+                if _ss_safety_basis == "envelope":
+                    _low_base = max(_low_base, _turn_req)
+                    _high_base = max(_high_base, _turn_req)
+                _low_rec = max(_low_base, 5) if safety_mode_value == "increase_only" else _low_base
+                _high_rec = max(_high_base, 25) if safety_mode_value == "increase_only" else _high_base
+                _hdr = (
+                    f"**{nature_label}**｜上限 {_x0} 件（{os_pct}%）· 底線 {_y} 件（{oos_pct}%）"
+                    + (f" · 周轉 {_turn_req} 件" if _ss_safety_basis == "envelope" else "")
+                )
+                _line_low = f"現有 5 件 → 建議 **{_low_rec} 件**（{_fmt_delta(_low_rec, 5)}）"
+                if safety_mode_value == "increase_only" and _high_base < 25:
+                    _line_high = f"現有 25 件 → 維持 **25 件**（只可增加不削減）"
+                else:
+                    _line_high = f"現有 25 件 → 建議 **{_high_rec} 件**（{_fmt_delta(_high_rec, 25)}）"
+                return f"{_hdr}  \n{_line_low}  \n{_line_high}"
+
+            st.caption(
+                "📊 **即時試算例子**（假設月均售 30 件／日均 1 件；移動上方比率會即時更新）："
+                + (" *已取「月銷倍率」與「目標周轉天數」較高者*" if _ss_safety_basis == "envelope" else "")
+            )
+            _ex_c1, _ex_c2, _ex_c3 = st.columns(3)
+            with _ex_c1:
+                st.caption(_rate_preview_md("Tourist", os_rate_tourist, oos_rate_tourist, _ex_days_t))
+            with _ex_c2:
+                st.caption(_rate_preview_md("Mix", os_rate_mix, oos_rate_mix, _ex_days_m))
+            with _ex_c3:
+                st.caption(_rate_preview_md("Non Tourist", os_rate_non_tourist, oos_rate_non_tourist, _ex_days_n))
         else:
             os_rate_tourist = int(st.session_state.get("os_tourist_cb", 30))
             os_rate_mix = int(st.session_state.get("os_mix_cb", 40))
