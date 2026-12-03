@@ -352,7 +352,7 @@ MODE_DESCRIPTIONS = {
     "店舖精簡SKU模式": "按店舖×SKU 列出過去90日有無賣過及過去90日有無存貨（LLM／LM／CM 任一 > 0＝有存貨，LLM 欄自 2026-10-26 起來源報表提供），可自選 Top 80%（預設）或 Top 70%，同時輸出件數與金額兩組判定（欄名末端註明「（件數）」／「（金額）」）及一欄「該店 件數 vs 該店 金額 Top N%」對比（值為兩者皆是／僅店舖件數／僅店舖金額／兩者皆非）：件數按 Sold Qty (P90D)、金額按 Net Sales（MTD＋M-1＋M-2，欄名自動標示實際覆蓋日數如 P73D；三個月先按原值相加，容許退貨抵銷同品項其他月份銷貨，總和下限為 0），兩者均按所選分組（MCH2 中類（預設）／MC 小類／Adj. SST 陳列分類），在每個分類內由高至低累計，首次達該店該分類總量 N% 即屬 Top N%（同一銷量／金額整組納入或排除，分類之間不互相擠佔；若達標點落在僅 1 件的長尾且整組納入會令分類 100% 入選，則只保留高於 1 件者，避免精簡失效；不設同 Nature 判定；所選分組欄缺失時按 MCH2 → MC → Adj. SST 退回並列 warning）；另可選數據截止日（T-1，預設昨日）決定 MTD 日數，並由 Item_Shop 解析 SKU Desc 與 Shop Name、刪除欄名含 Value 的欄位，供 SCT 與店舖填寫精簡回覆（SCT建議／Shop 回覆新的NDRF／如果RF的Safety Qty 一律留空）。",
     "店舖精簡SKU模式(指定店舖)": "只列指定店舖（如 HA21）的 SKU，可自選 Top 80%（預設）或 Top 70%，同時輸出件數與金額兩組判定（四欄，欄名末端註明「（件數）」／「（金額）」）及兩欄「{店舖} vs 同Nature Top N%」對比（值為兩者皆是／僅店舖／僅同Nature／兩者皆非）：件數按 Sold Qty (P90D)、金額按 Net Sales（MTD＋M-1＋M-2，欄名自動標示實際覆蓋日數如 P73D；三個月先按原值相加，容許退貨抵銷同品項其他月份銷貨，總和下限為 0），各自判定「是否該店的Top N%」及「是否同Shop Nature的Top N%」——均按所選分組（MCH2 中類（預設）／MC 小類／Adj. SST 陳列分類），在每個分類內由高至低累計，首次達該分類總額（該店／同 Nature 全部店舖）總量 N% 即屬 Top N%（同一銷量／金額整組納入或排除，分類之間不互相擠佔；若達標點落在僅 1 件的長尾且整組納入會令分類 100% 入選，則只保留高於 1 件者，避免精簡失效；所選分組欄缺失時按 MCH2 → MC → Adj. SST 退回並列 warning）；另可選數據截止日（T-1，預設昨日）決定 MTD 日數。其餘欄位、Item_Shop 解析、刪除 Value 欄與回覆欄留空規則與店舖精簡SKU模式相同。",
     "NDRF 月份對比": "對比兩個月份各店舖經營與不可補貨品項變化。",
-    "Safety Stock Review": "全面審查安全庫存設定，預設按目標周轉天數計算建議值（有銷量或 90 天內上市的新品最低 3 件保底；舊品零銷量維持 0；進階基準與倍率收於進階設定）。",
+    "Safety Stock Review": "檢視各店舖每件貨品的安全庫存是否合理，按過去銷量及目標周轉天數自動計算建議設定值（一般只需設定主畫面 3 項即可執行）。",
     "Stock Impact Analysis": "分析缺貨對銷售的影響與調貨機會。",
     "Stock Impact Analysis (簡化)": "快速檢視各品項三期存貨與銷售趨勢。",
     "Past 90 Days 0 Sales": "篩選過去 90 天零銷售但仍有存貨的記錄。",
@@ -1152,46 +1152,59 @@ if uploaded_file is not None:
         _ss_basis_selected = st.session_state.get("ss_safety_basis", "周轉天數 (按 Nature)")
         _ss_days_disabled = (_ss_basis_selected == "月銷倍率 (X/Y)")
 
-        # ── 主畫面：只保留日常必選 3 項（計算模式、目標周轉天數、參考日期）──
+        # ── 主畫面：只保留日常必選 3 項（調整方向、目標周轉天數、報表截止日期）──
+        st.info(
+            "**快速上手**：日常使用只需完成以下 **3 步** 即可按「執行報表轉換與分析」；"
+            "如需特別規則或舊版公式，才展開下方「進階設定」。\n\n"
+            "1. 選擇 **只可增加**（只補不足，不減現有設定）或 **可加可減**（同時削減過高設定及標示無銷量退場）。\n"
+            "2. 設定三類店舖希望保留的 **目標周轉天數**（系統按日均銷量 × 目標天數，自動向上取整計算建議件數；有銷量或 90 日內新品最少保底 3 件）。\n"
+            "3. 核對 **報表截止日期**（預設昨日，一般無須更改）。"
+        )
+
         SAFETY_MODE_OPTIONS = ["只可增加", "可加可減"]
         safety_mode = st.radio(
-            "🔒 Safety Qty 計算模式",
+            "🔒 1. 安全庫存調整方向",
             options=SAFETY_MODE_OPTIONS,
             index=0,
             horizontal=True,
             key="ss_safety_mode",
-            help="只可增加：Safety Qty 只增不減（ND 列不作上調、P90D 0 Sales 亦不歸零，全表無扣減）；可加可減：允許減少，並套用退場建議（ND → 0、P90D 0 Sales → 0+ND，Launch Date 90 天內新品除外）",
+            help="只可增加：只調高安全庫存不足的貨品，不會削減任何現有設定（ND 店舖亦不會被調高）。"
+                 "可加可減：同時調低安全庫存過高的貨品；已停補貨（ND）或過去 90 日零銷量的舊品會建議歸零（上市 90 日內新品除外）。",
         )
         safety_mode_value = "increase_only" if safety_mode == "只可增加" else "allow_both"
+        if safety_mode_value == "increase_only":
+            st.caption("現選「只可增加」：只補不足，不會出現減少建議，亦不作退場歸零。")
+        else:
+            st.caption("現選「可加可減」：會同時削減過高設定，並將 ND 及過去 90 日零銷量舊品建議歸零（90 日內新品受保護）。")
 
-        st.markdown("**🎯 目標周轉天數（按 Shop Nature）**")
+        st.markdown("**🎯 2. 各類店舖目標周轉天數（希望安全庫存足以應付多少日銷售）**")
         if _ss_days_disabled:
-            st.caption("現時於進階設定選用了「月銷倍率 (X/Y)」，以下天數僅供 RAW「Safety 周轉所需量」對照欄參考。")
+            st.caption("現時於進階設定選用了舊版「月銷倍率 (X/Y)」，以下天數只作報表對照參考，不影響建議值。")
         else:
             st.caption(
-                "建議 Safety = ceil(日均銷量 × 目標天數)，日均銷量按 P90D ÷ 有效統計日數（舊品 90 日、新品按實際上市日數）；"
-                "有銷量或 90 天內新品最低 3 件保底，舊品零銷量維持 0。"
+                "計算方式：按貨品平均每日銷量 × 目標天數，向上取整（例：每日平均賣 1 件、目標 10 日 → 建議設 10 件）。"
+                "上市未滿 90 日的新品會按實際上架日數計算日均，避免低估；有銷量或新品最少保底 3 件，舊品零銷量維持 0。"
             )
         _ss_sd_cols = st.columns(3)
         with _ss_sd_cols[0]:
             _ss_sd_tourist = st.number_input(
-                "🧳 Tourist (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
+                "🧳 Tourist 店舖 (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
                 value=_HYBRID_SAFETY_DAYS_DEFAULT["Tourist"], step=1, key="ss_sd_tourist",
-                help="Tourist 店舖目標周轉天數（與 Safety Stock x NetStock Review 同口徑）。預設 10 日。",
+                help="遊客區店舖希望保留的安全庫存日數，預設 10 日（與 Safety Stock x NetStock Review 一致）。",
                 disabled=_ss_days_disabled,
             )
         with _ss_sd_cols[1]:
             _ss_sd_mix = st.number_input(
-                "🔀 Mix (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
+                "🔀 Mix 店舖 (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
                 value=_HYBRID_SAFETY_DAYS_DEFAULT["Mix"], step=1, key="ss_sd_mix",
-                help="Mix 店舖目標周轉天數（與 Safety Stock x NetStock Review 同口徑）。預設 9 日。",
+                help="混合型店舖希望保留的安全庫存日數，預設 9 日（與 Safety Stock x NetStock Review 一致）。",
                 disabled=_ss_days_disabled,
             )
         with _ss_sd_cols[2]:
             _ss_sd_nt = st.number_input(
-                "🏪 Non Tourist (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
+                "🏪 Non Tourist 店舖 (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
                 value=_HYBRID_SAFETY_DAYS_DEFAULT["Non Tourist"], step=1, key="ss_sd_nt",
-                help="Non Tourist（及其他類型）店舖目標周轉天數（與 Safety Stock x NetStock Review 同口徑）。預設 7 日。",
+                help="本地／其他類型店舖希望保留的安全庫存日數，預設 7 日（與 Safety Stock x NetStock Review 一致）。",
                 disabled=_ss_days_disabled,
             )
         _ss_safety_days = {
@@ -1199,63 +1212,67 @@ if uploaded_file is not None:
         }
 
         mtd_date = st.date_input(
-            "📅 參考日期 (MTD 截止日期)",
+            "📅 3. 報表數據截止日期（一般維持昨日即可）",
             value=datetime.now().date() - timedelta(days=1),
             key="ss_mtd_date",
-            help="用於判定 90 天內新品、計算新品實際可售日數，以及推算月銷預估（如無特別需要維持昨日即可）。",
+            help="請選擇所上載 I14 報表的數據截止日期（通常為昨日），用作判斷貨品是否 90 日內上市的新品，以及推算當月銷售進度。",
         )
         mtd_days = mtd_date.day
         month_total_days = calendar.monthrange(mtd_date.year, mtd_date.month)[1]
-        st.caption(f"參考日期：{mtd_date}（MTD {mtd_days}／{month_total_days} 日，用於新品 90 天判定及報表對照欄）")
+        st.caption(f"已選截止日期：{mtd_date}（本月已過 {mtd_days}／{month_total_days} 日；用於判斷 90 日內新品及報表對照欄）")
 
         st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
         # ── 進階設定（全數收折，日常無須展開）──
-        with st.expander("⚙️ 進階設定（計算基準、倍率、動能、保底、篩選與維度）", expanded=False):
-            st.markdown("**1. 計算基準**")
+        with st.expander("⚙️ 進階設定（選用，日常無須展開：計算方式、趨勢微調、篩選與報表分組）", expanded=False):
+            st.caption("以下選項均有合理預設值；如無特別要求，無須更改。")
+            st.markdown("**1. 切換計算方式**")
             _ss_basis_label = st.radio(
-                "📐 Safety 計算基準",
+                "📐 安全庫存計算方式",
                 options=list(_SS_BASIS_OPTIONS),
                 index=0,
                 horizontal=True,
                 key="ss_safety_basis",
-                help="周轉天數（預設）：建議值 = ceil(日均銷 × 基準天數)，簡單直觀，與 Safety Stock x NetStock Review 同口徑。"
-                     "月銷倍率：舊版 X/Y 公式，建議值 = max(Y, Z 若 Z ≤ X，否則 X)。"
-                     "雙基準包絡：取月銷倍率與周轉天數兩者較大（較保守）。"
-                     "服務水平：日均銷 × 基準天數 + z × σ 日均 × √基準天數（按需求波動加緩衝）。",
+                help="• 周轉天數（預設）：按「日均銷量 × 目標天數」計算，最簡單直觀。\n"
+                     "• 月銷倍率（舊版）：沿用舊版上限／底線百分比公式，方便與以往報表對帳。\n"
+                     "• 雙基準包絡：同時比較「周轉天數」與「月銷倍率」，取較高者（較保守、防缺貨優先）。\n"
+                     "• 服務水平（統計）：在周轉天數基礎上，按過去三個月銷量波動額外加設安全緩衝，適合銷量忽高忽低的貨品。",
             )
             _ss_safety_basis = _SS_BASIS_OPTIONS[_ss_basis_label]
 
             _SS_SERVICE_LEVEL_OPTIONS = {
-                90.0: "90%（z 1.28）", 95.0: "95%（z 1.64）", 97.5: "97.5%（z 1.96）", 99.0: "99%（z 2.33）",
+                90.0: "90%（基本保護，緩衝較少）",
+                95.0: "95%（標準保護，建議）",
+                97.5: "97.5%（較高保護，防斷貨）",
+                99.0: "99%（極高保護，緩衝最多）",
             }
             _ss_service_key = float(st.session_state.get("ss_service_level", 95.0))
             if _ss_safety_basis == "service":
                 _ss_service_key = st.selectbox(
-                    "🎯 服務水平（統計基準用）",
+                    "🎯 目標不缺貨比率（服務水平）",
                     options=list(_SS_SERVICE_LEVEL_OPTIONS),
                     index=1,
                     format_func=lambda v: _SS_SERVICE_LEVEL_OPTIONS[v],
                     key="ss_service_level",
-                    help="服務水平越高，缺貨保護越強（緩衝越多）。σ 由 M-2／M-1／CM-MTD 三個月銷量估，缺欄時退回 Poisson 假設（√月均）。",
+                    help="比率越高，系統額外預留的緩衝件數越多，越不易缺貨但佔用庫存亦較高；建議由 90% 或 95% 開始試用。",
                 )
 
             if _ss_safety_basis in ("rate", "envelope"):
-                st.caption("Overstock Rate（上限 X = floor(P90D 月均 × Rate)）與 OOS Rate（底線 Y = ceil(月銷預估 × Rate)）：")
+                st.caption("舊版百分比倍率設定：Overstock 比率控制建議上限（數值越低越積極減庫存）；OOS 比率控制缺貨底線（數值越高防缺貨越強）。")
                 col_os1, col_os2, col_os3 = st.columns(3)
                 with col_os1:
-                    os_rate_tourist = st.slider("Overstock Tourist (%)", 0, 100, 30, 1, key="os_tourist_cb")
+                    os_rate_tourist = st.slider("Overstock 上限比率 - Tourist (%)", 0, 100, 30, 1, key="os_tourist_cb")
                 with col_os2:
-                    os_rate_mix = st.slider("Overstock Mix (%)", 0, 100, 40, 1, key="os_mix_cb")
+                    os_rate_mix = st.slider("Overstock 上限比率 - Mix (%)", 0, 100, 40, 1, key="os_mix_cb")
                 with col_os3:
-                    os_rate_non_tourist = st.slider("Overstock Non Tourist (%)", 0, 100, 50, 1, key="os_non_tourist_cb")
+                    os_rate_non_tourist = st.slider("Overstock 上限比率 - Non Tourist (%)", 0, 100, 50, 1, key="os_non_tourist_cb")
                 col_oos1, col_oos2, col_oos3 = st.columns(3)
                 with col_oos1:
-                    oos_rate_tourist = st.slider("OOS Tourist (%)", 0, 100, 50, 1, key="oos_tourist_cb")
+                    oos_rate_tourist = st.slider("OOS 底線比率 - Tourist (%)", 0, 100, 50, 1, key="oos_tourist_cb")
                 with col_oos2:
-                    oos_rate_mix = st.slider("OOS Mix (%)", 0, 100, 50, 1, key="oos_mix_cb")
+                    oos_rate_mix = st.slider("OOS 底線比率 - Mix (%)", 0, 100, 50, 1, key="oos_mix_cb")
                 with col_oos3:
-                    oos_rate_non_tourist = st.slider("OOS Non Tourist (%)", 0, 100, 50, 1, key="oos_non_tourist_cb")
+                    oos_rate_non_tourist = st.slider("OOS 底線比率 - Non Tourist (%)", 0, 100, 50, 1, key="oos_non_tourist_cb")
             else:
                 os_rate_tourist = int(st.session_state.get("os_tourist_cb", 30))
                 os_rate_mix = int(st.session_state.get("os_mix_cb", 40))
@@ -1265,56 +1282,56 @@ if uploaded_file is not None:
                 oos_rate_non_tourist = int(st.session_state.get("oos_non_tourist_cb", 50))
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
-            st.markdown("**2. 需求調整與保底（選用，預設關閉）**")
+            st.markdown("**2. 趨勢微調與保底設定（預設關閉）**")
             _ss_momentum_on = st.checkbox(
-                "啟用需求動能調整（P90D 滯後修正）",
+                "啟用近期銷量趨勢微調（反映升跌勢）",
                 value=False,
                 key="ss_momentum_on",
-                help="動能係數 m = clip(近兩個月 ÷ 前兩個月, 下限, 上限)，只乘需求基準；缺 M-2／M-1 欄時係數一律為 1。",
+                help="比較最近兩個月與前兩個月的銷量變化：銷量正在上升的貨品會適度調高建議量，下滑的會適度調低，避免 90 日平均反應過慢。",
             )
             _ss_momentum_bounds = (0.7, 1.3)
             if _ss_momentum_on:
                 _ss_momentum_bounds = st.slider(
-                    "動能係數夾限（下限／上限）",
+                    "趨勢微調上下限（倍數）",
                     min_value=0.5, max_value=1.5, value=(0.7, 1.3), step=0.05,
                     key="ss_momentum_bounds",
-                    help="0.7–1.3 表示最多下調 30%／上調 30%，避免單月促銷或退貨被當成趨勢。",
+                    help="限制最大調整幅度，避免單月促銷或退貨造成過度波動。預設 0.7–1.3 代表最多下調 30% 或上調 30%。",
                 )
             _ss_band_floor_on = st.checkbox(
-                "啟用銷量帶分級保底（取代一刀切 3 件）",
+                "按銷量高低分級設定保底件數（取代統一最少 3 件）",
                 value=False,
                 key="ss_band_floor_on",
-                help="按同 SKU 銷量帶設定最低件數（高銷 5／中銷 3／低銷 2／零銷 0 件）；只適用於有銷量或 90 天內新品。",
+                help="同一貨品按各店舖銷量高低分別設定最低保底件數（預設高銷 5 件、中銷 3 件、低銷 2 件、零銷 0 件），避免旺店保底過少或慢銷店過多。",
             )
             _ss_band_floor = {}
             if _ss_band_floor_on:
                 _bf1, _bf2, _bf3 = st.columns(3)
                 with _bf1:
-                    _bf_high = st.number_input("高銷最低件數", 0, 20, 5, 1, key="ss_bf_high")
+                    _bf_high = st.number_input("高銷店舖最低件數", 0, 20, 5, 1, key="ss_bf_high")
                 with _bf2:
-                    _bf_mid = st.number_input("中銷最低件數", 0, 20, 3, 1, key="ss_bf_mid")
+                    _bf_mid = st.number_input("中銷店舖最低件數", 0, 20, 3, 1, key="ss_bf_mid")
                 with _bf3:
-                    _bf_low = st.number_input("低銷最低件數", 0, 20, 2, 1, key="ss_bf_low")
+                    _bf_low = st.number_input("低銷店舖最低件數", 0, 20, 2, 1, key="ss_bf_low")
                 _ss_band_floor = {
                     "高銷": int(_bf_high), "中銷": int(_bf_mid), "低銷": int(_bf_low), "零銷": 0,
                 }
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
-            st.markdown("**3. 範圍篩選與報表呈現**")
+            st.markdown("**3. 店舖範圍篩選與報表分組**")
             selected_shop_natures = st.multiselect(
-                "🏷️ 選擇要處理的 Shop Nature 類型",
+                "🏷️ 只處理指定店舖性質（Shop Nature）",
                 options=SHOP_NATURE_OPTIONS,
                 default=SHOP_NATURE_OPTIONS,
                 key="ss_natures",
-                help="預設全選；Non Tourist 同時涵蓋 Shop Nature 為「Other」的店舖。",
+                help="預設處理全部店舖；如只想檢視個別類型（例如只看 Tourist），可取消其他選項。Non Tourist 同時包含「Other」類型店舖。",
             )
             _ss_dim_label = st.radio(
-                "🗂️ 分類維度",
+                "🗂️ 摘要報表分組方式（分類維度）",
                 options=list(_DIMENSION_OPTIONS),
                 index=0,
                 horizontal=True,
                 key="ss_dim",
-                help="決定 SUMMARY「③ Safety Qty Change 分類 × 分類維度交叉表」的分組欄位，不影響 Safety 建議計算。" + _DIMENSION_HELP_COMMON,
+                help="只影響 SUMMARY 工作表交叉表的分組顯示方式，不會改變安全庫存建議數值。" + _DIMENSION_HELP_COMMON,
             )
             _ss_dimension = _DIMENSION_OPTIONS[_ss_dim_label]
             _ss_sales_oos, _ss_sales_over, _ss_sales_minu = _sales_threshold_inputs("ss")
@@ -1330,14 +1347,12 @@ if uploaded_file is not None:
             "default": oos_rate_non_tourist / 100.0,
         }
 
-        with st.expander("🎯 指定總量分配（Target Safety，選用）", expanded=False):
+        with st.expander("🎯 指定全線總量分配（Target Safety，推廣／陳列用，選用）", expanded=False):
             st.caption(
-                "公司強制大幅加減 Safety 時（例如配合大堆頭陳列、推廣期），可指定某 SKU 的**全線 Safety 合計**，"
-                "由系統分配到每間 RF 店。**只對清單內的 SKU 生效**，其餘 SKU 一律按上方「Safety 計算基準」計算。\n\n"
-                f"分配基準：{_SSR_TARGET_BASIS_LABEL}；以最大餘數法取整，"
-                "分配總和恆等於指定值。RP Type＝ND 的店舖不參與（Safety 必須為 0）。"
-                "分配值會直接取代該 SKU 的建議值，不受 Overstock Cap／OOS Floor 限制，"
-                "亦不受「只可增加」限制（否則指定值永遠達不到）；逐店落差寫入 RAW 的「Target 分配提示」。"
+                "**何時使用**：如公司因應推廣期或大堆頭陳列，指定某件貨品**全線合計**須設定多少件安全庫存，"
+                "可在此輸入該貨品的總件數，系統會自動分派到每間可補貨（RF）店舖。\n\n"
+                "**分配原則**：50% 按過去 90 日銷量佔比、50% 按現有安全庫存佔比平均分配並取整，確保各店加總完全等於指定總數。"
+                "已停補貨（ND）店舖不參與分配；未列於清單內的貨品仍按上方一般公式計算。指定總量屬公司指令，不受「只可增加」限制。"
             )
 
             st.markdown("**方法一：上載 Target 清單（每個 SKU 一列）**")
