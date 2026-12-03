@@ -84,9 +84,11 @@ from openpyxl.utils import get_column_letter
 
 from modes.common import (
     _SHOP_BLOCKED_QTY_COLUMN,
+    _add_guide_image,
     _cached_safe_sku_series,
     _clean_dataframe,
     _compute_raw_extra_columns,
+    _guide_image_rows,
     _resolve_column_name,
     _safe_numeric,
     _valid_source_row_mask,
@@ -3136,6 +3138,9 @@ def _write_shop_simplify_summary(
 
 
 _SHOP_SIMPLIFY_GUIDE_SHEET = "說明"
+_SHOP_SIMPLIFY_STORE_GUIDE_SITE_IMG = "assets/shop_simplify_store_guide_site.png"
+_SHOP_SIMPLIFY_STORE_GUIDE_IMG = "assets/shop_simplify_store_guide.png"
+_SHOP_SIMPLIFY_GUIDE_IMG_WIDTH_PX = 920
 
 
 def _shop_simplify_guide_flags(df: pd.DataFrame) -> list[tuple[str, str]]:
@@ -3161,61 +3166,109 @@ def _shop_simplify_guide_flags(df: pd.DataFrame) -> list[tuple[str, str]]:
 def _write_shop_simplify_guide(
     ws, df: pd.DataFrame, nature_basis=None, primary_site=None
 ) -> None:
-    """「說明」工作表：以店舖為讀者的回覆填寫指引。
+    """「說明」工作表：以店舖為讀者的圖文並茂簡易指引。
 
-    先講店舖要填哪兩欄（Shop 回覆新的NDRF、如果RF的Safety Qty）以及 SCT建議 怎樣看，
-    再按本檔實際結果列出建議的判定組合（指定店舖四個判定＝16 種、原模式兩個判定＝4 種）、
-    Top N% 與顏色說明，故更換比例、店舖或規則後說明仍然準確。
+    上方為「30 秒速覽」＋嵌入式視覺圖解（三步流程、Export 填寫示範、SCT建議色卡與顏色速查）
+    ＋本檔 SCT建議 實數速查表＋顏色說明；
+    下方另設「附錄：進階參考」（Top N% 簡述、16／4 種判定組合與注意事項），供 OM／SCT 核對，
+    店舖同事只需看上半部即可完成回覆。
     """
     thin = Border(
-        left=Side(style="thin"), right=Side(style="thin"),
-        top=Side(style="thin"), bottom=Side(style="thin"),
+        left=Side(style="thin", color="CBD5E1"),
+        right=Side(style="thin", color="CBD5E1"),
+        top=Side(style="thin", color="CBD5E1"),
+        bottom=Side(style="thin", color="CBD5E1"),
+    )
+    callout_border = Border(
+        left=Side(style="medium", color="0F766E"),
+        right=Side(style="thin", color="99F6E4"),
+        top=Side(style="thin", color="99F6E4"),
+        bottom=Side(style="thin", color="99F6E4"),
+    )
+    warn_border = Border(
+        left=Side(style="medium", color="B45309"),
+        right=Side(style="thin", color="FDE68A"),
+        top=Side(style="thin", color="FDE68A"),
+        bottom=Side(style="thin", color="FDE68A"),
     )
     header_fill = PatternFill(
         start_color=_SHOP_SIMPLIFY_HEADER_BLUE,
         end_color=_SHOP_SIMPLIFY_HEADER_BLUE,
         fill_type="solid",
     )
+    section_fill = PatternFill(start_color="1F3864", end_color="1F3864", fill_type="solid")
+    appendix_fill = PatternFill(start_color="64748B", end_color="64748B", fill_type="solid")
+    callout_fill = PatternFill(start_color="F0FDFA", end_color="F0FDFA", fill_type="solid")
+    warn_fill = PatternFill(start_color="FFFBEB", end_color="FFFBEB", fill_type="solid")
+    sub_head_fill = PatternFill(start_color="EDF2F7", end_color="EDF2F7", fill_type="solid")
+
     title_font = Font(bold=True, size=16, color="1F3864")
-    section_font = Font(bold=True, size=12, color="1F3864")
-    body_font = Font(size=10.5)
-    small_font = Font(size=10)
+    section_font = Font(bold=True, size=11.5, color="FFFFFF")
+    sub_section_font = Font(bold=True, size=10.5, color="1F3864")
+    body_font = Font(size=10, color="1E293B")
+    bold_body_font = Font(bold=True, size=10, color="0F766E")
+    small_font = Font(size=9.5, color="1E293B")
     note_font = Font(size=9, italic=True, color="595959")
 
     ws.sheet_view.showGridLines = False
+    ws.sheet_view.zoomScale = 90
+    ws.sheet_properties.tabColor = "1F3864"
     for letter, width in {
-        "A": 2.5, "B": 10.0, "C": 20.0, "D": 24.0, "E": 20.0,
-        "F": 20.0, "G": 24.0, "H": 14.0, "I": 18.0,
+        "A": 2.5, "B": 16.0, "C": 18.0, "D": 22.0, "E": 20.0,
+        "F": 20.0, "G": 22.0, "H": 14.0, "I": 18.0,
     }.items():
         ws.column_dimensions[letter].width = width
 
-    def section(r: int, text: str) -> int:
-        cell = ws.cell(row=r, column=2, value=text)
+    def section(r: int, text: str, appendix: bool = False) -> int:
+        cell = ws.cell(row=r, column=2, value=f"  {text}")
         cell.font = section_font
+        cell.fill = appendix_fill if appendix else section_fill
+        cell.alignment = Alignment(vertical="center", horizontal="left")
         ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=9)
-        ws.row_dimensions[r].height = 24
+        ws.row_dimensions[r].height = 25
         return r + 1
 
-    def paragraph(r: int, text: str, font=None, chars_per_line: int = 62) -> int:
+    def sub_section(r: int, text: str) -> int:
+        cell = ws.cell(row=r, column=2, value=f"▸ {text}")
+        cell.font = sub_section_font
+        cell.fill = sub_head_fill
+        cell.alignment = Alignment(vertical="center", horizontal="left")
+        ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=9)
+        ws.row_dimensions[r].height = 22
+        return r + 1
+
+    def paragraph(
+        r: int, text: str, font=None, chars_per_line: int = 68,
+        fill=None, border=None,
+    ) -> int:
         cell = ws.cell(row=r, column=2, value=text)
         cell.font = font or body_font
-        cell.alignment = Alignment(wrap_text=True, vertical="top")
+        cell.alignment = Alignment(wrap_text=True, vertical="center")
         ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=9)
-        lines = max(1, (len(text) + chars_per_line - 1) // chars_per_line)
-        ws.row_dimensions[r].height = 16 * lines + 6
+        if fill is not None or border is not None:
+            for col_i in range(2, 10):
+                target = ws.cell(row=r, column=col_i)
+                if fill is not None:
+                    target.fill = fill
+                if border is not None:
+                    target.border = border
+        explicit_lines = text.split("\n")
+        lines = sum(max(1, (len(line) + chars_per_line - 1) // chars_per_line) for line in explicit_lines)
+        ws.row_dimensions[r].height = 17 * lines + 8
         return r + 1
 
     def table_header(r: int, headers: list[str]) -> int:
         for j, text in enumerate(headers, start=2):
             cell = ws.cell(row=r, column=j, value=text)
-            cell.font = Font(bold=True, size=10)
+            cell.font = Font(bold=True, size=9.5, color="1F3864")
             cell.fill = header_fill
             cell.border = thin
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        ws.row_dimensions[r].height = 32
+        ws.row_dimensions[r].height = 28
         return r + 1
 
     flags = _shop_simplify_guide_flags(df)
+    is_site_mode = len(flags) == 4
     valid = df["SKU"].notna() if "SKU" in df.columns else pd.Series(True, index=df.index)
     sct_series = (
         df[_SHOP_SIMPLIFY_SCT_COLUMN].fillna("").astype(str).str.strip()
@@ -3223,6 +3276,30 @@ def _write_shop_simplify_guide(
         else pd.Series("", index=df.index)
     )
     sct_any = bool((sct_series != "").any())
+    _must_carry_rows = (
+        int(sct_series.eq(_SHOP_SIMPLIFY_SCT_MUST_CARRY).sum()) if sct_any else 0
+    )
+
+    _site_count = 0
+    if _SHOP_SIMPLIFY_MIXED_SITES_COLUMN in df.columns:
+        _mixed_sites: list[str] = []
+        for _value in df[_SHOP_SIMPLIFY_MIXED_SITES_COLUMN].fillna("").astype(str):
+            for _code in str(_value).split("、"):
+                _code = _code.strip()
+                if _code and _code not in _mixed_sites:
+                    _mixed_sites.append(_code)
+        _site_count = len(_mixed_sites)
+    elif "Site Code" in df.columns:
+        _site_count = int(
+            df["Site Code"].fillna("").astype(str).str.strip().replace("", np.nan).nunique()
+        )
+
+    _blocked_rows = 0
+    _blocked_sum = 0.0
+    if _SHOP_BLOCKED_QTY_COLUMN in df.columns:
+        _blocked_s = pd.to_numeric(df[_SHOP_BLOCKED_QTY_COLUMN], errors="coerce").fillna(0.0)
+        _blocked_rows = int((_blocked_s > 0).sum())
+        _blocked_sum = float(_blocked_s.sum())
 
     # ── 標題 ──
     cell = ws.cell(row=1, column=2, value="店舖精簡SKU模式 — 輸出說明")
@@ -3257,96 +3334,268 @@ def _write_shop_simplify_guide(
     else:
         parts.append("SCT建議 未填寫（全部留空）")
     info = ws.cell(row=2, column=2, value="本次輸出：" + "｜".join(parts))
-    info.font = Font(size=10, color="404040")
+    info.font = Font(size=10, color="475569")
     ws.merge_cells(start_row=2, start_column=2, end_row=2, end_column=9)
     ws.row_dimensions[2].height = 20
 
     row = 4
 
-    # ── 一、店舖要做甚麼 ──
-    row = section(row, "一、店舖要做甚麼")
+    # ── 一、店舖要做甚麼（30 秒速覽 ＋ 圖解）──
+    row = section(row, "一、店舖要做甚麼（30 秒速覽）")
     row = paragraph(
         row,
-        "本檔按店舖×SKU 列出要回覆的貨品，店舖只需在「Export」工作表填兩欄："
-        f"先看「{_SHOP_SIMPLIFY_SCT_COLUMN}」預先填好的參考取態，"
-        f"再按店舖實際情況在「{_SHOP_SIMPLIFY_NDRF_COLUMN}」填上決定——"
-        "RF（繼續補貨）或 ND（不再補貨）。"
-        "回覆 RF 的列，同時在「如果RF的Safety Qty」填上 Safety 數量；回覆 ND 的列留空。"
-        "其餘欄位（Top 判定、顏色標示等）只供參考，不用填寫。",
-    )
-    row = paragraph(
-        row,
-        f"簡單講：「{_SHOP_SIMPLIFY_SCT_COLUMN}」是參考，「{_SHOP_SIMPLIFY_NDRF_COLUMN}」才是回覆；"
-        "兩者不一致時，一律以店舖的回覆為準。",
+        f"只需在「Export」工作表填寫 2 欄（「{_SHOP_SIMPLIFY_NDRF_COLUMN}」與「如果RF的Safety Qty」），其餘欄位只供參考：\n"
+        f"① 先看「{_SHOP_SIMPLIFY_SCT_COLUMN}」作參考（參考，不是指令，最終以店舖回覆為準）。\n"
+        f"② 在「{_SHOP_SIMPLIFY_NDRF_COLUMN}」每列只填 RF 或 ND（RF＝繼續補貨，ND＝不再補貨），交回前切勿留空。\n"
+        "③ 回覆 RF 的列，在「如果RF的Safety Qty」填寫 Safety 數量；回覆 ND 的列保持留空。",
+        font=bold_body_font,
+        fill=callout_fill,
+        border=callout_border,
     )
     if _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN in df.columns:
         row = paragraph(
             row,
-            f"本檔已把所選店舖整合為每個 SKU 一列（混合多間店舖），每個 SKU 只需回覆一次；"
-            "除「資料來源店舖」「混合店舖數」「混合店舖」外，其餘欄位取主打店舖的資料；"
-            f"「{_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN}」「{_SHOP_SIMPLIFY_MIXED_SITES_COLUMN}」"
-            "兩欄列出實際有該 SKU 的店舖。",
+            f"📌 多店舖整合提示：本檔已把所選店舖整合為每個 SKU 一列，每個 SKU 只需回覆一次；"
+            f"「{_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN}」「{_SHOP_SIMPLIFY_MIXED_SITES_COLUMN}」列出實際有該 SKU 的店舖。",
+            font=small_font,
+            fill=warn_fill,
+            border=warn_border,
         )
-    row += 1
-
-    # ── 二、SCT建議 是甚麼 ──
-    row = section(row, "二、SCT建議 是甚麼（參考，不是指令）")
-    row = paragraph(
-        row,
-        f"「{_SHOP_SIMPLIFY_SCT_COLUMN}」由系統按 Top N% 判定預先填寫，"
-        "目的是方便店舖判斷每個 SKU 應該 RF 還是 ND，減少逐列由零開始判斷。"
-        "這欄只是參考，不是指令：店舖可按陳列空間、客路、推廣安排等實際情況自行決定，"
-        f"最終以「{_SHOP_SIMPLIFY_NDRF_COLUMN}」為準。",
-    )
-    row = paragraph(
-        row,
-        (
-            "SCT建議 由系統按本檔的四個 Top 判定套用（店舖／同 Shop Nature × 件數／金額）。"
-            if len(flags) == 4
-            else "SCT建議 由系統按本檔的兩個 Top 判定套用（件數／金額）。"
-        )
-        + "第三節列出本檔實際採用的組合，店舖如只想回覆，可跳過該節。",
-    )
-    _must_carry_rows = (
-        int(sct_series.eq(_SHOP_SIMPLIFY_SCT_MUST_CARRY).sum()) if sct_any else 0
-    )
     if _must_carry_rows:
         row = paragraph(
             row,
-            f"Must Carry SKU List 內的 SKU 不套用上述 Top 判定，一律標示「{_SHOP_SIMPLIFY_SCT_MUST_CARRY}」"
-            f"（本檔 {_must_carry_rows:,} 列），代表公司指定必須繼續售賣。"
-            f"Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 與 Buyer 限制的 ND 貨品仍按下列規則處理。",
+            f"📌 必賣貨品提示：Must Carry SKU List 內共 {_must_carry_rows:,} 列已標示「{_SHOP_SIMPLIFY_SCT_MUST_CARRY}」，"
+            "屬公司指定必須繼續售賣，請回覆 RF（停售品及 Buyer 限制 ND 貨品除外）。",
+            font=small_font,
+            fill=warn_fill,
+            border=warn_border,
         )
     row = paragraph(
         row,
-        f"Buyer＝{_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 的 ND 貨品不套用上述規則，"
-        f"一律標示「{_SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE}」。這批貨有機會屬受限制貨品"
-        "（例如只限澳門出售），必須由 Buyer 決定；店舖請先向 Buyer 確認，不要自行回覆 RF。",
+        f"⚠ 受限制貨品提示：若「{_SHOP_SIMPLIFY_SCT_COLUMN}」顯示「{_SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE}」"
+        f"（Buyer＝{_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 的 ND 貨品，或只限澳門出售），請先向 Buyer 確認，切勿自行回覆 RF。",
+        font=small_font,
+        fill=warn_fill,
+        border=warn_border,
     )
+    if _blocked_rows:
+        row = paragraph(
+            row,
+            f"📌 已安排退貨扣減：「Shop Stock Qty (CM)」已扣除「{_SHOP_BLOCKED_QTY_COLUMN}」"
+            f"（本檔 {_blocked_rows:,} 列、合計 {_blocked_sum:,.0f} 件），原欄保留供對帳。",
+            font=small_font,
+            fill=warn_fill,
+            border=warn_border,
+        )
+
+    # 嵌入店舖簡易圖解 PNG（缺檔時自動略過，不影響匯出）
+    guide_img = _SHOP_SIMPLIFY_STORE_GUIDE_SITE_IMG if is_site_mode else _SHOP_SIMPLIFY_STORE_GUIDE_IMG
+    row += 1
+    if _add_guide_image(ws, guide_img, anchor=f"B{row}", width_px=_SHOP_SIMPLIFY_GUIDE_IMG_WIDTH_PX):
+        row += _guide_image_rows(guide_img, _SHOP_SIMPLIFY_GUIDE_IMG_WIDTH_PX)
+
+    # ── 二、本檔「SCT建議」分佈速查表 ──
+    row = section(row, "二、本檔「SCT建議」分佈速查表")
+    for j, label, end_col in (
+        (2, _SHOP_SIMPLIFY_SCT_COLUMN, 2),
+        (3, "本檔 SKU 數", 3),
+        (4, "簡明意思", 6),
+        (7, "店舖建議做法", 9),
+    ):
+        cell = ws.cell(row=row, column=j, value=label)
+        cell.font = Font(bold=True, size=9.5, color="1F3864")
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        if end_col > j:
+            ws.merge_cells(start_row=row, start_column=j, end_row=row, end_column=end_col)
+        for col_i in range(j, end_col + 1):
+            ws.cell(row=row, column=col_i).border = thin
+            ws.cell(row=row, column=col_i).fill = header_fill
+    ws.row_dimensions[row].height = 26
     row += 1
 
-    # ── 三、判定組合（本檔實際採用）──
-    case_count = 2 ** len(flags) if flags else 0
-    row = section(row, "三、SCT建議 的判定組合（本檔實際採用）")
-    if flags:
-        row = paragraph(
-            row,
-            "下表按本檔的 Top 判定，逐個組合列出系統寫入的建議。這節供核對建議的由來，店舖回覆時不用填。",
-        )
-        formula = "×".join(["2"] * len(flags))
-        row = paragraph(
-            row,
+    _sct_text = sct_series.fillna("").astype(str).str.strip()[valid]
+    _sct_rows = [
+        (
+            _SHOP_SIMPLIFY_SCT_PREFERRED,
+            _SHOP_SIMPLIFY_SCT_FILLS[_SHOP_SIMPLIFY_SCT_PREFERRED],
+            "銷量與金額均屬主力貨品（達 Top 標準）。",
+            "建議優先回覆 RF。",
+        ),
+        (
+            _SHOP_SIMPLIFY_SCT_SECONDARY,
+            _SHOP_SIMPLIFY_SCT_FILLS[_SHOP_SIMPLIFY_SCT_SECONDARY],
+            "條件較首選略弱，具保留潛力。",
+            "可視陳列空間與客路回覆 RF。",
+        ),
+        (
+            _SHOP_SIMPLIFY_SCT_RF,
+            _SHOP_SIMPLIFY_SCT_FILLS[_SHOP_SIMPLIFY_SCT_RF],
+            "表現較弱，屬邊緣貨品。",
+            "按店舖實際情況決定回覆 RF 或 ND。",
+        ),
+    ]
+    if _must_carry_rows:
+        _sct_rows.append(
             (
-                f"四個判定各只有「是／否」，對比欄由判定自動合成，故全部組合＝{formula}＝{case_count} 種。"
-                if len(flags) == 4
-                else f"本模式只有件數與金額兩個判定，對比欄由判定自動合成，故全部組合＝{formula}＝{case_count} 種。"
+                _SHOP_SIMPLIFY_SCT_MUST_CARRY,
+                _SHOP_SIMPLIFY_SCT_MUST_CARRY_FILL,
+                f"Must Carry SKU List 指定必賣貨品（{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 及 Buyer 限制 ND 除外）。",
+                "不論銷量，一律建議回覆 RF。",
             )
-            + "「本檔 SKU 數」為落在該組合的列數，「本檔 SCT建議」為實際寫入的文字。",
         )
+    _sct_rows += [
+        (
+            _SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE,
+            _SHOP_SIMPLIFY_SCT_BUYER_ND_FILL,
+            f"Buyer＝{_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 的 ND 貨品，或屬受限制貨品。",
+            "請先向 Buyer 確認，切勿自行回覆 RF。",
+        ),
+        (
+            "",
+            _SHOP_SIMPLIFY_SCT_FILLS[_SHOP_SIMPLIFY_SCT_BLANK_LABEL],
+            f"不預設建議；Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 亦一律留空。",
+            "由 Shop/OM 按實際情況判斷（例如回覆 ND）。",
+        ),
+    ]
+    for label, fill_hex, meaning, action in _sct_rows:
+        hit = int((_sct_text == label).sum()) if len(_sct_text) else 0
+        c_tag = ws.cell(row=row, column=2, value=label or _SHOP_SIMPLIFY_SCT_BLANK_LABEL)
+        c_tag.font = Font(bold=True, size=9.5, color="1E293B")
+        c_tag.fill = PatternFill(start_color=fill_hex, end_color=fill_hex, fill_type="solid")
+        c_tag.alignment = Alignment(horizontal="center", vertical="center")
+        c_tag.border = thin
+
+        c_cnt = ws.cell(row=row, column=3, value=hit)
+        c_cnt.font = small_font
+        c_cnt.number_format = "#,##0"
+        c_cnt.alignment = Alignment(horizontal="center", vertical="center")
+        c_cnt.border = thin
+
+        c_mean = ws.cell(row=row, column=4, value=meaning)
+        c_mean.font = small_font
+        c_mean.alignment = Alignment(vertical="center", wrap_text=True)
+        ws.merge_cells(start_row=row, start_column=4, end_row=row, end_column=6)
+
+        c_act = ws.cell(row=row, column=7, value=action)
+        c_act.font = Font(
+            bold=True, size=9.5,
+            color="B91C1C" if label == _SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE else "0F766E",
+        )
+        c_act.alignment = Alignment(vertical="center", wrap_text=True)
+        ws.merge_cells(start_row=row, start_column=7, end_row=row, end_column=9)
+
+        for col_i in range(4, 10):
+            ws.cell(row=row, column=col_i).border = thin
+        ws.row_dimensions[row].height = 24
+        row += 1
+    row += 1
+
+    # ── 三、顏色說明（速查）──
+    row = section(row, "三、顏色說明（速查）")
+    for j, label, end_col in (
+        (2, "顏色", 2),
+        (3, "出現位置", 4),
+        (5, "含意", 9),
+    ):
+        cell = ws.cell(row=row, column=j, value=label)
+        cell.font = Font(bold=True, size=9.5, color="1F3864")
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        if end_col > j:
+            ws.merge_cells(start_row=row, start_column=j, end_row=row, end_column=end_col)
+        for col_i in range(j, end_col + 1):
+            ws.cell(row=row, column=col_i).border = thin
+            ws.cell(row=row, column=col_i).fill = header_fill
+    ws.row_dimensions[row].height = 24
+    row += 1
+
+    for colour, where, meaning in (
+        (_SHOP_SIMPLIFY_RED, "Item Status／RP Type／過去90日有無存貨", "停售品（Discontinued）／ND／過去 90 日無存貨"),
+        (_SHOP_SIMPLIFY_NO_SALE_PINK, "過去90日有無賣過", "過去 90 日無賣過（「無賣」）"),
+        (_SHOP_SIMPLIFY_GREEN, "重點欄表頭及 Top 判定欄", "綠色表頭為重點欄；資料格「是」代表屬 Top 主力貨品"),
+        (_SHOP_SIMPLIFY_PURPLE, "Sold Qty (P90D)", "過去 90 日銷量（重點銷量欄）"),
+        (_SHOP_SIMPLIFY_PRIVATE_LABEL_FILL, "Adj. SST", "含「03 - Private Label」，屬自家品牌貨品"),
+        (_SHOP_SIMPLIFY_COMPARE_BOTH_FILL, "對比欄（件數、金額）", "兩者皆是：兩個判定均屬 Top 主力"),
+        (_SHOP_SIMPLIFY_COMPARE_NEITHER_FILL, "對比欄（件數、金額）", "兩者皆非：兩個判定均非 Top，屬精簡候選"),
+        (_SHOP_SIMPLIFY_SCT_BUYER_ND_FILL, "Export 及 Summary 的 SCT建議", f"{_SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE}（Buyer {_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 的 ND 貨品）"),
+        (_SHOP_SIMPLIFY_SCT_MUST_CARRY_FILL, "Summary 的 SCT建議 分類", f"{_SHOP_SIMPLIFY_SCT_MUST_CARRY}（Must Carry SKU List 指定必賣）"),
+        (_SHOP_SIMPLIFY_HEADER_BLUE, "其餘表頭", "一般參考欄"),
+    ):
+        swatch = ws.cell(row=row, column=2, value=f"#{colour}")
+        swatch.fill = PatternFill(start_color=colour, end_color=colour, fill_type="solid")
+        swatch.font = Font(size=9, bold=True, color="404040")
+        swatch.alignment = Alignment(horizontal="center", vertical="center")
+        swatch.border = thin
+
+        where_cell = ws.cell(row=row, column=3, value=where)
+        where_cell.font = small_font
+        where_cell.alignment = Alignment(vertical="center", wrap_text=True)
+        ws.merge_cells(start_row=row, start_column=3, end_row=row, end_column=4)
+
+        meaning_cell = ws.cell(row=row, column=5, value=meaning)
+        meaning_cell.font = small_font
+        meaning_cell.alignment = Alignment(vertical="center", wrap_text=True)
+        ws.merge_cells(start_row=row, start_column=5, end_row=row, end_column=9)
+
+        for col_i in range(3, 10):
+            ws.cell(row=row, column=col_i).border = thin
+        ws.row_dimensions[row].height = 20
+        row += 1
+    row += 1
+
+    # ── 四、附錄：進階參考（供 OM／SCT 核對，店舖回覆時可略過）──
+    row = section(row, "四、附錄：進階參考（供 OM／SCT 核對，店舖回覆時可略過）", appendix=True)
+
+    # 4.1 Top N% 判定與對比欄（簡述）
+    row = sub_section(row, "Top N% 判定與對比欄（簡述）")
+    for text in (
+        "• 件數／金額 Top：在每個分類內按過去 90 日銷量（Sold Qty）或銷售金額（Net Sales）由高至低累計，"
+        "累計首次達該分類總量 N% 的主力貨品標為「是」（同值一併納入）；未判定一律視為非 Top。",
+        (
+            "• 對比欄：自動合成「兩者皆是／僅店舖／僅同 Shop Nature／兩者皆非」，供快速對照，不用填寫。"
+            if is_site_mode
+            else "• 對比欄：自動合成「兩者皆是／僅店舖件數／僅店舖金額／兩者皆非」，供快速對照，不用填寫。"
+        ),
+        (
+            (
+                "• 分組口徑：指定店舖群組模式以所選店舖合併後的所選分組欄計算（同一 SKU 跨店先加總）；件數與金額各自計算。"
+                if _site_count > 1
+                else "• 分組口徑：指定店舖模式以 (Site Code, 所選分組欄) 計算；件數與金額各自計算。"
+            )
+            if is_site_mode
+            else "• 分組口徑：店舖精簡SKU模式以每間店舖各自的所選分組欄計算；件數與金額各自計算。"
+        ),
+    ):
+        row = paragraph(row, text, font=small_font)
+
+    if str(nature_basis or "").strip():
+        basis_text = str(nature_basis).strip()
+        row = paragraph(
+            row,
+            f"• 同 Shop Nature 統一以「{basis_text}」計：同 Shop Nature Top 判定與對比欄，"
+            f"均與來源檔內全部「{basis_text}」店舖（按所選分組）比較。",
+            font=small_font,
+        )
+    if _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN in df.columns:
+        _primary_text = str(primary_site or "").strip()
+        row = paragraph(
+            row,
+            f"• 整合：本檔已把所選 {_site_count or ''} 間店舖整合為每個 SKU 一列，回覆一次即可；"
+            "除「資料來源店舖」「混合店舖數」「混合店舖」外，其餘欄位一律取主打店舖"
+            + (f"「{_primary_text}」" if _primary_text else "")
+            + "的資料（主打店舖無該 SKU 時，改用首間有資料的店舖並標示於「資料來源店舖」）。",
+            font=small_font,
+        )
+    row += 1
+
+    # 4.2 SCT建議 的判定組合（本檔實際採用）
+    case_count = 2 ** len(flags) if flags else 0
+    row = sub_section(row, f"SCT建議 的判定組合（本檔實際採用，共 {case_count} 種）")
+    if flags:
         row = table_header(
             row, ["編號"] + [label for _, label in flags] + ["本檔 SKU 數", "本檔 SCT建議"]
         )
-
         masks = [_shop_simplify_cell_mask(df[name], _SHOP_SIMPLIFY_TOP80_YES) for name, _ in flags]
         valid_arr = valid.to_numpy(dtype=bool)
         for index, case in enumerate(itertools.product("YN", repeat=len(flags)), start=1):
@@ -3381,26 +3630,23 @@ def _write_shop_simplify_guide(
             first = ws.cell(row=row, column=2, value=index)
             first.alignment = Alignment(horizontal="center")
             for j, letter in enumerate(case, start=3):
-                cell = ws.cell(row=row, column=j, value="是" if letter == "Y" else "否")
-                cell.alignment = Alignment(horizontal="center")
+                c_flag = ws.cell(row=row, column=j, value="是" if letter == "Y" else "否")
+                c_flag.alignment = Alignment(horizontal="center")
             count_cell = ws.cell(row=row, column=3 + len(flags), value=count)
             count_cell.alignment = Alignment(horizontal="center")
             count_cell.number_format = "#,##0"
             value_cell = ws.cell(row=row, column=4 + len(flags), value=shown)
             value_cell.alignment = Alignment(horizontal="center")
             for j in range(2, 5 + len(flags)):
-                cell = ws.cell(row=row, column=j)
-                cell.border = thin
-                cell.font = small_font
-            ws.row_dimensions[row].height = 20
+                c_grid = ws.cell(row=row, column=j)
+                c_grid.border = thin
+                c_grid.font = small_font
+            ws.row_dimensions[row].height = 19
             row += 1
         row = paragraph(
             row,
-            "註：同一組合若出現多個值（例如曾在 Excel 內手動改過），會以「／」列出；SKU 數只計 SKU 非空白的列。"
-            "組合的欄序與 Export 的判定欄一致（件數 → 金額，店舖 → 同 Shop Nature）。"
-            f"Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 的 SKU 不套用組合，一律留空；"
-            f"Buyer＝{_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 的 ND 貨品改標示"
-            f"「{_SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE}」，故該組合亦會顯示「（部分留空）」或另一值。"
+            f"註：Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 的 SKU 不套用組合並一律留空；"
+            f"Buyer＝{_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 的 ND 貨品改標示「{_SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE}」。"
             + (
                 f" Must Carry 的「{_SHOP_SIMPLIFY_SCT_MUST_CARRY}」列不按組合分拆，另以「另有 N 列必需RF」標示。"
                 if _must_carry_rows else ""
@@ -3410,192 +3656,25 @@ def _write_shop_simplify_guide(
     else:
         row = paragraph(
             row,
-            "本檔沒有 Top N% 判定欄，故未能列出組合表；請確認已啟用 Top N% 判定，並提供 Sold Qty (P90D)。",
+            "本檔未啟用 Top N% 判定欄，故不顯示組合表。",
+            font=small_font,
         )
     row += 1
 
-    # ── 四、SCT建議 的值 ──
-    row = section(row, "四、SCT建議 各值的意思")
-    _sct_text = sct_series.fillna("").astype(str).str.strip()[valid]
-    _sct_meanings = [
-        (_SHOP_SIMPLIFY_SCT_PREFERRED, "建議優先回覆 RF：銷量與金額都達 Top，最值得保留。"),
-        (_SHOP_SIMPLIFY_SCT_SECONDARY, "建議其次回覆 RF：條件較首選弱，可視陳列空間與客路保留。"),
-        (_SHOP_SIMPLIFY_SCT_RF, "可考慮回覆 RF：條件最弱，店舖可按實際情況決定回覆 RF 或 ND。"),
-    ]
-    if _must_carry_rows:
-        _sct_meanings.append(
-            (
-                _SHOP_SIMPLIFY_SCT_MUST_CARRY,
-                "Must Carry SKU List 指定的 SKU：公司指定必須繼續售賣，不論 Top 判定，一律建議回覆 RF；"
-                f"Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 與 Buyer 限制的 ND 貨品除外。",
-            )
-        )
-    _sct_meanings += [
-        (
-            _SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE,
-            f"Buyer＝{_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 的 ND 貨品：有機會屬受限制貨品"
-            "（例如只限澳門出售），必須由 Buyer 決定；店舖請先向 Buyer 確認，不要自行回覆 RF。",
-        ),
-        (
-            "",
-            f"不預設建議，由 Shop/OM 按實際情況判斷（例如 ND）；Item Status＝{_SHOP_SIMPLIFY_SCT_SKIP_STATUS} 亦一律留空。",
-        ),
-    ]
-    for label, meaning in _sct_meanings:
-        text = f"• {label} — {meaning}" if label else f"• 留空 — {meaning}"
-        if len(_sct_text):
-            hit = int((_sct_text == label).sum())
-            text += f"（本檔：{hit:,} 個 SKU）"
-        row = paragraph(row, text)
-    row += 1
-
-    # ── 五、Top N% 判定與對比欄 ──
-    row = section(row, "五、Top N% 判定與對比欄")
-    row = paragraph(
-        row,
-        "以下幾欄用來說明 SCT建議 是怎樣得出，店舖不需要填寫；如想了解某一行為甚麼有這個建議，可對照來看。",
-    )
-    # 多店舖群組時分母是所選店舖合併後的池，分組說明須同步（單店維持原文）
-    _site_count = 0
-    if _SHOP_SIMPLIFY_MIXED_SITES_COLUMN in df.columns:
-        _mixed_sites: list[str] = []
-        for _value in df[_SHOP_SIMPLIFY_MIXED_SITES_COLUMN].fillna("").astype(str):
-            for _code in str(_value).split("、"):
-                _code = _code.strip()
-                if _code and _code not in _mixed_sites:
-                    _mixed_sites.append(_code)
-        _site_count = len(_mixed_sites)
-    elif "Site Code" in df.columns:
-        _site_count = int(
-            df["Site Code"].fillna("").astype(str).str.strip().replace("", np.nan).nunique()
-        )
-    for text in (
-        "• 件數 Top：按 Sold Qty (P90D) 在每個分組內由高至低累加，累計銷量首次達該分組總銷量 N% 的 SKU 屬 Top；"
-        "同一銷量的整組會一併納入或排除，分組之間不互相擠佔。",
-        "• 金額 Top：同一分組與同一 N%，改按 Net Sales (P{N}D)（即 M-2、M-1 與本月至今相加，總和下限為 0）累計。",
-        (
-            "• 對比欄：兩者皆是／僅店舖／僅同 Shop Nature／兩者皆非，由兩個判定自動合成，不能獨立填寫。"
-            if len(flags) == 4
-            else "• 對比欄：兩者皆是／僅店舖件數／僅店舖金額／兩者皆非，由件數與金額兩個判定自動合成，不能獨立填寫。"
-        ),
-        "• 「非 Top」包括「否」及未判定（空白）：判定欄沒有「是／否」時一律當作非 Top，故「非Top」欄會包含未判定的 SKU。",
-        (
-            (
-                "• 分組：指定店舖群組模式以所選店舖合併後的所選分組欄分組（同一 SKU 跨店先加總）；"
-                if _site_count > 1
-                else "• 分組：指定店舖模式以 (Site Code, 側欄所選分組欄) 分組；"
-            )
-            if len(flags) == 4
-            else "• 分組：店舖精簡SKU模式以每間店各自的所選分組欄分組；"
-        )
-        + "件數與金額各自計算，互不影響。",
-    ):
-        row = paragraph(row, text)
-    if str(nature_basis or "").strip():
-        basis_text = str(nature_basis).strip()
-        row = paragraph(
-            row,
-            f"• 同 Shop Nature 統一以「{basis_text}」計：「是否同Shop Nature的Top N%」與對比欄的同 Nature 部分，"
-            f"都與來源檔內全部「{basis_text}」店舖（按所選分組）比較，不按每間店自己的 Shop Nature 判定。",
-        )
-    if _SHOP_SIMPLIFY_MIXED_COUNT_COLUMN in df.columns:
-        _primary_text = str(primary_site or "").strip()
-        row = paragraph(
-            row,
-            f"• 整合：本檔已把所選 {_site_count or ''} 間店舖整合為每個 SKU 一列，回覆一次即可；"
-            "除「資料來源店舖」「混合店舖數」「混合店舖」外，其餘欄位（銷量、金額、庫存、Safety、"
-            "過去90日有無賣過／有無存貨等）一律取主打店舖"
-            + (f"「{_primary_text}」" if _primary_text else "")
-            + "的資料。「混合店舖數」「混合店舖」列出實際有該 SKU 的店舖；"
-            "主打店舖沒有該 SKU 時，會改用首間有資料的店舖，並以「資料來源店舖」標示。",
-        )
-    row += 1
-
-    # ── 六、顏色說明 ──
-    row = section(row, "六、顏色說明")
-    row = table_header(row, ["顏色", "出現位置", "含意"])
-    for colour, where, meaning in (
-        (_SHOP_SIMPLIFY_PRIVATE_LABEL_FILL, "Adj. SST", "含「03 - Private Label」字眼，屬 Private Label 貨品"),
-        (_SHOP_SIMPLIFY_GREEN, "各 Top 判定欄（件數、金額）", "值為「是」，即屬該口徑的 Top N%"),
-        (_SHOP_SIMPLIFY_GREEN, "RP Type、Shop Stock Qty (CM) 等表頭", "綠色表頭代表重點欄"),
-        (_SHOP_SIMPLIFY_PURPLE, "Sold Qty (P90D)", "重點銷量欄（表頭與資料格均為紫色）"),
-        (_SHOP_SIMPLIFY_NO_SALE_PINK, "整列", "過去90日有無賣過＝無賣"),
-        (_SHOP_SIMPLIFY_RED, "Item Status／RP Type／過去90日有無存貨", "Discontinued／ND／無存貨"),
-        (_SHOP_SIMPLIFY_COMPARE_BOTH_FILL, "對比欄（件數、金額）", "兩者皆是：兩個判定都屬 Top"),
-        (_SHOP_SIMPLIFY_COMPARE_NEITHER_FILL, "對比欄（件數、金額）", "兩者皆非：兩個判定都不是 Top，屬精簡候選"),
-        (_SHOP_SIMPLIFY_SCT_FILLS[_SHOP_SIMPLIFY_SCT_PREFERRED], "Summary 的 SCT建議 分類", "首選RF（與 Top 判定「是」同色）"),
-        (_SHOP_SIMPLIFY_SCT_FILLS[_SHOP_SIMPLIFY_SCT_SECONDARY], "Summary 的 SCT建議 分類", "次選RF"),
-        (_SHOP_SIMPLIFY_SCT_FILLS[_SHOP_SIMPLIFY_SCT_RF], "Summary 的 SCT建議 分類", "建議RF"),
-        (
-            _SHOP_SIMPLIFY_SCT_MUST_CARRY_FILL,
-            "Summary 的 SCT建議 分類",
-            f"{_SHOP_SIMPLIFY_SCT_MUST_CARRY}（Must Carry SKU List 指定的 SKU）",
-        ),
-        (
-            _SHOP_SIMPLIFY_SCT_BUYER_ND_FILL,
-            "Export 的 SCT建議；Summary 的 SCT建議 分類",
-            f"{_SHOP_SIMPLIFY_SCT_BUYER_ND_VALUE}（Buyer {_SHOP_SIMPLIFY_SCT_BUYER_ND_BUYER} 的 ND 貨品）",
-        ),
-        (_SHOP_SIMPLIFY_SCT_FILLS[_SHOP_SIMPLIFY_SCT_BLANK_LABEL], "Summary 的 SCT建議 分類", "留空（未給建議，例如停售品）"),
-        (_SHOP_SIMPLIFY_HEADER_BLUE, "其餘表頭", "一般欄"),
-    ):
-        swatch = ws.cell(row=row, column=2, value=f"#{colour}")
-        swatch.fill = PatternFill(start_color=colour, end_color=colour, fill_type="solid")
-        swatch.font = Font(size=9, bold=True, color="404040")
-        swatch.alignment = Alignment(horizontal="center", vertical="center")
-        where_cell = ws.cell(row=row, column=3, value=where)
-        where_cell.font = small_font
-        where_cell.alignment = Alignment(vertical="center", wrap_text=True)
-        meaning_cell = ws.cell(row=row, column=4, value=meaning)
-        meaning_cell.font = small_font
-        meaning_cell.alignment = Alignment(vertical="center", wrap_text=True)
-        for j in range(2, 5):
-            ws.cell(row=row, column=j).border = thin
-        lines = max((len(where) + 9) // 10, (len(meaning) + 11) // 12, 1)
-        ws.row_dimensions[row].height = 15 * lines + 10
-        row += 1
-    row += 1
-
-    # ── 七、Summary 工作表 ──
-    row = section(row, "七、Summary 工作表")
-    row = paragraph(
-        row,
-        "Summary 供核對整體分佈（例如各建議值有多少 SKU），店舖不需要填寫。"
-        "它以 Adj. MCH1 為列，逐個區塊統計 SKU 數；每個計數區塊之後緊接同名"
-        "「佔比 - SKU：…」版本，數值為佔該區塊總計的百分比（格式 0.0%）。"
-        "零值留空，每個區塊底部有「總計」列；表頭按分類填色，全表每格有框線。",
-    )
-    row += 1
-
-    # ── 八、填寫回覆欄的注意事項 ──
-    row = section(row, "八、填寫回覆欄的注意事項")
+    # 4.3 Summary 與其他注意事項
+    row = sub_section(row, "Summary 工作表與其他注意事項")
     notes = [
-        f"• 「{_SHOP_SIMPLIFY_NDRF_COLUMN}」每列只填 RF 或 ND；留空代表未回覆，交回前請確認沒有空白列。",
-        "• 「如果RF的Safety Qty」只在回覆 RF 時填寫；回覆 ND 時留空。",
-        f"• 「{_SHOP_SIMPLIFY_SCT_COLUMN}」由系統預先填寫，只作參考，店舖不需要修改；"
-        f"如不同意建議，請以「{_SHOP_SIMPLIFY_NDRF_COLUMN}」表達。",
+        "• Summary 工作表：按 Adj. MCH1 統計各分類的 SKU 數目及佔比，供核對整體分佈，店舖不用填寫。",
     ]
-    if len(flags) == 4:
+    if is_site_mode:
         notes.append(
-            "• 指定店舖模式的 Export 一打開只顯示回覆表所需的 30 欄，其餘欄隱藏；需要時在 Excel 選取相鄰欄「取消隱藏」即可。"
+            "• 隱藏欄：指定店舖模式的 Export 預設只顯示回覆所需的 30 欄，其餘輔助欄已隱藏；需要時在 Excel「取消隱藏」即可。"
         )
-    if _SHOP_BLOCKED_QTY_COLUMN in df.columns:
-        _blocked_s = pd.to_numeric(df[_SHOP_BLOCKED_QTY_COLUMN], errors="coerce").fillna(0.0)
-        _blocked_rows = int((_blocked_s > 0).sum())
-        if _blocked_rows:
-            notes.append(
-                f"• 「Shop Stock Qty (CM)」已扣走「{_SHOP_BLOCKED_QTY_COLUMN}」"
-                f"（店舖已安排退貨的件數）：本檔 {_blocked_rows:,} 列、合計 {_blocked_s.sum():,.0f} 件；"
-                "扣減後為 0 的列不會再被當作有貨，Shop Stock Value (CM) 亦按同一比例調減"
-                "（本模式不匯出 Value 欄）。"
-                f"「{_SHOP_BLOCKED_QTY_COLUMN}」欄原樣保留，供與 PowerBI 對帳。"
-            )
-    notes += [
-        "• 顏色、凍結窗格與隱藏欄只影響顯示，不影響篩選、排序與數值。",
-        "• 本頁數值按本次輸出的資料計算，換一批資料或改動 Top 比例後會重新產生。",
-    ]
+    notes.append(
+        "• 顏色、凍結窗格與隱藏欄只影響顯示，不影響篩選、排序與數值；本頁數字會隨每次輸出自動更新。"
+    )
     for text in notes:
-        row = paragraph(row, text)
+        row = paragraph(row, text, font=small_font)
     row += 1
 
     stamp = _shop_simplify_now_hkt().strftime("%Y-%m-%d %H:%M")

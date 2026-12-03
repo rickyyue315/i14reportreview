@@ -3263,3 +3263,40 @@ def test_consolidate_helper_uses_primary_row_and_counts_matching_rows():
     assert a[_SHOP_SIMPLIFY_MIXED_COUNT_COLUMN] == 2
     assert info["rows_after"] == 2 and info["skus"] == 2
 
+
+def test_guide_sheet_embeds_visual_store_guide_without_overlap():
+    """指定店舖與原模式的「說明」工作表均在第一節後嵌入圖解，且第二節不與圖片重疊。"""
+    rows = _site_rows_with_net()
+    rules = _SHOP_SIMPLIFY_SCT_PRESETS[_SHOP_SIMPLIFY_SCT_DEFAULT_PRESET]
+
+    raw_site, _ = transform_shop_simplify_site(
+        _df(rows), "HA21", data_date=date(2026, 11, 12), sct_rules=rules
+    )
+    raw_base, _ = transform_shop_simplify(
+        _df(rows), data_date=date(2026, 11, 12), sct_rules=_SHOP_SIMPLIFY_SCT_SHOP_DEFAULT
+    )
+
+    for raw, site_view in ((raw_site, True), (raw_base, False)):
+        ws = load_workbook(
+            BytesIO(generate_excel_shop_simplify(raw, site_view=site_view).getvalue())
+        )["說明"]
+        assert len(ws._images) == 1
+        im = ws._images[0]
+        # 圖片錨定於 B 欄（0-based col == 1）
+        assert im.anchor._from.col == 1
+        img_top_row = im.anchor._from.row + 1  # 轉為 1-based
+        img_rows = round(im.anchor.ext.cy / 9525 / 15)
+
+        sec2 = next(
+            r for r in range(1, ws.max_row + 1)
+            if "二、本檔「SCT建議」分佈速查表" in str(ws.cell(row=r, column=2).value or "")
+        )
+        assert sec2 >= img_top_row + img_rows
+
+        sec4 = next(
+            r for r in range(1, ws.max_row + 1)
+            if "四、附錄：進階參考" in str(ws.cell(row=r, column=2).value or "")
+        )
+        assert sec4 > sec2
+
+
