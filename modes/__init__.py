@@ -79,12 +79,6 @@ MODE_REGISTRY["Safety Stock x NetStock Review"] = {
     "generate_excel": "generate_excel_hybrid",
 }
 
-MODE_REGISTRY["Forecast Review"] = {
-    "module": "modes.forecast",
-    "transform": "transform_forecast",
-    "generate_excel": "generate_excel_forecast",
-}
-
 MODE_REGISTRY["Stock Impact Analysis (簡化)"] = {
     "module": "modes.stock_impact",
     "transform": "transform_stock_impact",

@@ -49,7 +49,7 @@ python scripts/modtools/move_mode.py <mode_key>
 ## 依賴鐵律
 
 * 模式模組只可引用 `modes.common`／`issues`／`framework`，以及已確立的單向邊
-  （現況僅 `hybrid → stock_checking`、`forecast → stock_impact`）。
+  （現況僅 `hybrid → stock_checking`）。
 * 禁止新增模式間循環引用；`check_modes.py` 會攔截。
 * 新公開名稱必須列入該模組 `__all__`，否則墊片不會轉出。
 * `moved.json` 為名稱歸屬登記檔，由工具自動維護，勿手動編輯。

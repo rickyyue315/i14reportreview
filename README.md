@@ -1,6 +1,6 @@
 # I14 報表轉換與分析系統
 
-自動化 I14 庫存報表轉換與多維度數據分析工具，支援 **Overstock Review**（庫存過賸審查）、**OOS Review**（缺貨審查）、**Carry SKU Review**（在售品項盤點）、**SKU 精簡 Review**（ND SKU 退倉建議）、**店舖精簡SKU模式**（店舖×SKU 精簡回覆表，含每店件數／金額 Top N% 與四象限對比；另設指定店舖變體）、**Safety Stock Review**（安全庫存審查）、**Safety Stock x NetStock Review**（調貨事件 Review Safety 設定）、**Safety Stock 月度變化分析**（每月 Safety 變化對生意影響）與 **Forecast Review**（SKU 級建議訂貨量）、**RAW 明細轉化**（純粹轉化 RAW 明細，分「含 Value」與「不含 Value」兩個變體）等多種模式。
+自動化 I14 庫存報表轉換與多維度數據分析工具，支援 **Overstock Review**（庫存過賸審查）、**OOS Review**（缺貨審查）、**Carry SKU Review**（在售品項盤點）、**SKU 精簡 Review**（ND SKU 退倉建議）、**店舖精簡SKU模式**（店舖×SKU 精簡回覆表，含每店件數／金額 Top N% 與四象限對比；另設指定店舖變體）、**Safety Stock Review**（安全庫存審查）、**Safety Stock x NetStock Review**（調貨事件 Review Safety 設定）、**Safety Stock 月度變化分析**（每月 Safety 變化對生意影響）與 **RAW 明細轉化**（純粹轉化 RAW 明細，分「含 Value」與「不含 Value」兩個變體）等多種模式。
 
 ## 功能概述
 
@@ -8,7 +8,7 @@
 |------|------|
 | 檔案上傳與驗證 | 上傳 By SKUxShop Excel (.xlsx)，自動檢核必要欄位 |
 | 資料清理 | 全部模式共用：剔除表格尾部的 `Total` 合計列與 `Applied filters` 註腳（以 Column A 判定，不依賴第一欄標題）、`117 - Marketing` 列與 Buyer 空白列；首屏「有效資料行數」顯示剔除後行數及剔除數量，Total 列不參與任何統計與分配 |
-| 模式選擇 | Overstock Review / OOS Review / Carry SKU Review / SKU 精簡 Review / 店舖精簡SKU模式 / 店舖精簡SKU模式（指定店舖） / NDRF 月份對比 / Safety Stock Review / Stock Impact Analysis / Stock Impact Analysis（簡化）/ Past 90 Days 0 Sales / P90D 0 Sales Review(Shop回覆) / P90D 0 Sales Review(個別店舖) / P90D 0 Sales Review（轉貨模式） / ND SKU with Stock Review（轉貨模式） / ND 清貨轉貨（同 OM）（轉貨模式） / 強制清貨（全 SKU）（轉貨模式） / Stock Checking / Safety Stock x NetStock Review / Safety Stock 月度變化分析 / Forecast Review / RAW 明細轉化 / RAW 明細轉化 (不含 Value) |
+| 模式選擇 | Overstock Review / OOS Review / Carry SKU Review / SKU 精簡 Review / 店舖精簡SKU模式 / 店舖精簡SKU模式（指定店舖） / NDRF 月份對比 / Safety Stock Review / Stock Impact Analysis / Stock Impact Analysis（簡化）/ Past 90 Days 0 Sales / P90D 0 Sales Review(Shop回覆) / P90D 0 Sales Review(個別店舖) / P90D 0 Sales Review（轉貨模式） / ND SKU with Stock Review（轉貨模式） / ND 清貨轉貨（同 OM）（轉貨模式） / 強制清貨（全 SKU）（轉貨模式） / Stock Checking / Safety Stock x NetStock Review / Safety Stock 月度變化分析 / RAW 明細轉化 / RAW 明細轉化 (不含 Value) |
 | Overstock 分析 | 篩選 P90D 零銷售及超過月均兩倍之庫存過賸品項 |
 | OOS 分析 | 篩選缺貨（0 Stock）、潛在缺貨（Turnday < 7）及 Safety Qty 不足 |
 | SKU 精簡分析 | 針對 RP Type = ND 的 SKU 建議退倉（Warehouse 可退倉、Vendor 另有安排），依 Supply Source × Shop Stock Status 雙層分類 |
@@ -18,7 +18,6 @@
 | 自定義參數 | Shop Nature 過濾、安全庫存倍率、Safety Qty 計算模式、調貨門檻、Safety 基準周轉天數（按 Nature）、分類維度（Shop Nature／RP Type／Shop Nature＋RP Type／OM／Shop Nature＋OM／銷量／銷量＋Shop Nature）、允許雙向調貨、ND 優先轉出、建議退D001、缺貨深度優先、池健康度排除 ND 死庫存、有貨可調改用實際可轉出量 |
 | 視覺化儀表板 | 即時顯示統計指標與交叉分析表 |
 | Excel 匯出 | 一鍵下載含 RAW、Shop Stock Status、By Shop、分析摘要之美化報表 |
-| Forecast 分析 | 以 SKU 級計算建議訂貨量（v2 加權混合：缺貨還原＋開賣折算後，標準情境＝月均基準／M-1／MTD 調整月化按可調權重混合、樂觀情境＝趨勢外推設增速上限；爆升 SKU 用樂觀情境、其餘用標準情境；目標覆蓋量平穩類按目標天數、爆升類按爆升目標覆蓋月數（預設 2 個月）；Warehouse（D001）貨由 D001 向 Vendor 下單補貨（D001 PO）、Vendor 貨由店舖向供應商下單（Shop PO）；建議訂量＝min(缺口, 上限空間)防 Overstock；全 ND 的 SKU 不建議訂貨），另附店舖覆蓋檢視（有訂量 SKU 的每店可用日數與風險旗；只計 RF 店舖，ND 店不納入） |
 
 ## 系統架構
 
@@ -102,13 +101,11 @@ OOS Review 建議額外包含：
 
 Safety Stock x NetStock Review 另建議包含 `RP Type`（RF＝可補貨／ND＝不可補貨）——ND 列不作調貨需求方、RP Type／混合分類維度與「ND 優先轉出」均依賴此欄；缺失時全部列按 RF 處理並退回 Shop Nature 維度（列 warning，不停止），「ND 優先轉出」同時自動失效。
 
-Forecast Review 額外必要欄位（缺少時停止並提示）：`Site Code／Sold Qty (M-2)／Sold Qty (M-1)／Sold Qty (CM - MTD)／Sold Qty (P90D)／Shop Stock Qty (CM)`；`Shop Stock Qty (M-2)／Shop Stock Qty (M-1)` 為選填（缺欄時該期缺貨還原略過並列 warning）；`D001 On Order PO Qty (CM)／Shop On Order PO Qty (CM)／Shop Pending Receive (±7 days)` 缺欄時計 0 並列 warning。
-
 店舖精簡SKU模式（含指定店舖變體）額外必要欄位（缺少時停止並提示）：`Sold Qty (P90D)`、以及 `Shop Stock Qty (LLM)／(LM)／(CM)` 至少一個（三個庫存欄同時缺失才停止；缺其中任何欄位列 warning，以其餘欄位判定）。指定店舖變體另須 `Site Code`；兩個模式均按所選分組計算 Top N%（`MCH2` 中類為預設，可選 `MC` 小類或 `Adj. SST` 陳列分類），所選欄缺欄時按 `MCH2` → `MC` → `Adj. SST` 退回並列 warning，三者皆缺才退回單一分組（不停止）；指定店舖變體另於 `Shop Nature` 缺失時把 Nature 判定欄留空。金額口徑須 `Net Sales (M-2)`／`(M-1)`／`(CM - MTD)` 三欄齊全，缺任一欄時只輸出件數判定並列 warning（指定店舖變體為件數兩欄＋件數對比）。
 
 Safety Stock 月度變化分析額外必要欄位（缺少時停止並提示）：`MONTH／YEAR`（位於來源檔案尾部，日後此模式恒為必要欄位）`／Site Code／Adj. Safety Stock／RP Type／Sold Qty (CM - MTD)／Net Sales (CM - MTD)／Shop Stock Qty (CM)`；`Adj. MCH1／Adj. SST` 為選填（缺欄時對應樞紐以「空白」列示並列 warning）。
 
-選用欄位（2026-10-26 起來源報表新增，舊月份檔案沒有）：`D001 Stock Qty (LLM)／Shop Stock Qty (LLM)／Shop Stock Value (LLM)`——M-2（上上月）庫存，語意對照 LLM＝上上月、LM＝上月、CM＝當月。全部模式皆不檢核、不要求；存在時完整保留於 RAW 明細（「不含 Value」類輸出仍依既有規則刪除／隱藏 `Shop Stock Value (LLM)` 金額欄），缺失時行為完全不變。系統於上載時自動偵測並提示。自 v1.93.0 起 LLM 已納入相關計算：P90D 0 Sales 相關模式（Past 90 Days 0 Sales、P90D 0 Sales Review(Shop回覆／個別店舖)、Safety Stock x NetStock Review 與 Stock Checking 的「Past 90 Days 0 Sales 轉 ND」判定）在三個月快照皆有大於 0 時才算 90 日真坐貨：LM 與 CM 須大於 0（P90D 0 Sales Review(Shop回覆／個別店舖) 的 CM > 0 為 v1.93.0 新增檢查），LLM 欄存在時另須 `Shop Stock Qty (LLM) > 0`（任何一個月為 0＝期間曾有調貨／派貨移動：LM 或 LLM 為 0＝曾調走後再派貨、CM 為 0＝現時已無貨可能已調離；排除並列 warning；來源檔 Shop Stock Status 不改自身邏輯，此類列仍標 P90D 0 Sales）；Forecast Review 缺 `Shop Stock Qty (M-2)` 欄時以 LLM 代理 M-2 期缺貨還原；店舖精簡SKU模式存貨判定擴為「過去90日有無存貨」＝ LLM／LM／CM 任一大於 0（欄名定義集中於 `modes/common.py` 的 `M2_STOCK_LLM_COLUMNS`）。自 v1.94.0 起，90 日有貨準則進一步套用至調貨供給側：Safety Stock x NetStock Review 的「90 日 0 零售全數可轉出」須為真坐貨（LM／LLM 欄存在時皆 > 0、Launch Date 90 天內新品除外），P90D 0 Sales Review(轉貨模式) 的轉出候選同受 LM／LLM 與新品除外約束（ND SKU with Stock 轉貨模式不看銷售記錄，不受約束）。自 v1.94.2 起，P90D 0 Sales Review(Shop回覆) 的 Top 10 與 P90D 0 Sales Review(個別店舖) 的「店舖90日零銷售ALL SKU」明細會在 `Shop Stock Qty (LM)` 之前顯示 `Shop Stock Qty (LLM)`（LLM 欄存在時；舊檔缺欄時不顯示），方便對照三個月快照。
+選用欄位（2026-10-26 起來源報表新增，舊月份檔案沒有）：`D001 Stock Qty (LLM)／Shop Stock Qty (LLM)／Shop Stock Value (LLM)`——M-2（上上月）庫存，語意對照 LLM＝上上月、LM＝上月、CM＝當月。全部模式皆不檢核、不要求；存在時完整保留於 RAW 明細（「不含 Value」類輸出仍依既有規則刪除／隱藏 `Shop Stock Value (LLM)` 金額欄），缺失時行為完全不變。系統於上載時自動偵測並提示。自 v1.93.0 起 LLM 已納入相關計算：P90D 0 Sales 相關模式（Past 90 Days 0 Sales、P90D 0 Sales Review(Shop回覆／個別店舖)、Safety Stock x NetStock Review 與 Stock Checking 的「Past 90 Days 0 Sales 轉 ND」判定）在三個月快照皆有大於 0 時才算 90 日真坐貨：LM 與 CM 須大於 0（P90D 0 Sales Review(Shop回覆／個別店舖) 的 CM > 0 為 v1.93.0 新增檢查），LLM 欄存在時另須 `Shop Stock Qty (LLM) > 0`（任何一個月為 0＝期間曾有調貨／派貨移動：LM 或 LLM 為 0＝曾調走後再派貨、CM 為 0＝現時已無貨可能已調離；排除並列 warning；來源檔 Shop Stock Status 不改自身邏輯，此類列仍標 P90D 0 Sales）；店舖精簡SKU模式存貨判定擴為「過去90日有無存貨」＝ LLM／LM／CM 任一大於 0（欄名定義集中於 `modes/common.py` 的 `M2_STOCK_LLM_COLUMNS`）。自 v1.94.0 起，90 日有貨準則進一步套用至調貨供給側：Safety Stock x NetStock Review 的「90 日 0 零售全數可轉出」須為真坐貨（LM／LLM 欄存在時皆 > 0、Launch Date 90 天內新品除外），P90D 0 Sales Review(轉貨模式) 的轉出候選同受 LM／LLM 與新品除外約束（ND SKU with Stock 轉貨模式不看銷售記錄，不受約束）。自 v1.94.2 起，P90D 0 Sales Review(Shop回覆) 的 Top 10 與 P90D 0 Sales Review(個別店舖) 的「店舖90日零銷售ALL SKU」明細會在 `Shop Stock Qty (LM)` 之前顯示 `Shop Stock Qty (LLM)`（LLM 欄存在時；舊檔缺欄時不顯示），方便對照三個月快照。
 
 `Shop Blocked Qty (CM)`（2026-11-24 起來源報表新增，選用）：店舖已安排退貨、但 PowerBI 尚未由 `Shop Stock Qty (CM)` 扣減的件數。所有模式在清理階段一律先由 `Shop Stock Qty (CM)` 扣走此欄（下限 0，扣減後為 0 的列不會再被當作有貨），`Shop Stock Value (CM)` 按「扣減後件數 ÷ 原件數」同一比例自動調減（來源 Value 不會自動扣減）；`Shop Blocked Qty (CM)` 欄本身原樣保留於 RAW／Export 供對帳，RAW 欄序緊隨 `Shop Stock Qty (CM)`。欄位不存在或全為 0 時，行為與舊檔完全相同。上載後介面會顯示扣減列數、件數與金額；`Blocked` 大於現有件數的異常列按 0 件計並另行提示。注意：PowerBI 自行計算的 `Shop Stock Status`／`Excess Stock Qty`／`Turnday (P90D Qty)` 等衍生欄不會跟隨重算。
 
@@ -367,21 +364,6 @@ SUMMARY 工作表統計 Safety Qty Change 分類（增加 / 減少 / 不變）�
 
 輸出包含 **12 個工作表**：說明（首頁導讀：月化邏輯＋本次執行參數＋工作表導讀；開啟 Excel 時預設顯示本頁）、SKU月度變化（每組相鄰月份環比事件）、By Adj. MCH1、By Adj. SST、By MCH1×SST、By Shop、RP Type 變化（RP Type 轉變 × 月份配對 事件數／SKU數，重點為 RF→ND 與 ND→RF）、RP轉變生意對比、店舖精簡成效、轉變前後追蹤(T0)、月度摘要（指標卡含 RF→ND／ND→RF 一排＋每月合計）、RAW（含 YEAR-MONTH 與月化估算欄）。
 
-### Forecast Review（SKU 級建議訂貨量）
-
-以 **SKU 級**計算建議訂貨量（v2 加權混合需求模型；第二維度防缺貨），另附**店舖覆蓋檢視**確保店舖不斷貨：
-
-1. **缺貨還原（取代式，逐列；只限 RF 列）** — M-2／M-1／CM 期缺貨（該期庫存 ≤ 0）且月均基準 > 0 的列，取該期實績與該店月均基準（Shop Monthly Sold Qty (P90D)，缺欄時以 Sold Qty (P90D) ÷ 90 × 30.5 換算並列 warning）孰高；還原上限為該店月均，不疊加；CM 期先月化再還原。ND 列不還原；`Shop Stock Qty (M-2)`／`(M-1)` 為選填（M-2 缺欄但有 `Shop Stock Qty (LLM)` 時以 LLM 代理 M-2 期還原；M-1 缺欄但有 `Shop Stock Qty (LM)` 時以 LM 代理；兩期欄皆缺則該期還原略過；均列 warning）
-2. **開賣日折算（SKU 級）** — 最早 Launch Date 落在 M-2／M-1 時，按期內有效日數折算為整月規模（`factor = 期間日數 ÷ max(開賣後日數, 7)`），先折算後才與月均基準取孰高還原（避免還原後再乘折算因子重複放大）；落在本月時 MTD 月化以開賣後有效日數為分母（最少 7 日）。無 Launch Date 或無效 MTD 日期時不折算
-3. **情境（SKU 級聚合後計算）** — MTD 月化＝Sold Qty (CM - MTD) ÷ 有效日數 × 當月日數；MTD 調整月化＝按已過日數把 MTD 月化與月均基準混合（`r = MTD 日數 ÷ 當月日數`；MTD 日期無效時退回 max(M-1, 月均基準)並列 warning）；標準情境＝月均基準 × 權重 ＋ M-1 折算後 × 權重 ＋ MTD 調整月化 × 權重（預設 0.4／0.3／0.3，自動正規化）；保守情境＝月均基準（只作參考欄，不用於訂量）；樂觀情境＝max(M-1 折算後, MTD 調整月化) × (1 ＋ 衰減係數（預設 0.8）× 趨勢增速) 且不低於標準，趨勢增速 `g = max(0, M-1 ÷ M-2 − 1)` 設上限（預設 1.0 倍，可調 0.2–3.0）
-4. **爆升分類（SKU 級；輸入為還原＋折算後數值）** — 新起量（M-2＋M-1 合計 ≤ 新起量基數（預設 10 件）且近期有量）／加速中（M-1 ≥ 加速倍數（預設 1.15）× M-2 且 MTD 月化 ≥ 加速倍數 × M-1）／爆升（max(M-1, MTD 月化) ÷ max(M-2, 基數) ≥ 爆升倍數（預設 1.5））用樂觀情境；其餘平穩用標準情境；月預估為採用情境無條件捨去取整
-5. **位置分流** — Warehouse 貨＝店舖庫存合計＋D001 庫存 (Net)＋D001 PO＋在途；Vendor 貨＝店舖庫存合計＋Shop PO 合計＋在途（在途＝Shop Pending Receive (±7 days)，實檔別名相容；缺欄計 0 並列 warning）。Supply Source 缺欄全視 Warehouse，RP Type 缺欄全視 RF；同 SKU 多個 Supply Source 以眾數為準並列 warning
-6. **建議訂量** — 目標覆蓋量：平穩類＝ceil(月預估 ÷ 30.5 × 目標天數（預設 30 日）)；爆升類（新起量／加速中／爆升）＝ceil(月預估 × 爆升目標覆蓋月數（預設 2.0 個月，可調 0.5–6.0）)；缺口＝max(0, 目標覆蓋量 − 位置）；上限空間＝max(0, ceil(月預估 × 上限月數（預設 2.0 個月）) − 位置）；建議訂量＝min(缺口, 上限空間）；缺口大於上限空間時狀態標「建議訂貨（已封頂）」；全 ND 的 SKU 建議訂量為 0（狀態「ND 不建議訂貨」）。建議訂貨：Warehouse（D001）貨由 D001 向 Vendor 下單補貨（D001 PO）；Vendor 貨由店舖向供應商下單（Shop PO）
-7. **店舖覆蓋（範圍：建議訂量＞0 的 SKU，每店一列；只收錄 RF 店舖）** — 店舖日銷＝MTD ÷ 有效日數（無 MTD 銷售時退回 Sold Qty (P90D) ÷ 90，皆 0 則可用日數留空）；可用日數＝(店舖庫存＋該店在途) ÷ 店舖日銷（1 位小數）；風險旗：已缺貨（庫存 0）／≤7日／≤目標天數／足夠；按 SKU＋風險＋日數排序。主表另計缺貨風險店數（可用日數 ≤7 日）／現已缺貨店數／鋪貨店數——三者只計 RF 店舖；ND 店已停補貨、庫存為 0 屬正常，不計入統計亦不納入覆蓋表
-8. **輸入檢核** — 共用必要欄位另加本模式嚴格欄（Site Code／三期銷售／P90D／店舖庫存 CM，缺任一即停止）；`Shop Stock Qty (M-2)`／`(M-1)`、D001 PO／Shop PO／在途欄為選填（缺欄計 0、略過該期還原、以 `Shop Stock Qty (LLM)` 代理 M-2 或以 `Shop Stock Qty (LM)` 代理 M-1，並列 warning）；負銷售按 0、負數或非數值庫存按 0（列 warning，不拒絕）
-
-輸出包含 **6 個工作表**：說明（首頁導讀＋本次參數照錄，含 v2 權重與趨勢上限；開啟 Excel 時預設顯示本頁）、Forecast 主表（SKU 級，含 MTD 調整月化與趨勢增速欄；建議訂量欄醒目底色；按 Buyer／Brand／SKU 排序）、店舖覆蓋、按 Buyer 彙總（建議訂量合計分 D001 PO／Shop PO 兩欄）、RAW（重排欄序，不顯示 Item_Shop 與 Value 金額欄；含還原值欄與逐列訊號欄）與 Forecast 摘要（指標卡 8 項＋按 Buyer 表）。
-
 ### RAW 明細轉化
 
 純粹把來源 By SKUxShop 轉化為 RAW 明細，不作任何 OOS／Overstock／P90D 0 Sales 等統計或判定，亦不篩選列。分兩個變體，計算與清理規則完全相同，只差在 Value 欄：
@@ -396,7 +378,7 @@ SUMMARY 工作表統計 Safety Qty Change 分類（增加 / 減少 / 不變）�
 
 | 工作表 | 說明 |
 |--------|------|
-| 說明 | 首頁導讀（混合模式、Safety Stock Review、Stock Checking 與 Forecast Review）— 列出本次執行參數、講解模式核心邏輯（如調貨段 14 日線／Review 段 Safety 基準／銷量帶與銷量存貨分類／0 Sales 轉 ND），並逐頁說明各工作表內容與建議留意的部分（其他模式開啟 Excel 時預設顯示本頁）；店舖精簡SKU模式的「說明」則按本檔實際結果列出 SCT建議 情況表（16／4 種，含各情況 SKU 數）、三個值的分佈、Top N% 與顏色說明（該模式開啟時仍預設顯示 `Export`）|
+| 說明 | 首頁導讀（混合模式、Safety Stock Review 與 Stock Checking）— 列出本次執行參數、講解模式核心邏輯（如調貨段 14 日線／Review 段 Safety 基準／銷量帶與銷量存貨分類／0 Sales 轉 ND），並逐頁說明各工作表內容與建議留意的部分（其他模式開啟 Excel 時預設顯示本頁）；店舖精簡SKU模式的「說明」則按本檔實際結果列出 SCT建議 情況表（16／4 種，含各情況 SKU 數）、三個值的分佈、Top N% 與顏色說明（該模式開啟時仍預設顯示 `Export`）|
 | RAW | 完整明細資料（含所有原始及計算欄位；Stock Checking 與混合模式另重排欄序，不顯示 Item_Shop 與 Value 金額欄） |
 | Export | 店舖精簡SKU模式 — 店舖×SKU 明細（已刪除含 Value 的欄位；來源欄位＋SKU Desc／Shop Name（由 Item_Shop 解析）＋`Net Sales (P{N}D)`（緊接 Sold Qty (P90D)，＝三個月 Net Sales 相加、容許退貨抵銷同品項其他月份銷貨，總和下限為 0）＋八個固定欄位：過去90日有無賣過／過去90日有無存貨／是否該店的Top N%（件數）／是否該店的Top N%（金額）／該店 件數 vs 該店 金額 Top N%／SCT建議／Shop 回覆新的NDRF／如果RF的Safety Qty；依 Brand／SKU 排序，固定欄位排最後，凍結 F2；N＝執行時所選的 70 或 80，三個月欄缺失時只加件數判定）；指定店舖變體只含該店列，不設原模式的店舖判定，另加 `Net Sales (P{N}D)` 及四欄判定：`是否{店舖}的Top N%（件數）`／`是否同Shop Nature的Top N%（件數）`／`是否{店舖}的Top N%（金額）`／`是否同Shop Nature的Top N%（金額）`，再加兩欄對比：`{店舖} vs 同Nature Top N%（件數）`／`（金額）`（值為兩者皆是／僅店舖／僅同Nature／兩者皆非；三個月欄缺失時只加件數兩欄及件數對比） |
 | Summary | 店舖精簡SKU模式 — 以 `Adj. MCH1` 為列逐個維度統計 SKU 數（含總計；零值留空）：① × `Item Status`（原版面，固定於 A3／A4）② `Item Status × RP Type`（每個狀態再分 RF／ND，另有其他值時加「其他」）③ × `RP Type`（RF／ND／其他，比對忽略大小寫）④ × 四個 Top N% 判定欄（店舖件數／同Nature件數／店舖金額／同Nature金額，欄名取實際輸出欄故 70%／80% 與店舖代號自動跟隨）⑤ 四個 `RF／ND × Top N%` 四象限（店舖件數／同Nature件數／店舖金額／同Nature金額各一個，欄為 RF-Top／RF-非Top／ND-Top／ND-非Top；非Top 含「否」及未判定）；`SCT建議` 有值時另加三個區塊——⑥ × `SCT建議`（欄名按建議值填色：首選RF 綠／次選RF 黃／建議RF 橙）⑦ `SCT建議 × Item Status`（列＝各建議值，連「（留空）」一行，列名按值填色）⑧ `SCT建議 × RP Type`（同上）；來源缺該欄時自動略過；每個計數區塊之後緊接同一區塊的「佔比 - SKU：…」版本（欄名與版面相同，數值為佔該區塊總計的百分比，格式 0.0%，合計 100.0%）；指定店舖變體只計該店 SKU；A1／A2 為標題與本次輸出概況，每格加框線、數值置中、總計列加粗，表頭按分類填色（是／RF 綠、Discontinued／ND 淡紅、否／非Top 灰、SCT建議 用其分類色；計數區塊藍底、佔比區塊灰底），欄寬按內容自動調整、A 欄凍結 |
@@ -411,10 +393,6 @@ SUMMARY 工作表統計 Safety Qty Change 分類（增加 / 減少 / 不變）�
 | 調貨 Review Safety Stock (不限OM)／(同OM) | 店舖×SKU Review 主表兩版（僅混合模式）— 需要調入／實際轉出／可轉出未使用事件列，按 Nature 的 Safety 基準天數（預設 7 / 9 / 10）Review 與建議調整量，逐列含「Safety 基準天數」「Safety 周轉所需量」「建議 Safety 設定值 Turnday」及 RP Type、銷量帶、銷量存貨分類；同OM版來源店須與需求店同 OM |
 | Review 摘要 | 混合模式 — 指標卡（第 4 排為同OM調貨對照；第 5 排為轉出來源對照——雙向調貨時含 Tourist 轉出量兩卡，「ND 優先轉出」開啟且 ND 店舖有實際轉出時另加「ND 來源轉出量」／「ND 來源轉出量 (同OM)」兩卡，該排 2–4 卡；「銷量再平衡」開啟時末尾另加銷量分類概況一排 4 卡）+ Safety Review × 分類維度交叉表（欄位按維度切換：nature 三組／rp 兩組／both 六組／om 動態 OM 名單／nature_om 三 Nature × OM／sales 四銷量帶／sales_nature 三 Nature × 四帶 12 組；列數 / SKU 數 / 建議調整量合計，含總計列）+ Safety 調整方向分類（增加 / 減少 / 不變 × 列數 / SKU 數 / Safety 建議調整量合計，含總計列）+ Safety 調整明細（SKU 級彙總：Review 列數 / 需增加店舖數 / 需減少店舖數 / 設定正常店舖數 / 現有與建議 Safety 設定合計（調整列）/ 淨調整量）＋ 銷量 × 存貨分類交叉表（統計範圍為全部店舖×SKU 列：各分類 × Shop Nature 列數、總計列數／SKU 數／店舖數、庫存與 P90D 銷量合計，含總計列；無調貨事件時仍輸出）；①–④ 同範圍（事件類型非空的列），不受 OM 限制影響 |
 | 簡易調貨明細 (不限OM)／(同OM) | 混合模式 — 一列一筆「來源店舖 → 接收店舖」調貨（Brand / SKU / SKU Desc / Supply Site Code(調貨來源) / Supply Shop Name / Supply RP Type / Supply OM / 調貨數量 / Target Site Code(接收店舖) / Target Shop Name / Target RP Type / Target OM）；來源如「HB30:2; HB49:3」拆成兩行；只收錄實際有調入的列；Streamlit 結果頁另有同名 tab（可切換兩版） |
-| Forecast 主表 | Forecast Review — SKU 級建議訂貨主表（一 SKU 一列）：識別／三期銷售＋月化（還原及開賣折算後）／爆升分類／三情境＋MTD 調整月化＋趨勢增速＋採用月預估／位置分項與合計／目標覆蓋量／缺口／上限空間／建議訂量（醒目底色）／建議訂貨對象（D001 PO／Shop PO）／SKU 狀態／風險店數；按 Buyer／Brand／SKU 排序 |
-| 店舖覆蓋 | Forecast Review — 有訂量 SKU 的每店可用日數與風險旗（按 SKU＋風險＋日數排序） |
-| 按 Buyer 彙總 | Forecast Review — 各 Buyer 的建議訂量合計（分 D001 PO／Shop PO 兩欄） |
-| Forecast 摘要 | Forecast Review Dashboard — 指標卡（SKU 數／爆升 SKU 數／建議總訂量／其中 D001 PO／其中 Shop PO／已封頂 SKU 數／ND 不訂 SKU 數／店舖覆蓋列數）＋按 Buyer 表 |
 | SKU月度變化 | Safety Stock 月度變化分析 — 每組相鄰月份環比事件（上月／本月值＋變化量＋變化率；Safety Stock Qty 只看原始值；Sold Qty／Net Sales 以月化基準） |
 | By Adj. MCH1／By Adj. SST／By MCH1×SST | Safety Stock 月度變化分析 — 三段式樞紐（每月合計／月環比%／月環比絕對值），四項指標全稱區塊左右並排，每區塊各含項目、各月與全部合計欄；每段一列一維度，總計列（粗體灰底）置段末；表尾另附 RF→ND SKU數／ND→RF SKU數 分月份區塊（全部合計為整個期間不重複 SKU） |
 | By Shop | Safety Stock 月度變化分析 — 每間店舖每月合計＋環比變化＋RF→ND SKU數／ND→RF SKU數（當月發生轉變的不重複 SKU 數，按轉變的本月歸月） |

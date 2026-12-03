@@ -8,7 +8,6 @@
   Shop Nature 帶空格套正確天數。
 - Stock Impact（簡化）：New 表三期 SOH Tier 區塊欄名帶期別（修 merge 碰撞）、
   D001／店舖 M-2／M-1 以 LLM／LM 代理。
-- Forecast：D001「首個非空值」（首列空白不再取 0）。
 - 店舖精簡：SKU 空白列不計入 Top N% 母體；金額口徑不套件數長尾保護。
 - NDRF：缺 Adj. MCH1 不崩潰；Month 數值型可比對；ND 負庫存不計入 RF_Total。
 - hybrid：_write_metric_cards 支援第 8 排指標卡。
@@ -37,7 +36,6 @@ from transformer import (
     _hybrid_dashboard_metrics,
     _hybrid_stats_from_raw,
     _write_metric_cards,
-    transform_forecast,
 )
 # transformer 已完成初始化後才個別取用（此名稱不在 star-export 清單）
 from modes.stock_impact import _resolve_period_stock_column  # noqa: E402
@@ -188,31 +186,6 @@ class TestStockImpactTier:
         assert int(out["Total Stock Qty (M-2)"].iloc[0]) == 125
         # 有貨店舖 (M-2)：LLM 5/0 → 1 間
         assert int(out["有貨店舖 (M-2)"].iloc[0]) == 1
-
-
-class TestForecastD001First:
-    def test_first_row_blank_takes_next_non_null(self):
-        base = {
-            "Buyer": "B1", "Brand": "A", "SKU": 1, "Site Code": "S01",
-            "Shop Nature": "Mix", "RP Type": "RF", "Supply Source": "Warehouse",
-            "Shop Stock Status": "Normal", "Adj. Safety Stock": 3.0,
-            "Shop Monthly Sold Qty (P90D)": 60.0, "Sold Qty (P90D)": 1800.0,
-            "Sold Qty (M-2)": 50.0, "Sold Qty (M-1)": 55.0, "Sold Qty (CM - MTD)": 16.0,
-            "Shop Stock Qty (CM)": 20.0, "D001 Stock Qty (CM)": 100.0,
-            "D001 On Order PO Qty (CM)": 10.0, "Shop On Order PO Qty (CM)": 0.0,
-            "Shop Pending Receive (±7 days)": 5.0, "Launch Date": "2024-01-01",
-        }
-        rows = []
-        for site, d001_net in [("S01", None), ("S02", 200.0), ("S03", 200.0), ("S04", 200.0)]:
-            r = dict(base)
-            r["Site Code"] = site
-            r["D001 Net Stock Qty (CM)"] = d001_net
-            rows.append(r)
-        main, coverage, buyer_out, raw_out, stats, warns = transform_forecast(
-            pd.DataFrame(rows), mtd_days=8, month_total_days=30, mtd_date=date(2026, 9, 8),
-        )
-        # 中 10：首列空白不再令 D001 庫存取 0（正確取首個非空值 200）
-        assert int(main["FC D001 庫存 (Net)"].iloc[0]) == 200
 
 
 class TestShopSimplifyBlankSku:

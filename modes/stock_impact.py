@@ -2362,7 +2362,7 @@ def _add_stock_impact_columns(df: pd.DataFrame) -> pd.DataFrame:
         return s
 
     # ── 缺貨判定（Shop Stock = 0）──────────────────────────────────────────────
-    # M-2／M-1 庫存欄缺欄時以 LLM／LM 代理（與 Forecast 缺貨還原同一口徑）；
+    # M-2／M-1 庫存欄缺欄時以 LLM／LM 代理；
     # 原生與代理皆缺時該期不計缺貨（is_oos 全 False），避免缺欄被誤判為全表缺貨。
     oos_flags = {}
     for label, stock_col, _sold_col in _STOCK_SOLD_PERIODS:

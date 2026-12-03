@@ -1,5 +1,17 @@
 # 版本記錄
 
+## v1.126.0 (2026-12-03)
+
+**Breaking**：移除 **Forecast Review**（SKU 級建議訂貨量）模式；其餘模式的計算、欄位、欄序零變動：
+
+- **原因** — 使用者從未使用此模式；移除前的邏輯審查發現多項直接影響建議訂量的問題（店舖覆蓋表在檔案中間有列被剔除時以列標籤當陣列位置取在途量、上月開賣的新品被判爆升並放大、開賣前的期數被當作缺貨還原、月均基準未按開賣日折算、店舖日銷未跟隨缺貨還原、MTD 日期與檔案截止日不符時沒有提示），評估後決定整個模式移除而非逐項修復
+- **依賴** — 其他模式沒有引用 `modes/forecast.py` 的任何程式碼；`transformer.py` 墊片與 `modes/__init__.py` 註冊表只移除 Forecast 項目，共用核心（`modes/common.py`／`issues`／`framework`／`stock_impact.py`）不變
+- **程式** — 刪除 `modes/forecast.py`；`views/analyzer_page.py` 移除模式選項、分類標籤、參數面板、執行分支與結果頁；`views/usage_page.py` 移除模式說明與必要欄位條目
+- **工具** — `scripts/modtools/moved.json` 移除 64 筆 forecast 登記、`move_mode.py` 移除 `forecast` SPECS、工具 README 的依賴鐵律只餘 `hybrid → stock_checking`
+- **文件** — README、README.public 移除 Forecast 章節、功能表列、模式清單、額外必要欄位說明與 Excel 結構表四列
+- **測試** — 刪除 `tests/test_forecast_review.py`（69 項）、`tests/test_forecast_cen_file.py`（3 項，實檔不存在時本已略過）；`tests/test_llm_90day_rule.py` 移除 Forecast 代理還原 3 項、`tests/test_v106_fixes.py` 移除 1 項、`tests/_smoke_pipeline.py` 移除 Forecast 段；全套 `1968 passed, 1 skipped`（移除前 `2041 passed, 4 skipped`）；Streamlit AppTest 載入「分析工具」與「使用說明」兩頁並逐一切換 22 個模式選項，沒有例外
+- **還原** — 程式碼保留於 git 歷史（v1.125.2 及之前版本），需要時可恢復
+
 ## v1.125.2 (2026-12-03)
 
 - 

@@ -90,9 +90,6 @@ from concurrent.futures import ThreadPoolExecutor
 
 
 
-# ─── Forecast Review（SKU 級建議訂貨量；第二維度防缺貨）Functions ──────────────
-# 以下函數集中置於檔尾 Stock Checking 區之後，加 `forecast_`／`_fc_` 字首，
-# 避免與現有函數名碰撞；不改動既有 11 個模式任何計算、欄位、欄序。
 
 
 
@@ -532,10 +529,6 @@ from modes.stock_impact import *  # noqa: F401,F403
 
 # ─── Safety Stock x NetStock Review：實作已遷至 modes/hybrid.py（墊片 re-export）───
 from modes.hybrid import *  # noqa: F401,F403
-
-
-# ─── Forecast Review：實作已遷至 modes/forecast.py（墊片 re-export）───
-from modes.forecast import *  # noqa: F401,F403
 
 
 # ─── P90D 0 Sales Review(Shop回覆)：實作已遷至 modes/overstock_p90d.py（墊片 re-export）───

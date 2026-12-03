@@ -5,12 +5,11 @@ P90D 0 Sales 相關篩選另須 LLM > 0——M-2 無貨（LLM = 0）的列 90 �
 非全程有貨，不算真坐貨，予以排除；來源檔 Shop Stock Status 不改自身邏輯，
 此類列仍標 P90D 0 Sales，排除列數列 warning。舊檔（無 LLM 欄）行為不變。
 
-涵蓋五處：
+涵蓋四處：
 1. framework `_hybrid_p90d_zero_sales_mask`（hybrid／Stock Checking 轉 ND 判定）
 2. overstock_p90d `_prepare_filtered`（Shop回覆／個別店舖）
 3. p90d `transform_p90d_zero_sales`（Past 90 Days 0 Sales）
-4. forecast 缺 `Shop Stock Qty (M-2)` 時以 LLM 代理缺貨還原
-5. shop_simplify「過去90日有無存貨」＝ LLM／LM／CM 任一 > 0
+4. shop_simplify「過去90日有無存貨」＝ LLM／LM／CM 任一 > 0
 """
 import warnings
 warnings.filterwarnings("ignore")
@@ -24,7 +23,6 @@ from transformer import (
     transform_overstock_p90d,
     transform_overstock_p90d_shop,
     transform_p90d_zero_sales,
-    transform_forecast,
     transform_shop_simplify,
     transform_hybrid,
     _SHOP_SIMPLIFY_STOCK_COLUMN,
@@ -178,52 +176,7 @@ def test_hybrid_mask_without_llm_column_unchanged():
     assert warns == []
 
 
-# ── 5. Forecast Review：缺 M-2 欄時以 LLM 代理缺貨還原 ───────────────────────
-def _fc_row(**kw):
-    r = {
-        "Buyer": "126 - Mona Chan", "Brand": "A", "SKU": 1, "Site Code": "HB97",
-        "Shop Stock Status": "Normal", "RP Type": "RF", "Shop Nature": "Tourist",
-        "Sold Qty (M-2)": 10.0, "Sold Qty (M-1)": 10.0, "Sold Qty (CM - MTD)": 3.0,
-        "Sold Qty (P90D)": 30.0, "Shop Monthly Sold Qty (P90D)": 30.0,
-        "Shop Stock Qty (CM)": 5.0, "Adj. Safety Stock": 3.0,
-        "Shop Stock Qty (LLM)": 0.0,
-    }
-    r.update(kw)
-    return r
-
-
-def test_forecast_m2_restored_via_llm_proxy():
-    # 無 Shop Stock Qty (M-2) 欄、有 LLM = 0（M-2 缺貨）→ M-2 期還原
-    # 還原值 = max(該期實績, 月均基準 Shop Monthly Sold Qty (P90D)) = max(10, 30) = 30
-    df = pd.DataFrame([_fc_row()])
-    _, _, _, raw, stats, warns = transform_forecast(df)
-    assert raw["FC M-2 還原值"].iloc[0] == pytest.approx(30.0)
-    assert stats["m2_llm_proxy"] is True
-    assert stats["restored_rows_m2"] == 1
-    assert any("M-2 期缺貨還原改用「Shop Stock Qty (LLM)」代理" in w for w in warns)
-
-
-def test_forecast_m2_llm_positive_no_restore():
-    # LLM > 0（M-2 有貨）→ 不還原，還原值＝原 M-2 實績
-    df = pd.DataFrame([_fc_row(**{"Shop Stock Qty (LLM)": 8.0})])
-    _, _, _, raw, stats, warns = transform_forecast(df)
-    assert raw["FC M-2 還原值"].iloc[0] == pytest.approx(10.0)
-    assert stats["m2_llm_proxy"] is True
-    assert stats["restored_rows_m2"] == 0
-    # 代理 warning 仍會列出（LLM 正在代替 M-2 欄），但 LLM > 0 故不作缺貨還原
-    assert any("M-2 期缺貨還原改用「Shop Stock Qty (LLM)」代理" in w for w in warns)
-
-
-def test_forecast_without_llm_and_m2_skips_period():
-    df = pd.DataFrame([_fc_row()]).drop(columns=["Shop Stock Qty (LLM)"])
-    _, _, _, raw, stats, warns = transform_forecast(df)
-    assert raw["FC M-2 還原值"].iloc[0] == pytest.approx(10.0)
-    assert stats["m2_llm_proxy"] is False
-    assert stats["restored_rows_m2"] == 0
-    assert any("缺少「Shop Stock Qty (M-2)」欄，M-2 期缺貨還原略過" in w for w in warns)
-
-
-# ── 6. 店舖精簡SKU模式：過去90日有無存貨 ─────────────────────────────────────
+# ── 5. 店舖精簡SKU模式：過去90日有無存貨 ─────────────────────────────────────
 def _sl_row(**kw):
     r = {
         "Buyer": "126 - Mona Chan", "Brand": "A", "SKU": 111186903002.0,

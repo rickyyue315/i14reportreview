@@ -570,28 +570,6 @@ Tourist 缺貨、Mix/NT 調撥計算：
  14. **Buyer 統計（需調貨＋需調整 Safety 合併表）** = 與 Stock Checking 採用同一準則：同 SKU 取全表首個非空 Buyer（空白歸入「(未填 Buyer)」），已刪除重複；需調貨與需調整 Safety 按 Buyer 外連接合併為同一列（缺席以 0 補齊），按需調貨數降序、再按需調整數降序。欄位為 Buyer／需調貨 SKU 數／需調貨 SKU 佔比／調入需求量合計／需調整 Safety SKU 數／需調整 Safety SKU 佔比／Safety 建議調整量合計（需調整範圍為 Safety 設定不足＋過高；調入需求量與調整量為淨額，分別與指標卡總需求及調整合計對帳）。合併表跟隨現行分類維度與調貨結果，不受 OM 限制影響，空集合時不輸出
       """, ("assets/sales_band_guide.png",)),
 
-    ("🔮 Forecast Review",
-     """
-- 以 **SKU 級**計算建議訂貨量（第二維度防缺貨）：缺貨還原＋開賣折算後，標準情境用加權混合、樂觀情境用趨勢外推；爆升 SKU 用樂觀情境、其餘用標準情境估月需求
-- 缺貨還原：M-2／M-1／CM 期缺貨店（該期庫存 0 且 RF）取該期實績與該店月均孰高，避免低估被壓抑的需求；ND 列不還原
-- 位置分流：Warehouse 貨＝店存＋D001 Net＋D001 PO＋在途（落單：D001 向 Vendor 下單補貨，D001 PO）；Vendor 貨＝店存＋Shop PO＋在途（落單：店舖向供應商下單，Shop PO）
-- 目標覆蓋與封頂：平穩類按目標天數、爆升類按爆升目標覆蓋月數（預設 2 個月）計目標覆蓋量；建議訂量＝min(缺口, 上限空間)，防止嚴重 Overstock；全 ND 的 SKU 不建議訂貨
-- 另附 **店舖覆蓋檢視**：有訂量 SKU 的每店可用日數與風險旗，確保店舖不斷貨
-- 輸出：說明、Forecast 主表、店舖覆蓋、按 Buyer 彙總、RAW、Forecast 摘要共 6 個工作表
-     """,
-     """
-SKU 級 Forecast 計算（v2 加權混合）：
-1. **缺貨還原（取代式，逐列；只限 RF 列）** = M-2／M-1／CM 期缺貨（該期庫存 ≤ 0）且月均基準 > 0 的列，取該期實績與該店月均基準（Shop Monthly Sold Qty (P90D)，缺欄時以 Sold Qty (P90D) ÷ 90 × 30.5 換算）孰高；還原上限為該店月均，不疊加。CM 期先月化再還原。ND 列不還原；來源缺 `Shop Stock Qty (M-2)` 但有 `Shop Stock Qty (LLM)` 時以 LLM 代理 M-2、缺 `(M-1)` 但有 `Shop Stock Qty (LM)` 時以 LM 代理（兩期欄皆缺則該期略過），均列 warning
-2. **開賣日折算（SKU 級）** = 最早 Launch Date 落在 M-2／M-1 時，按期內有效日數折算為整月規模（`factor = 期間日數 ÷ max(開賣後日數, 7)`），先折算後才與月均基準取孰高還原（避免還原後再乘折算因子重複放大）；落在本月時 MTD 月化以開賣後有效日數為分母（最少 7 日）。無 Launch Date 或無效 MTD 日期時不折算
-3. **情境（SKU 級聚合後計算）** = MTD 調整月化＝按已過日數把 MTD 月化與月均基準混合（`r = MTD 日數 ÷ 當月日數`；MTD 日期無效時退回 max(M-1, 月均基準)）；標準＝月均基準 × 權重 ＋ M-1 折算後 × 權重 ＋ MTD 調整月化 × 權重（預設 0.4／0.3／0.3，自動正規化）；保守＝月均基準（只作參考）；樂觀＝max(M-1 折算後, MTD 調整月化) × (1 ＋ 衰減係數（預設 0.8）× 趨勢增速 g)，g＝max(0, M-1 ÷ M-2 − 1) 且不超過趨勢增速上限（預設 1.0 倍），樂觀不低於標準
-4. **爆升分類（SKU 級；輸入為還原＋折算後數值）** = 新起量（M-2＋M-1 在基數內且近期有量，預設基數 10 件）／加速中（M-1 ≥ 加速倍數 × M-2 且 MTD 月化 ≥ 加速倍數 × M-1，預設 1.15 倍）／爆升（max(M-1, MTD 月化) ÷ max(M-2, 基數) ≥ 爆升倍數，預設 1.5 倍）用樂觀情境；其餘平穩用標準情境；月預估為採用情境無條件捨去取整
-5. **位置** = Warehouse 貨：店舖庫存合計＋D001 庫存 (Net)＋D001 PO＋在途（Shop Pending Receive (±7 days)，實檔別名相容）；Vendor 貨：店舖庫存合計＋Shop PO 合計＋在途。Supply Source 缺欄全視 Warehouse，RP Type 缺欄全視 RF；同 SKU 多個 Supply Source 以眾數為準並列 warning
-6. **建議訂量** = 目標覆蓋量——平穩類＝ceil(月預估 ÷ 30.5 × 目標天數，預設 30 日）、爆升類（新起量／加速中／爆升）＝ceil(月預估 × 爆升目標覆蓋月數，預設 2.0 個月）；缺口＝max(0, 目標覆蓋量 − 位置）；上限空間＝max(0, ceil(月預估 × 上限月數，預設 2.0 個月） − 位置）；建議訂量＝min(缺口, 上限空間）；缺口大於上限空間時狀態標「建議訂貨（已封頂）」；全 ND 的 SKU 建議訂量為 0（狀態「ND 不建議訂貨」）
-7. **店舖覆蓋（範圍：建議訂量＞0 的 SKU；只收錄 RF 店舖）** = 店舖日銷＝MTD ÷ 有效日數（無 MTD 銷售時退回 Sold Qty (P90D) ÷ 90）；可用日數＝(店舖庫存＋該店在途) ÷ 店舖日銷；風險旗：已缺貨（庫存 0）／≤7日／≤目標天數／足夠；按 SKU＋風險＋日數排序；主表另計缺貨風險店數（可用日數 ≤7 日）／現已缺貨店數／鋪貨店數——三者只計 RF 店舖，ND 店已停補貨、庫存為 0 屬正常，不計入統計亦不納入覆蓋表
-8. **輸入檢核** = `Buyer / Brand / SKU / Shop Stock Status`（共用）＋ `Site Code / Sold Qty (M-2) / Sold Qty (M-1) / Sold Qty (CM - MTD) / Sold Qty (P90D) / Shop Stock Qty (CM)`（本模式嚴格欄，缺任一即停止）；`Shop Stock Qty (M-2)`／`(M-1)` 為選填（M-2 缺欄但有 `Shop Stock Qty (LLM)` 時以 LLM 代理；M-1 缺欄但有 `Shop Stock Qty (LM)` 時以 LM 代理；兩期欄皆缺時該期還原略過；均列 warning）；D001 PO／Shop PO／在途欄缺欄時計 0 並列 warning；負銷售按 0、負庫存或非數值庫存按 0（列 warning，不拒絕）
-9. **輸出 6 工作表** = 說明（首頁導讀：本次參數＋核心邏輯＋工作表導讀＋實用提示；開啟 Excel 時預設顯示本頁）/ Forecast 主表（SKU 級：識別／三期銷售＋月化／爆升分類／三情境＋MTD 調整月化＋趨勢增速＋採用月預估／位置分項與合計／目標覆蓋量／缺口／上限空間／建議訂量（醒目底色）／建議訂貨對象（D001 PO／Shop PO）／SKU 狀態／風險店數；按 Buyer／Brand／SKU 排序）/ 店舖覆蓋 / 按 Buyer 彙總（建議訂量合計分 D001 PO／Shop PO 兩欄）/ RAW（重排欄序，不顯示 Item_Shop 與 Value 金額欄；含還原值欄、逐列訊號欄與 FC 缺貨還原列旗）/ Forecast 摘要（指標卡 8 項＋按 Buyer 表）
-     """),
-
     ("📅 Safety Stock 月度變化分析",
      """
 - 追蹤店舖每月 Safety Stock 原始值變化對生意的影響；主鍵為 Site Code × SKU × YEAR-MONTH，相容多店舖檔案
@@ -716,7 +694,6 @@ st.markdown("""
         <li>✅ <b>ND SKU with Stock Review(轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／RP Type／Sold Qty (P90D)／Shop Stock Qty (CM)；RP Type 缺失即停止；Item_Shop 缺欄時 Shop Name 留空並列 warning)</span></li>
         <li>✅ <b>強制清貨（全 SKU） (轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／Sold Qty (P90D)／Shop Stock Qty (CM)／RP Type／Adj. Safety Stock；OM 選填)</span></li>
         <li>✅ <b>ND 清貨轉貨(同 OM) (轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／RP Type／Sold Qty (P90D)／Shop Stock Qty (CM)／Adj. Safety Stock 或 Safety Stock (現時)；RP Type 或 Safety 缺失即停止；OM 為選填，缺欄時全部店舖視為同一組並列 warning)</span></li>
-        <li>✅ <b>Forecast Review</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／Sold Qty (M-2)／Sold Qty (M-1)／Sold Qty (CM - MTD)／Sold Qty (P90D)／Shop Stock Qty (CM))</span></li>
         <li>✅ <b>Safety Stock 月度變化分析</b> <span style="color:#0369a1;font-size:0.84em">(MONTH／YEAR（尾部欄位，恒為必要）／Site Code／Adj. Safety Stock／RP Type／Sold Qty (CM - MTD)／Net Sales (CM - MTD)／Shop Stock Qty (CM))</span></li>
         <li>✅ <b>店舖精簡SKU模式</b> <span style="color:#0369a1;font-size:0.84em">(Sold Qty (P90D)／Shop Stock Qty (LLM)、(LM) 或 (CM) 至少一個；三者同時缺失才停止；金額口徑須 Net Sales (M-2)／(M-1)／(CM - MTD)，缺欄時只出件數判定並列 warning；Top 比例可選 70%／80%)</span></li>
         <li>✅ <b>店舖精簡SKU模式(指定店舖)</b> <span style="color:#0369a1;font-size:0.84em">(同上＋Site Code；Top 比例可選 70%／80%；金額口徑須 Net Sales (M-2)／(M-1)／(CM - MTD)，缺欄時只出件數兩欄並列 warning；Shop Nature 缺失時 Nature 判定欄留空，不停止；Top N% 分組可選 MCH2（預設）／MC／Adj. SST，所選欄缺失時按 MCH2 → MC → Adj. SST 退回（再缺則單一分組）並列 warning)</span></li>
@@ -729,7 +706,7 @@ st.markdown("""
         <li>📌 <span class="col-badge">Shop Nature</span> <span style="color:#d97706;font-size:0.84em">(店舖性質)</span></li>
     </ul>
     <p style="color: #475569; font-size: 0.88rem; margin-top: 0.8rem; margin-bottom: 0;">Safety Stock x NetStock Review 另建議包含 <span class="col-badge">RP Type</span>（RF＝可補貨／ND＝不可補貨）——ND 列不作調貨需求方；缺失時全部列按 RF 處理並退回 Shop Nature 維度（列 warning，不停止）。</p>
-    <p style="color: #475569; font-size: 0.88rem; margin-top: 0.8rem; margin-bottom: 0;">📌 選用欄位（<b>2026-10-26</b> 起來源報表新增，舊月份檔案沒有）：<span class="col-badge">D001 Stock Qty (LLM)</span>／<span class="col-badge">Shop Stock Qty (LLM)</span>／<span class="col-badge">Shop Stock Value (LLM)</span>——M-2（上上月）庫存，語意對照 LLM＝上上月、LM＝上月、CM＝當月。全部模式皆不檢核、不要求：存在時完整保留於 RAW 明細，缺失時行為不變（沿用 LM／CM 準則）。P90D 0 Sales 相關模式已將 LLM 納入 90 日有貨準則（欄存在時須大於 0，M-2 無貨者排除）；Forecast Review 缺 M-2 庫存欄時以 LLM 代理缺貨還原；店舖精簡SKU模式的存貨判定擴為 LLM／LM／CM 任一大於 0。</p>
+    <p style="color: #475569; font-size: 0.88rem; margin-top: 0.8rem; margin-bottom: 0;">📌 選用欄位（<b>2026-10-26</b> 起來源報表新增，舊月份檔案沒有）：<span class="col-badge">D001 Stock Qty (LLM)</span>／<span class="col-badge">Shop Stock Qty (LLM)</span>／<span class="col-badge">Shop Stock Value (LLM)</span>——M-2（上上月）庫存，語意對照 LLM＝上上月、LM＝上月、CM＝當月。全部模式皆不檢核、不要求：存在時完整保留於 RAW 明細，缺失時行為不變（沿用 LM／CM 準則）。P90D 0 Sales 相關模式已將 LLM 納入 90 日有貨準則（欄存在時須大於 0，M-2 無貨者排除）；店舖精簡SKU模式的存貨判定擴為 LLM／LM／CM 任一大於 0。</p>
 </div>
 """, unsafe_allow_html=True)
 

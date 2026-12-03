@@ -59,11 +59,6 @@ SPECS = {
         "seeds": ["transform_hybrid", "generate_excel_hybrid"],
         "transform": "transform_hybrid", "generate_excel": "generate_excel_hybrid",
     },
-    "forecast": {
-        "module": "forecast", "label": "Forecast Review",
-        "seeds": ["transform_forecast", "generate_excel_forecast"],
-        "transform": "transform_forecast", "generate_excel": "generate_excel_forecast",
-    },
 }
 
 # 共用核心已抽出（modes/common／issues／framework），此處不再保留任何前綴；
