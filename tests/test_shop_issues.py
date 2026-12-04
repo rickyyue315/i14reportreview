@@ -361,3 +361,81 @@ def test_hybrid_excel_contains_shop_issue_sheet():
         "Safety 設定建議 (全列)",
         "簡易調貨明細 (不限OM)", "簡易調貨明細 (同OM)",
     ]
+
+
+def test_combined_excel_reason_and_color_layout():
+    """Safety Stock Review Excel：變更原因出現在店舖問題 SKU、內部欄不外洩至 RAW、且增／減 Safety 有對應綠／紅配色。"""
+    df = pd.DataFrame([
+        # 增加 Safety（現有 2 → 建議高於 2）
+        _cb_row(**{"SKU": "101", "Site Code": "HB01", "Shop Stock Status": "Normal", "RP Type": "RF",
+                   "Shop Monthly Sold Qty (P90D)": 60.0, "Sold Qty (P90D)": 180.0,
+                   "Sold Qty (CM - MTD)": 30.0, "Adj. Safety Stock": 2}),
+        # 減少 Safety（現有 50 → 建議低於 50）
+        _cb_row(**{"SKU": "102", "Site Code": "HB02", "Shop Stock Status": "Overstock", "RP Type": "RF",
+                   "Shop Monthly Sold Qty (P90D)": 15.0, "Sold Qty (P90D)": 45.0,
+                   "Sold Qty (CM - MTD)": 7.0, "Adj. Safety Stock": 50}),
+        # ND 退場（已是 ND 且現有 Safety 0）
+        _cb_row(**{"SKU": "103", "Site Code": "HB03", "Shop Stock Status": "Normal", "RP Type": "ND",
+                   "Shop Monthly Sold Qty (P90D)": 0.0, "Sold Qty (P90D)": 0.0,
+                   "Sold Qty (CM - MTD)": 0.0, "Adj. Safety Stock": 0}),
+    ])
+    s, r, c, _ = transform_combined(
+        df, rates_overstock=CB_RATES_O, rates_oos=CB_RATES_P,
+        mtd_days=15, month_total_days=30, safety_mode="allow_both",
+    )
+    buf = generate_excel_combined(s, r, c)
+    wb = load_workbook(buf)
+
+    # 內部欄 _safety_reason 不得寫入 RAW
+    raw_headers = [cell.value for cell in next(wb["RAW"].iter_rows(min_row=1, max_row=1))]
+    assert "_safety_reason" not in raw_headers
+
+    # 店舖問題 SKU：圖例、變更原因、綠/紅/黃標示、欄寬與縮放
+    ws_issue = wb["店舖問題 SKU"]
+    assert "綠底＝增加 Safety" in str(ws_issue.cell(row=2, column=1).value)
+    assert ws_issue.freeze_panes == "A4"
+    assert ws_issue.sheet_view.zoomScale == 85
+    issue_headers = [ws_issue.cell(row=3, column=col).value for col in range(1, ws_issue.max_column + 1)]
+    type_col = issue_headers.index("問題類型") + 1
+    desc_col = issue_headers.index("問題說明") + 1
+    chg_col = issue_headers.index("Safety Qty Change") + 1
+
+    seen_types = {}
+    for row_idx in range(4, ws_issue.max_row + 1):
+        itype = ws_issue.cell(row=row_idx, column=type_col).value
+        desc_val = str(ws_issue.cell(row=row_idx, column=desc_col).value or "")
+        type_color = ws_issue.cell(row=row_idx, column=type_col).fill.start_color.rgb
+        chg_color = ws_issue.cell(row=row_idx, column=chg_col).fill.start_color.rgb
+        seen_types[itype] = (type_color, chg_color, desc_val)
+        assert (ws_issue.row_dimensions[row_idx].height or 0) >= 20.0
+
+    assert "Safety 設定不足" in seen_types
+    assert seen_types["Safety 設定不足"][0].endswith("C6EFCE")
+    assert seen_types["Safety 設定不足"][1].endswith("C6EFCE")
+    assert "變更原因：" in seen_types["Safety 設定不足"][2]
+
+    assert "Safety 設定過高" in seen_types
+    assert seen_types["Safety 設定過高"][0].endswith("FFC7CE")
+    assert seen_types["Safety 設定過高"][1].endswith("FFC7CE")
+    assert "變更原因：" in seen_types["Safety 設定過高"][2]
+
+    assert "ND 退場" in seen_types
+    assert seen_types["ND 退場"][0].endswith("FFF2CC")
+
+    # Shop Stock Status / By Shop / SUMMARY 皆設 85% 縮放與增／減表頭配色
+    ws_status = wb["Shop Stock Status"]
+    assert ws_status.freeze_panes == "E2"
+    assert ws_status.sheet_view.zoomScale == 85
+    status_headers = [ws_status.cell(row=1, column=col).value for col in range(1, ws_status.max_column + 1)]
+    assert ws_status.cell(row=1, column=status_headers.index("增加Safety Qty的店舖數量") + 1).fill.start_color.rgb.endswith("C6EFCE")
+    assert ws_status.cell(row=1, column=status_headers.index("減少Safety Qty的店舖數量") + 1).fill.start_color.rgb.endswith("FFC7CE")
+
+    ws_shop = wb["By Shop"]
+    assert ws_shop.freeze_panes == "D2"
+    assert ws_shop.sheet_view.zoomScale == 85
+    shop_headers = [ws_shop.cell(row=1, column=col).value for col in range(1, ws_shop.max_column + 1)]
+    assert ws_shop.cell(row=1, column=shop_headers.index("需增加Safety_SKU數量") + 1).fill.start_color.rgb.endswith("C6EFCE")
+    assert ws_shop.cell(row=1, column=shop_headers.index("需減少Safety_SKU數量") + 1).fill.start_color.rgb.endswith("FFC7CE")
+
+    ws_sum = wb["SUMMARY"]
+    assert ws_sum.sheet_view.zoomScale == 85

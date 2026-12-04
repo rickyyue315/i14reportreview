@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """店舖問題 SKU 共用（Stock Checking／Safety Review／Hybrid 共用）：由 transformer.py 拆分而來的共用核心。
 transformer 以墊片 re-export，舊有 import 路徑不變。
 """
@@ -432,10 +432,12 @@ def _build_combined_shop_issues(raw: pd.DataFrame) -> pd.DataFrame:
         work.get("_safety_floor_units", _safe_default_series(3, work.index)), errors="coerce"
     ).fillna(3)
     status_w = work.get("Shop Stock Status", _safe_default_series("", work.index)).fillna("").astype(str).str.strip()
+    reason_w = work.get("_safety_reason", _safe_default_series("", work.index)).fillna("").astype(str).str.strip()
 
     issue, desc, advice, sev = [], [], [], []
     for i in range(len(work)):
         delta = float(chg_w.iloc[i])
+        reason_txt = f"。變更原因：{reason_w.iloc[i]}" if reason_w.iloc[i] else ""
         rec_txt = nd_w.iloc[i]
         adj_txt = f"{float(adj_w.iloc[i]):g}" if pd.notna(adj_w.iloc[i]) else "未能確認"
         rec_val_txt = f"{float(rec_w.iloc[i]):g}" if pd.notna(rec_w.iloc[i]) else "未能確認"
@@ -445,7 +447,7 @@ def _build_combined_shop_issues(raw: pd.DataFrame) -> pd.DataFrame:
         status_suffix = f"，狀態為{status_txt}" if status_txt else ""
         if delta > 0:
             issue.append("Safety 設定不足")
-            desc.append(f"現時 Safety {adj_txt} 件低於建議 {rec_val_txt} 件（需增加 {delta:g} 件）{status_suffix}")
+            desc.append(f"現時 Safety {adj_txt} 件低於建議 {rec_val_txt} 件（需增加 {delta:g} 件）{status_suffix}{reason_txt}")
             advice.append(
                 f"建議將 Safety 由 {adj_txt} 件調整為 {rec_val_txt} 件（{_safety_delta_text(delta)}{td_clause}），"
                 f"請按建議值補足安全庫存{floor_note}"
@@ -453,7 +455,7 @@ def _build_combined_shop_issues(raw: pd.DataFrame) -> pd.DataFrame:
             sev.append(_SHOP_ISSUE_SEVERITY["Safety 設定不足"])
         elif delta < 0:
             issue.append("Safety 設定過高")
-            desc.append(f"現時 Safety {adj_txt} 件高於建議 {rec_val_txt} 件（可減少 {abs(delta):g} 件）{status_suffix}")
+            desc.append(f"現時 Safety {adj_txt} 件高於建議 {rec_val_txt} 件（可減少 {abs(delta):g} 件）{status_suffix}{reason_txt}")
             advice.append(
                 f"建議將 Safety 由 {adj_txt} 件調整為 {rec_val_txt} 件（{_safety_delta_text(delta)}{td_clause}），"
                 f"請按建議值調低安全庫存{floor_note}"
@@ -627,18 +629,75 @@ def _build_hybrid_shop_issues(raw: pd.DataFrame, ref_date=None) -> pd.DataFrame:
 
 
 
+def _fit_shop_issue_row_heights(ws, start_row: int, col_widths: dict[int, float], wrap_cols: set[int], line_pt: float = 15.0):
+    """依換行欄的顯示寬度自動調整列高，確保「問題說明（含變更原因）」與「建議方法」完整顯示。"""
+    if not wrap_cols:
+        return
+    for r in range(start_row, ws.max_row + 1):
+        max_lines = 1
+        for c in wrap_cols:
+            val = ws.cell(row=r, column=c).value
+            if val is None or val == "":
+                continue
+            width = max(col_widths.get(c, 16.0) - 2.0, 8.0)
+            lines = 0
+            for seg in str(val).split("\n"):
+                disp = sum(1.9 if ord(ch) > 0x2E80 else 1.0 for ch in seg)
+                lines += max(1, int(np.ceil(disp / width)))
+            if lines > max_lines:
+                max_lines = lines
+        ws.row_dimensions[r].height = max(20.0, max_lines * line_pt + 6.0)
+
+
 def _write_shop_issue_sheet(ws, issue_df, *, title, progress_callback=None, progress_start=0.0, progress_end=0.0):
-    """店舖問題 SKU 工作表：店舖×SKU 逐列（僅含需行動列），問題類型置中、說明／建議靠左換行。"""
-    thin_border = Border(
-        left=Side(style="thin"), right=Side(style="thin"),
-        top=Side(style="thin"), bottom=Side(style="thin"),
-    )
+    """店舖問題 SKU 工作表：店舖×SKU 逐列（僅含需行動列），問題類型置中、說明／建議靠左換行。
+
+    視覺配色對齊「店舖精簡SKU模式」：
+    - 綠底深綠字：增加 Safety（Safety 設定不足／正數調整）
+    - 紅底深紅字：減少 Safety（Safety 設定過高／負數調整）
+    - 黃底深棕字：ND 退場
+    - 另設適當欄寬、自動換行列高、淺灰格線與 85% 檢視縮放，方便直接閱讀變更原因。
+    """
+    grid_side = Side(style="thin", color="BFBFBF")
+    thin_border = Border(left=grid_side, right=grid_side, top=grid_side, bottom=grid_side)
     header_fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")
     header_font = Font(bold=True, color="FFFFFF", size=11)
-    band_fill = PatternFill(start_color="F2F2F2", end_color="F2F2F2", fill_type="solid")
+    band_fill = PatternFill(start_color="F7F9FC", end_color="F7F9FC", fill_type="solid")
+    # 增加＝綠、減少＝紅、ND 退場＝黃（對齊店舖精簡SKU顏色語言）
+    inc_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
+    inc_font = Font(bold=True, color="006100", size=11)
+    dec_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+    dec_font = Font(bold=True, color="9C0006", size=11)
+    nd_fill = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
+    nd_font = Font(bold=True, color="7F6000", size=11)
+    # 調貨問題類型（Stock Checking / Hybrid 共用）
+    gap_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+    gap_font = Font(bold=True, color="9C0006", size=11)
+    in_fill = PatternFill(start_color="DDEBF7", end_color="DDEBF7", fill_type="solid")
+    in_font = Font(bold=True, color="1F4E78", size=11)
+    out_fill = PatternFill(start_color="E2EFDA", end_color="E2EFDA", fill_type="solid")
+    out_font = Font(bold=True, color="375623", size=11)
+    rec_header_fill = PatternFill(start_color="D9E2F3", end_color="D9E2F3", fill_type="solid")
+    rec_header_font = Font(bold=True, color="1F3864", size=11)
+
+    _issue_styles = {
+        "Safety 設定不足": (inc_fill, inc_font),
+        "Safety 設定過高": (dec_fill, dec_font),
+        "ND 退場": (nd_fill, nd_font),
+        "調入缺口（來源不足）": (gap_fill, gap_font),
+        "需要調入": (in_fill, in_font),
+        "可轉出供應": (out_fill, out_font),
+    }
+
     center = Alignment(horizontal="center", vertical="center", wrap_text=True)
     left_wrap = Alignment(horizontal="left", vertical="center", wrap_text=True)
     _text_keys = ["Brand", "SKU Desc", "Buyer", "問題說明", "建議方法", "調貨來源 (Site Code)"]
+    _delta_cols = {"Safety Qty Change", "Safety 建議調整量"}
+    _rec_cols = {"Recommend Safety Stock", "建議 Safety 設定值"}
+    _safety_highlight_headers = {
+        "Adj. Safety Stock", "Recommend Safety Stock", "Safety Qty Change",
+        "建議 Safety 設定值", "Safety 建議調整量",
+    }
 
     if issue_df is None or issue_df.empty:
         ws.cell(row=1, column=1, value=title).font = Font(bold=True, size=12, color="1E40AF")
@@ -648,32 +707,102 @@ def _write_shop_issue_sheet(ws, issue_df, *, title, progress_callback=None, prog
     headers = list(issue_df.columns)
     header_labels = [_display_safety_header(h) for h in headers]
     ws.cell(row=1, column=1, value=title).font = Font(bold=True, size=12, color="1E40AF")
-    for col_idx, h in enumerate(header_labels, 1):
-        cell = ws.cell(row=3, column=col_idx, value=h)
-        cell.font = header_font
-        cell.fill = header_fill
+    ws.row_dimensions[1].height = 22
+    has_safety_cols = bool(_delta_cols & set(headers))
+    if has_safety_cols:
+        legend = ws.cell(
+            row=2, column=1,
+            value="圖例：綠底＝增加 Safety（設定不足）｜紅底＝減少 Safety（設定過高）｜黃底＝ND 退場",
+        )
+        legend.font = Font(size=9.5, italic=True, color="4B5563")
+        ws.row_dimensions[2].height = 18
+    for col_idx, (raw_h, disp_h) in enumerate(zip(headers, header_labels), 1):
+        cell = ws.cell(row=3, column=col_idx, value=disp_h)
+        if raw_h in _safety_highlight_headers:
+            cell.font = rec_header_font
+            cell.fill = rec_header_fill
+        else:
+            cell.font = header_font
+            cell.fill = header_fill
         cell.alignment = center
         cell.border = thin_border
-    ws.row_dimensions[3].height = 30
+    ws.row_dimensions[3].height = 32
     total = len(issue_df)
     # P0：itertuples＋set 查詢取代 iterrows＋list 查詢；值與格式語意不變
     _text_set = set(_text_keys)
+    _issue_col_idx = headers.index("問題類型") if "問題類型" in headers else None
     for r_idx, _vals in enumerate(_iter_header_rows(issue_df, headers)):
         excel_row = r_idx + 4
         is_band = (r_idx % 2 == 1)
+        row_issue_type = str(_vals[_issue_col_idx]).strip() if _issue_col_idx is not None and pd.notna(_vals[_issue_col_idx]) else ""
         for col_idx, h in enumerate(headers, 1):
             val = _vals[col_idx - 1]
             cell = ws.cell(row=excel_row, column=col_idx, value=None if pd.isna(val) else val)
             cell.border = thin_border
             cell.alignment = left_wrap if h in _text_set else center
-            if isinstance(val, (int, float)) and not isinstance(val, bool) and h not in _text_set:
-                cell.number_format = "#,##0"
+            is_num = isinstance(val, (int, float)) and not isinstance(val, bool)
+            if is_num and h not in _text_set:
+                cell.number_format = "+#,##0;-#,##0;0" if h in _delta_cols else "#,##0"
             if is_band:
                 cell.fill = band_fill
+            if h == "問題類型" and row_issue_type in _issue_styles:
+                c_fill, c_font = _issue_styles[row_issue_type]
+                cell.fill = c_fill
+                cell.font = c_font
+            elif h in _delta_cols and is_num:
+                if val > 0:
+                    cell.fill = inc_fill
+                    cell.font = inc_font
+                elif val < 0:
+                    cell.fill = dec_fill
+                    cell.font = dec_font
+            elif h in _rec_cols and is_num:
+                if row_issue_type == "Safety 設定不足":
+                    cell.fill = inc_fill
+                    cell.font = inc_font
+                elif row_issue_type == "Safety 設定過高":
+                    cell.fill = dec_fill
+                    cell.font = dec_font
+                elif row_issue_type == "ND 退場":
+                    cell.fill = nd_fill
+                    cell.font = nd_font
         if progress_callback and (r_idx % 200 == 0 or r_idx == total - 1):
             p = progress_start + (progress_end - progress_start) * ((r_idx + 1) / max(total, 1))
             progress_callback(p, f"寫入店舖問題 SKU ({r_idx+1}/{total})...")
+
+    # 設定合適欄寬（避免「問題說明／變更原因」與「建議方法」被預設欄寬截斷）
+    _preferred_widths = {
+        "Site Code": 11.0,
+        "Shop Name": 20.0,
+        "OM": 14.0,
+        "Shop Nature": 14.0,
+        "Brand": 16.0,
+        "SKU": 13.0,
+        "SKU Desc": 34.0,
+        "Buyer": 16.0,
+        "問題類型": 18.0,
+        "問題說明": 54.0,
+        "建議方法": 44.0,
+        "調貨來源 (Site Code)": 24.0,
+        "Recommendation of new Safety Qty / ND": 22.0,
+        "銷量帶": 11.0,
+        "銷量存貨分類": 14.0,
+    }
+    col_widths: dict[int, float] = {}
+    wrap_cols: set[int] = set()
+    for col_idx, (raw_h, disp_h) in enumerate(zip(headers, header_labels), 1):
+        w = _preferred_widths.get(raw_h)
+        if w is None:
+            disp_len = sum(1.9 if ord(ch) > 0x2E80 else 1.0 for ch in str(disp_h))
+            w = max(13.0, min(disp_len + 4.0, 22.0))
+        ws.column_dimensions[get_column_letter(col_idx)].width = w
+        col_widths[col_idx] = w
+        if raw_h in _text_set:
+            wrap_cols.add(col_idx)
+    _fit_shop_issue_row_heights(ws, 4, col_widths, wrap_cols)
+
     ws.freeze_panes = "A4"
+    ws.sheet_view.zoomScale = 85
     ws.auto_filter.ref = f"A3:{get_column_letter(len(headers))}{3 + total}"
     _auto_width(ws)
 

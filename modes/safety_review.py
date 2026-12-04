@@ -1212,6 +1212,64 @@ def _add_combined_recommendation_columns(
                 df[_SSR_TARGET_NOTE_COLUMN] = _note_col
             df.attrs["ssr_target_info"] = _target_info
 
+    # ── 變更原因（供店舖問題 SKU 問題說明）：逐列寫明建議值如何得出 ──
+    # 純顯示文字，不參與任何計算；只讀取上方已算好的 X／Y／Z／周轉所需量等中間值。
+    _proj_arr = np.asarray(projected.values, dtype=float) if hasattr(projected, "values") else np.zeros(_n_rows)
+    _sold_days_arr = np.asarray(_sold_days, dtype=float)
+    _reasons = np.full(_n_rows, "", dtype=object)
+    _rec_arr = np.asarray(recommend_safety).astype(int)
+    _delta_arr = np.asarray(delta).astype(int)
+    _is_nd_arr = is_nd.to_numpy(dtype=bool)
+    _p90_0_arr = is_p90d_0_override.to_numpy(dtype=bool) if hasattr(is_p90d_0_override, "to_numpy") else np.asarray(is_p90d_0_override, dtype=bool)
+    _floor_pre_arr = np.asarray(
+        combined_pre if safety_mode != "increase_only" else np.maximum(z_values, combined_pre), dtype=float
+    )
+    _tmask = _target_mask if _target_mask is not None else np.zeros(_n_rows, dtype=bool)
+
+    def _turn_text(i):
+        return (
+            f"P90D 銷量 {_sold_p90d[i]:g} 件 ÷ {_sold_days_arr[i]:g} 日 × {int(_days_arr[i])} 日周轉"
+            f"{' × 動能 ' + format(_momentum[i], '.2f') if demand_momentum else ''}"
+            f" = 約 {_turn_preclip[i]:g} 件"
+        )
+
+    for i in np.flatnonzero(_delta_arr != 0):
+        if _tmask[i]:
+            _reasons[i] = "公司指定總量分配（Target Safety），建議值按指定量分配，不受公式上下限約束"
+            continue
+        if _p90_0_arr[i] and safety_mode != "increase_only":
+            _reasons[i] = "過去 90 日零銷售（Overstock P90D 0 Sales），無銷量支持保留 Safety，建議歸零"
+            continue
+        if _is_nd_arr[i] and safety_mode != "increase_only":
+            _reasons[i] = "RP Type 為 ND（不執行自動補貨），Safety 應為 0"
+            continue
+        _parts = []
+        _rate_txt = (
+            f"月銷倍率法：上限 X={x_values[i]}（月均 {_monthly_adj[i]:g} × {os_rate_arr[i]:.0%}），"
+            f"底線 Y={y_values[i]}（預估月銷 {_proj_arr[i]:g} × {oos_rate_arr[i]:.0%}），現時 Z={z_values[i]}"
+        )
+        if safety_basis == _SSR_SAFETY_BASIS_TURNDAY:
+            _parts.append(f"周轉天數法：{_turn_text(i)}")
+        elif safety_basis == _SSR_SAFETY_BASIS_SERVICE:
+            _parts.append(
+                f"服務水平法：平均需求 {_sold_p90d_adj[i] / _sold_days_arr[i] * _days_arr[i]:.1f} 件"
+                f" + z {_service_z:g} × 需求波動 {_sigma_lt[i]:.1f} = 約 {_svc_raw[i]:.1f} 件"
+            )
+        elif safety_basis == _SSR_SAFETY_BASIS_ENVELOPE:
+            _parts.append(
+                f"雙基準取較高值：{_rate_txt}；周轉天數法 {_turn_values[i]} 件（{_turn_text(i)}）"
+            )
+        else:
+            _parts.append(_rate_txt)
+            if _delta_arr[i] > 0 and z_values[i] <= x_values[i]:
+                _parts.append("現時 Safety 低於缺貨底線 Y，故提升至 Y")
+            elif _delta_arr[i] < 0 and z_values[i] > x_values[i]:
+                _parts.append("現時 Safety 高於庫存上限 X，故下調至 X（不低於 Y）")
+        if _floor_pre_arr[i] < _floor_arr[i] <= _rec_arr[i]:
+            _parts.append(f"按公式僅約 {_floor_pre_arr[i]:g} 件，但套用最低 {int(_floor_arr[i])} 件保底")
+        _reasons[i] = "；".join(_parts)
+    df["_safety_reason"] = _reasons
+
     # 保底影響偵測（供店舖問題 SKU 建議方法加註）：最終建議值停在該列的保底件數
     # （預設 3 件；開啟分級保底時為該銷量帶的件數），且未套保底時的本來建議值低於保底
     # → 建議值由保底決定。「只可增加」模式的最終值 = max(現有設定, 未保底建議值)，
@@ -1728,6 +1786,21 @@ def _write_issue_pivot_block(ws, start_row, title, table, by, thin_border):
     subtotal_fill = PatternFill(start_color="FFFF99", end_color="FFFF99", fill_type="solid")
     total_col_fill = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
     section_fill = PatternFill(start_color="D9E2F3", end_color="D9E2F3", fill_type="solid")
+    # 問題類型表頭配色（對齊店舖問題 SKU 與精簡 SKU：綠＝增加、紅＝減少、黃＝ND 退場）
+    _group_header_styles = {
+        "Safety 設定不足": (
+            PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid"),
+            Font(bold=True, size=11, color="006100"),
+        ),
+        "Safety 設定過高": (
+            PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid"),
+            Font(bold=True, size=11, color="9C0006"),
+        ),
+        "ND 退場": (
+            PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid"),
+            Font(bold=True, size=11, color="7F6000"),
+        ),
+    }
     bold_font = Font(bold=True, size=11)
     base_font = Font(size=11)
     header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
@@ -1763,17 +1836,22 @@ def _write_issue_pivot_block(ws, start_row, title, table, by, thin_border):
             ws.cell(row=r_head, column=i, value=name).alignment = header_align
     for gi, t in enumerate(groups):
         c0 = n_label + 1 + 2 * gi
+        _g_style = _group_header_styles.get(t)
         for c in (c0, c0 + 1):
             cell = ws.cell(row=r_group, column=c)
             cell.alignment = group_align
             if t == _SSR_PIVOT_TOTAL:
                 cell.fill = total_col_fill
+            elif _g_style is not None:
+                cell.fill, cell.font = _g_style
         ws.cell(row=r_group, column=c0, value=t)
         for off, m in enumerate((_SSR_ISSUE_COUNT, _SSR_ISSUE_SUM)):
             cell = ws.cell(row=r_head, column=c0 + off, value=m)
             cell.alignment = header_align
             if t == _SSR_PIVOT_TOTAL:
                 cell.fill = total_col_fill
+            elif _g_style is not None:
+                cell.fill, cell.font = _g_style
     ws.row_dimensions[r_group].height = 20
     ws.row_dimensions[r_head].height = 24
 
@@ -2022,6 +2100,12 @@ def _write_summary_sheet(
     bold_font = Font(bold=True, size=11)
     section_fill = PatternFill(start_color="D9E2F3", end_color="D9E2F3", fill_type="solid")
     total_fill = PatternFill(start_color="F2F2F2", end_color="F2F2F2", fill_type="solid")
+    inc_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
+    inc_font = Font(bold=True, color="006100", size=11)
+    dec_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+    dec_font = Font(bold=True, color="9C0006", size=11)
+    nd_fill = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
+    nd_font = Font(bold=True, color="7F6000", size=11)
 
     ws.merge_cells("A1:E1")
     title_cell = ws.cell(row=1, column=1, value="Safety Stock Review SUMMARY（分類統計）")
@@ -2040,26 +2124,55 @@ def _write_summary_sheet(
         header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
         for col_idx, h in enumerate(cols, 1):
             cell = ws.cell(row=header_row, column=col_idx, value=h)
-            cell.font = header_font
-            cell.fill = header_fill
+            h_txt = str(h)
+            if "增加" in h_txt or "設定不足" in h_txt:
+                cell.fill = inc_fill
+                cell.font = inc_font
+            elif "減少" in h_txt or "設定過高" in h_txt:
+                cell.fill = dec_fill
+                cell.font = dec_font
+            elif "ND 退場" in h_txt:
+                cell.fill = nd_fill
+                cell.font = nd_font
+            else:
+                cell.font = header_font
+                cell.fill = header_fill
             cell.alignment = header_align
             cell.border = thin_border
+        ws.row_dimensions[header_row].height = 28
 
         # P0：共用對齊物件，避免逐格新建 Alignment；值與格式語意不變
         center_align = Alignment(horizontal="center", vertical="center")
         left_align = Alignment(horizontal="left", vertical="center")
         left_wrap = Alignment(horizontal="left", vertical="center", wrap_text=True)
         for r, row_data in enumerate(block.itertuples(index=False), header_row + 1):
-            is_total = row_data[0] == "總計"
+            row_label = str(row_data[0]).strip() if len(row_data) else ""
+            is_total = row_label == "總計"
             for col_idx, v in enumerate(row_data, 1):
                 cell = ws.cell(row=r, column=col_idx, value=v)
                 cell.border = thin_border
                 if is_total:
                     cell.font = bold_font
                     cell.fill = total_fill
-                if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    cell.number_format = "#,##0"
+                elif col_idx == 1 and row_label == "增加":
+                    cell.fill = inc_fill
+                    cell.font = inc_font
+                elif col_idx == 1 and row_label == "減少":
+                    cell.fill = dec_fill
+                    cell.font = dec_font
+                is_num = isinstance(v, (int, float)) and not isinstance(v, bool)
+                col_h = str(cols[col_idx - 1])
+                if is_num:
+                    is_delta_col = ("調整" in col_h or "Change" in col_h) and "行數" not in col_h and "SKU" not in col_h
+                    cell.number_format = "+#,##0;-#,##0;0" if is_delta_col else "#,##0"
                     cell.alignment = center_align
+                    if is_delta_col and not is_total:
+                        if v > 0:
+                            cell.fill = inc_fill
+                            cell.font = inc_font
+                        elif v < 0:
+                            cell.fill = dec_fill
+                            cell.font = dec_font
                 elif col_idx == 1:
                     cell.alignment = left_align
                 else:
@@ -2111,6 +2224,7 @@ def _write_summary_sheet(
         if dim.width and dim.width > cap:
             dim.width = cap
     _ssr_fit_wrapped_rows(ws)
+    ws.sheet_view.zoomScale = 85
 
 
 def _ssr_fit_wrapped_rows(ws, line_pt=15.0):
@@ -2194,37 +2308,81 @@ def generate_excel_combined(
 
     # ── Sheet 2: Shop Stock Status ──
     ws_summary = wb.create_sheet(title="Shop Stock Status")
+    inc_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
+    inc_soft_fill = PatternFill(start_color="E2EFDA", end_color="E2EFDA", fill_type="solid")
+    inc_font = Font(bold=True, color="006100", size=11)
+    dec_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+    dec_soft_fill = PatternFill(start_color="FBE2E5", end_color="FBE2E5", fill_type="solid")
+    dec_font = Font(bold=True, color="9C0006", size=11)
+    total_fill = PatternFill(start_color="F2F2F2", end_color="F2F2F2", fill_type="solid")
+    band_fill = PatternFill(start_color="F7F9FC", end_color="F7F9FC", fill_type="solid")
+    total_border = Border(
+        left=Side(style="thin", color="BFBFBF"), right=Side(style="thin", color="BFBFBF"),
+        top=Side(style="medium", color="808080"), bottom=Side(style="thin", color="BFBFBF"),
+    )
 
     headers = ["Buyer", "Brand", "SKU", "SKU Desc"] + categories + ["總計", "Safety Qty Change", "增加Safety Qty的店舖數量", "減少Safety Qty的店舖數量", "Safety Qty不變的店舖數量"]
     header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws_summary.row_dimensions[1].height = 30
     for col_idx, h in enumerate(headers, 1):
         cell = ws_summary.cell(row=1, column=col_idx, value=h)
-        cell.font = header_font
-        cell.fill = header_fill
+        if h == "增加Safety Qty的店舖數量":
+            cell.fill = inc_fill
+            cell.font = inc_font
+        elif h == "減少Safety Qty的店舖數量":
+            cell.fill = dec_fill
+            cell.font = dec_font
+        else:
+            cell.font = header_font
+            cell.fill = header_fill
         cell.alignment = header_align
         cell.border = thin_border
 
     total_summary = len(summary_df)
     # P0：itertuples＋共用對齊取代 iterrows＋逐格新建 Alignment；值與格式語意不變
     center_align = Alignment(horizontal="center", vertical="center")
+    left_align = Alignment(horizontal="left", vertical="center")
     for row_idx, _vals in enumerate(_iter_header_rows(summary_df, headers)):
         excel_row = 2 + row_idx
         is_total = _vals[0] == "總計"
+        is_band = (row_idx % 2 == 1) and not is_total
         for col_idx, h in enumerate(headers, 1):
             val = _vals[col_idx - 1]
             if pd.isna(val):
                 val = None
             cell = ws_summary.cell(row=excel_row, column=col_idx, value=val)
-            cell.border = thin_border
-            cell.alignment = center_align
+            cell.border = total_border if is_total else thin_border
+            cell.alignment = left_align if h == "SKU Desc" else center_align
             if is_total:
                 cell.font = bold_font
-            if isinstance(val, (int, float)) and col_idx >= 4 and h != "SKU":
-                cell.number_format = "#,##0"
+                cell.fill = total_fill
+            elif is_band:
+                cell.fill = band_fill
+            is_num = isinstance(val, (int, float)) and not isinstance(val, bool)
+            if is_num and col_idx >= 4 and h != "SKU":
+                cell.number_format = "+#,##0;-#,##0;0" if h == "Safety Qty Change" else "#,##0"
+                if not is_total:
+                    if h == "Safety Qty Change":
+                        if val > 0:
+                            cell.fill = inc_fill
+                            cell.font = inc_font
+                        elif val < 0:
+                            cell.fill = dec_fill
+                            cell.font = dec_font
+                    elif h == "增加Safety Qty的店舖數量" and val > 0:
+                        cell.fill = inc_soft_fill
+                        cell.font = inc_font
+                    elif h == "減少Safety Qty的店舖數量" and val > 0:
+                        cell.fill = dec_soft_fill
+                        cell.font = dec_font
         if progress_callback and (row_idx % 500 == 0 or row_idx == total_summary - 1):
             progress_callback(0.4 + 0.2 * ((row_idx + 1) / max(total_summary, 1)), f"寫入摘要 ({row_idx+1}/{total_summary})...")
 
     _auto_width(ws_summary)
+    ws_summary.freeze_panes = "E2"
+    ws_summary.sheet_view.zoomScale = 85
+    if total_summary > 1:
+        ws_summary.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{total_summary}"
 
     if progress_callback:
         progress_callback(0.65, "建立 By Shop 分析工作表...")
@@ -2245,31 +2403,62 @@ def generate_excel_combined(
         "Combined_SKU總數",
     ]
 
+    ws_by_shop.row_dimensions[1].height = 30
     for col_idx, h in enumerate(by_shop_headers, 1):
         cell = ws_by_shop.cell(row=1, column=col_idx, value=h)
-        cell.font = header_font
-        cell.fill = header_fill
+        if h == "需增加Safety_SKU數量":
+            cell.fill = inc_fill
+            cell.font = inc_font
+        elif h == "需減少Safety_SKU數量":
+            cell.fill = dec_fill
+            cell.font = dec_font
+        else:
+            cell.font = header_font
+            cell.fill = header_fill
         cell.alignment = header_align
         cell.border = thin_border
 
     for row_idx, _vals in enumerate(_iter_header_rows(by_shop_df, by_shop_headers)):
         excel_row = row_idx + 2
         is_total = _vals[0] == "總計"
+        is_band = (row_idx % 2 == 1) and not is_total
         for col_idx, h in enumerate(by_shop_headers, 1):
             val = _vals[col_idx - 1]
             if pd.isna(val):
                 val = None
             cell = ws_by_shop.cell(row=excel_row, column=col_idx, value=val)
-            cell.border = thin_border
-            cell.alignment = center_align
+            cell.border = total_border if is_total else thin_border
+            cell.alignment = left_align if h == "Shop Name" else center_align
             if is_total:
                 cell.font = bold_font
-            if isinstance(val, (int, float)) and col_idx >= 4:
-                cell.number_format = "#,##0"
+                cell.fill = total_fill
+            elif is_band:
+                cell.fill = band_fill
+            is_num = isinstance(val, (int, float)) and not isinstance(val, bool)
+            if is_num and col_idx >= 4:
+                cell.number_format = "+#,##0;-#,##0;0" if h == "安全庫存調整總量" else "#,##0"
+                if not is_total:
+                    if h == "安全庫存調整總量":
+                        if val > 0:
+                            cell.fill = inc_fill
+                            cell.font = inc_font
+                        elif val < 0:
+                            cell.fill = dec_fill
+                            cell.font = dec_font
+                    elif h == "需增加Safety_SKU數量" and val > 0:
+                        cell.fill = inc_soft_fill
+                        cell.font = inc_font
+                    elif h == "需減少Safety_SKU數量" and val > 0:
+                        cell.fill = dec_soft_fill
+                        cell.font = dec_font
         if progress_callback and (row_idx % 500 == 0 or row_idx == len(by_shop_df) - 1):
             progress_callback(0.7 + 0.15 * ((row_idx + 1) / max(len(by_shop_df), 1)), f"寫入 By Shop ({row_idx+1}/{len(by_shop_df)})...")
 
     _auto_width(ws_by_shop)
+    ws_by_shop.freeze_panes = "D2"
+    ws_by_shop.sheet_view.zoomScale = 85
+    if len(by_shop_df) > 1:
+        ws_by_shop.auto_filter.ref = f"A1:{get_column_letter(len(by_shop_headers))}{len(by_shop_df)}"
 
     if progress_callback:
         progress_callback(0.85, "建立店舖問題 SKU 工作表...")
@@ -2519,8 +2708,8 @@ def _write_combined_guide_sheet(ws, stats, dimension):
          "「只可增加」模式不會出現「減少」（指定總量分配的列除外），且 RP Type＝ND 列不作上調"),
         ("Shop Stock Status", "採購人員×品牌之庫存異常交叉統計", "各 Buyer／品牌的分類分佈概覽"),
         ("By Shop", "各店舖層級彙總", "留意「安全庫存調整總量」與需增／需減 SKU 數較多的店舖"),
-        ("店舖問題 SKU", "每間店舖需行動列（問題＋建議方法）",
-         "店務同事可先從這一頁著手；含 Safety 需增加／減少、ND 退場建議與調入缺口跟進；建議方法附建議周轉日數"),
+        ("店舖問題 SKU", "每間店舖需行動列（問題＋變更原因＋建議方法）",
+         "店務同事可先從這一頁著手；「問題說明」逐列寫明 Safety 變更原因，並以顏色區分（綠底＝增加 Safety、紅底＝減少 Safety、黃底＝ND 退場）；建議方法附建議周轉日數"),
         ("SUMMARY", "① Safety Qty Change 分類 ／ ② ND 建議分類 ／ ③ 分類維度交叉表 ／ ④ 指定總量分配對帳 ／ ⑤ 影響範圍統計（Brand／Buyer／店舖）／ ⑥ Buyer＞Brand 樞紐分析 ／ ⑦ 店舖樞紐分析",
          "④ 只在有指定 SKU 時出現；核對「已分配」是否等於「Target 全線合計」（差額應為 0）；"
          "⑤ 一眼看出多少個 Brand／Buyer／店舖有 Safety 設定不足、設定過高或 ND 退場；"
