@@ -118,13 +118,22 @@ def pick_source_sheet(sheet_names):
     return names[0]
 
 
-def read_source_excel(raw_bytes):
+def read_source_excel(source):
     """讀取來源 Excel：優先 calamine（快 6 至 10 倍），失敗退回 openpyxl；
-    工作表按 `pick_source_sheet` 選擇（多工作表時優先 Export）。"""
+    工作表按 `pick_source_sheet` 選擇（多工作表時優先 Export）。
+
+    同時接受 bytes／bytearray／memoryview 或可 seek 的檔案物件（如 Streamlit UploadedFile）：
+    直接傳入檔案物件可免先 .read() 複製一整份原始位元組，降低讀檔峰值記憶體。"""
+    is_raw_bytes = isinstance(source, (bytes, bytearray, memoryview))
     last_error = None
     for engine in ("calamine", "openpyxl"):
         try:
-            book = pd.ExcelFile(BytesIO(raw_bytes), engine=engine)
+            if is_raw_bytes:
+                stream = BytesIO(source)
+            else:
+                source.seek(0)
+                stream = source
+            book = pd.ExcelFile(stream, engine=engine)
             try:
                 return book.parse(pick_source_sheet(book.sheet_names))
             finally:

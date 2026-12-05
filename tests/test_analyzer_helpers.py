@@ -191,3 +191,63 @@ def test_app_last_updated_hkt_falls_back_to_now(tmp_path):
     """讀不到任何 .py 時退回傳入的目前時間（HKT），確保頁尾不會留空。"""
     moment = datetime(2026, 11, 24, 10, 46, tzinfo=ZoneInfo("Asia/Hong_Kong"))
     assert app_last_updated_hkt(tmp_path, now=moment) == "2026-11-24 10:46"
+
+
+def test_read_source_excel_accepts_seekable_stream_without_closing():
+    """read_source_excel 支援直接傳入檔案物件（如 Streamlit UploadedFile），
+    無須先 .read() 複製 bytes，讀畢後保留原串流開啟且可重讀。"""
+    data = _workbook_bytes([
+        ("工作表1", [["樞紐"], [1]]),
+        ("Export", [["SKU", "Buyer"], ["S001", "Alice"]]),
+    ])
+    stream = BytesIO(data)
+    stream.seek(10)  # 刻意將游標移離起點，確認函式內部會 seek(0)
+    df = read_source_excel(stream)
+    assert list(df.columns) == ["SKU", "Buyer"]
+    assert str(df.iloc[0]["SKU"]) == "S001"
+    assert not stream.closed
+
+
+def test_optimize_input_dtypes_interns_duplicate_strings_and_preserves_values():
+    """字串駐留：重複字串共用同一 Python 物件以省記憶體，同時保留 NaN／None／數值與 dtype。"""
+    from transformer import _optimize_input_dtypes
+
+    # 以字串拼接建立不同 id 的等值字串，避免編譯期常數摺疊
+    s1 = "".join(["Tour", "ist_Shop_A"])
+    s2 = "".join(["Tour", "ist_Shop_A"])
+    assert s1 is not s2
+    df = pd.DataFrame({
+        "Shop Nature": [s1, s2, None, float("nan")],
+        "Qty": [1, 2, 3, 4],
+    })
+    out = _optimize_input_dtypes(df)
+    assert out["Shop Nature"].dtype == object
+    assert out["Shop Nature"].iloc[0] == "Tourist_Shop_A"
+    assert out["Shop Nature"].iloc[0] is out["Shop Nature"].iloc[1]
+    assert out["Shop Nature"].iloc[2] is None
+    assert pd.isna(out["Shop Nature"].iloc[3])
+    assert out["Qty"].dtype.kind == "i"
+
+
+def test_clear_module_caches_clears_safe_sku_lru_cache():
+    """_clear_module_caches 須清除 _safe_sku_cached 的 lru_cache。"""
+    from modes.common import _clear_module_caches, _safe_sku, _safe_sku_cached
+
+    _safe_sku("123456.0")
+    assert _safe_sku_cached.cache_info().currsize >= 1
+    _clear_module_caches()
+    assert _safe_sku_cached.cache_info().currsize == 0
+
+
+def test_is_low_memory_mode_env_var(monkeypatch):
+    """LOW_MEMORY_MODE 未設時為 False（不影響 Railway／Streamlit Cloud），設為 1/true 時啟用。"""
+    from modes.common import _is_low_memory_mode
+
+    monkeypatch.delenv("LOW_MEMORY_MODE", raising=False)
+    assert _is_low_memory_mode() is False
+    for truthy in ("1", "true", "YES", " on "):
+        monkeypatch.setenv("LOW_MEMORY_MODE", truthy)
+        assert _is_low_memory_mode() is True
+    for falsy in ("0", "false", "", "no"):
+        monkeypatch.setenv("LOW_MEMORY_MODE", falsy)
+        assert _is_low_memory_mode() is False

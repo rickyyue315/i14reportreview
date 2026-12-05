@@ -4,7 +4,9 @@ transformer 以墊片 re-export，舊有 import 路徑不變。
 """
 import datetime
 import gc
+import os
 import re
+import sys
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -40,6 +42,9 @@ __all__ = [
     "_compute_raw_extra_columns_impl",
     "_cached_shop_names",
     "_cached_safe_sku_series",
+    "_clear_module_caches",
+    "_intern_string_columns",
+    "_is_low_memory_mode",
     "_iter_header_rows",
     "_display_safety_header",
     "_downcast_numeric_dtypes",
@@ -280,10 +285,44 @@ def _downcast_numeric_dtypes(df: pd.DataFrame) -> pd.DataFrame:
 
 
 
+def _is_low_memory_mode() -> bool:
+    """是否啟用低記憶體模式（如 Render 免費版 512 MB 環境於後台設定 LOW_MEMORY_MODE=1）。
+    未設定時為 False，維持 Railway／Streamlit Cloud／本機既有快取策略。"""
+    return os.environ.get("LOW_MEMORY_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _intern_string_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """字串欄駐留（sys.intern）：讓重複字串共用同一 Python 物件以省記憶體。
+
+    僅處理 dtype 為 object 且含字串的欄位，不改變 dtype、欄名與任何值（NaN／數字原樣保留），
+    對既有計算與輸出完全透明。
+    """
+    if len(df) == 0:
+        return df
+    intern = sys.intern
+    for col in df.columns:
+        try:
+            if df[col].dtype.kind != "O":
+                continue
+            arr = df[col].to_numpy(copy=False)
+            # 先抽樣前 50 筆：不含任何 str（例如純日期物件或全空）即略過
+            if not any(type(v) is str for v in arr[:50]):
+                continue
+            df[col] = pd.Series(
+                [intern(v) if type(v) is str else v for v in arr],
+                index=df.index,
+                dtype=object,
+            )
+        except Exception:
+            continue
+    return df
+
+
 def _optimize_input_dtypes(df: pd.DataFrame) -> pd.DataFrame:
-    """P0：上傳後一次瘦身（去空欄＋降精度），各模式共用，行為不變。"""
+    """P0：上傳後一次瘦身（去空欄＋整數降精度＋字串駐留），各模式共用，行為不變。"""
     df = _drop_unnamed_empty_columns(df)
-    return _downcast_numeric_dtypes(df)
+    df = _downcast_numeric_dtypes(df)
+    return _intern_string_columns(df)
 
 
 
@@ -314,7 +353,10 @@ def _safe_sku_uncached(x):
     return x
 
 
-@lru_cache(maxsize=200000)
+_SAFE_SKU_CACHE_MAXSIZE = 30000 if _is_low_memory_mode() else 200000
+
+
+@lru_cache(maxsize=_SAFE_SKU_CACHE_MAXSIZE)
 def _safe_sku_cached(x):
     # lru_cache 要求參數可雜湊；SKU 正常為字串／數字／None，皆可雜湊。
     # 邏輯與 _safe_sku_uncached 完全一致，僅記憶化重複值。
@@ -324,6 +366,11 @@ def _safe_sku_cached(x):
         except (ValueError, TypeError):
             return str(x)
     return x
+
+
+def _clear_module_caches():
+    """清除模組層級記憶體快取（供「🧹 釋放記憶體」按鈕呼叫）。"""
+    _safe_sku_cached.cache_clear()
 
 
 def _safe_sku(x):
@@ -971,8 +1018,13 @@ try:
     # 該份快取，令先後都要重算；兩份可讓最近兩個來源各自命中。代價是最多常駐兩份衍生欄位
     # 副本（每份以 pickled 大小計），故不再往上加：README 已記載 80 萬行 2 人同時執行約 5GB，
     # 三份以上容易觸發 OOM。大檔用完仍建議按「🧹 釋放記憶體」即時回收。
+    _cache_max_entries = 1 if _is_low_memory_mode() else 2
+    _cache_ttl = 300 if _is_low_memory_mode() else 1800
     _compute_raw_extra_columns_impl = st.cache_data(
-        _compute_raw_extra_columns_impl, max_entries=2, ttl=1800)
+        _compute_raw_extra_columns_impl,
+        max_entries=_cache_max_entries,
+        ttl=_cache_ttl,
+    )
 except ImportError:
     pass
 

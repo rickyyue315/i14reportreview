@@ -2,6 +2,7 @@ FROM python:3.13-slim
 
 # 即時輸出日誌到容器 console；避免寫入 .pyc（節省容器磁碟與啟動時間）
 # *_NUM_THREADS=1：限制 BLAS 執行緒池，低配容器省記憶體、降 CPU 爭用
+# MALLOC_ARENA_MAX=2：限制 glibc malloc arena 數，減少 Linux 容器記憶體碎片與虛高 RSS
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -11,7 +12,8 @@ ENV PYTHONUNBUFFERED=1 \
     OMP_NUM_THREADS=1 \
     OPENBLAS_NUM_THREADS=1 \
     MKL_NUM_THREADS=1 \
-    NUMEXPR_NUM_THREADS=1
+    NUMEXPR_NUM_THREADS=1 \
+    MALLOC_ARENA_MAX=2
 
 WORKDIR /app
 

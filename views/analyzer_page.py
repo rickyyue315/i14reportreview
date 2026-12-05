@@ -53,7 +53,7 @@ from transformer import (
     _HYBRID_SALES_OOS_DAYS_DEFAULT, _HYBRID_SALES_OOS_DAYS_MIN, _HYBRID_SALES_OOS_DAYS_MAX,
     _HYBRID_SALES_OVERSTOCK_DAYS_DEFAULT, _HYBRID_SALES_OVERSTOCK_DAYS_MIN, _HYBRID_SALES_OVERSTOCK_DAYS_MAX,
     _HYBRID_SALES_OVERSTOCK_MIN_UNITS_DEFAULT, _HYBRID_SALES_OVERSTOCK_MIN_UNITS_MIN, _HYBRID_SALES_OVERSTOCK_MIN_UNITS_MAX,
-    _optimize_input_dtypes,
+    _optimize_input_dtypes, _clear_module_caches,
     transform_overstock_p90d, generate_excel_overstock_p90d,
     transform_overstock_p90d_shop, generate_excel_overstock_p90d_shop,
     transform_p90d_transfer, generate_excel_p90d_transfer, build_transfer_candidates, build_mch_options,
@@ -268,8 +268,9 @@ with st.sidebar:
                      help="清除所有快取資料（含 st.cache_data 快取），並移除已上傳的 Excel 檔案，將記憶體歸還系統。清除後需重新上傳檔案。"):
             for _key in list(st.session_state.keys()):
                 del st.session_state[_key]
-            # 清除 st.cache_data 模組級快取（如 transformer 的欄位計算快取）
+            # 清除 st.cache_data 及模組級 lru_cache（如 transformer 的欄位與 SKU 正規化快取）
             st.cache_data.clear()
+            _clear_module_caches()
             # 更換 uploader 的 widget key 徹底釋放已上傳檔案 —
             # 否則檔案仍掛在 uploader 上，重跑時會即時重新讀取整個 Excel，記憶體不減反增
             st.session_state.uploader_reset = st.session_state.get("uploader_reset", 0) + 1
@@ -895,7 +896,7 @@ if prev_mode is not None and prev_mode != current_mode:
             key = f"{cfg['prefix']}{attr}"
             st.session_state[key] = [] if isinstance(default, list) else default
     st.session_state.pop("last_uploaded_key", None)
-    gc.collect()
+    _release_os_memory()
 st.session_state.mode = current_mode
 mode = current_mode
 
@@ -922,25 +923,27 @@ if uploaded_file is not None:
         st.session_state.pop("df_input", None)
         st.session_state.pop("op90dt_sites", None)
         st.session_state.pop("ndtr_sites", None)
+        _release_os_memory()
 
     # 若尚未載入資料，則執行讀取
     if "df_input" not in st.session_state:
         _prog = st.progress(0, text="讀取檔案中... 0% | 初始化中...")
         _t0 = time.time()
         try:
-            _raw = uploaded_file.read()
             _t_read0 = time.time()
             df_input = None
-            # P0：優先 Rust 向量化解析（calamine，較 openpyxl 快 6 至 10 倍）；
+            # P0：優先 Rust 向量化解析（calamine，較 openpyxl 快 6 至 10 倍），
+            # 直接傳入 uploaded_file 串流讀取，免先 .read() 複製一整份位元組；
             # 未安裝或解析失敗時退回 pandas＋openpyxl，最後才用逐列 iter_rows 相容特殊格式
             try:
                 _prog.progress(0.3, text="讀取檔案中... 30% | 向量化解析中...")
-                df_input = read_source_excel(_raw)
+                df_input = read_source_excel(uploaded_file)
             except Exception:
                 df_input = None
             if df_input is None:
                 # 後備：逐列讀取（相容特殊格式）
-                _wb = load_workbook(BytesIO(_raw), data_only=True, read_only=True)
+                uploaded_file.seek(0)
+                _wb = load_workbook(uploaded_file, data_only=True, read_only=True)
                 _sheet_pick = pick_source_sheet(_wb.sheetnames)
                 _ws = _wb[_sheet_pick] if isinstance(_sheet_pick, str) else _wb.active
                 _hdr = list(next(_ws.iter_rows(min_row=1, max_row=1, values_only=True)))
@@ -954,7 +957,7 @@ if uploaded_file is not None:
                 if _i == 0:
                     _prog.empty()
                     _wb.close()
-                    del _raw, _wb, _rows, _hdr
+                    del _wb, _rows, _hdr
                     st.error("❌ 上傳的 Excel 檔案沒有資料列（僅含標題或完全空白），請確認檔案內容後再試。")
                     st.stop()
                 df_input = pd.DataFrame(_rows, columns=_hdr)
@@ -962,17 +965,15 @@ if uploaded_file is not None:
                 del _wb, _rows, _hdr
             if df_input is None or df_input.empty:
                 _prog.empty()
-                del _raw
                 st.error("❌ 上傳的 Excel 檔案沒有資料列（僅含標題或完全空白），請確認檔案內容後再試。")
                 st.stop()
             _prog.progress(0.8, text=f"讀取檔案中... 80% | 瘦身優化中（{len(df_input):,} 行）...")
-            # P0：上傳後一次瘦身（去全空 Unnamed 欄＋數值降精度），不改欄名與數值
+            # P0：上傳後一次瘦身（去全空 Unnamed 欄＋整數降精度＋字串駐留），不改欄名與數值
             try:
                 df_input = _optimize_input_dtypes(df_input)
             except Exception:
                 pass
-            del _raw
-            gc.collect()
+            _release_os_memory()
             _read_s = time.time() - _t_read0
             st.session_state.df_read_seconds = round(_read_s, 2)
             st.session_state.df_input = df_input
