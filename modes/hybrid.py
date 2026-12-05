@@ -1230,6 +1230,11 @@ def _hybrid_allocate_transfers(
     nature_arr: np.ndarray | None = None,
     nd_priority: np.ndarray | None = None,
     urgency_arr: np.ndarray | None = None,
+    donor_sort_by_excess: bool = False,
+    donor_turnday: np.ndarray | None = None,
+    min_transfer_qty: int = 1,
+    min_qty_exempt: np.ndarray | None = None,
+    om_pref_arr: np.ndarray | None = None,
 ):
     """調貨分配：按 SKU 彙總需求，來源池固定 Non Tourist → Mix → Tourist（tourist_avail0
     為 None 時不設 Tourist 池，即現行單向規則），需求列按需求量大→小依序分配。
@@ -1242,6 +1247,10 @@ def _hybrid_allocate_transfers(
     urgency_arr 非 None 時（`urgent_first` 開關）需求列改依**缺貨深度**排序：店舖現有
     周轉日數由淺至深（0 庫存／周轉最淺者先補），同深度再按需求量由大→小，最後才依來源
     檔列序。urgency_arr 為 None 時維持現行「需求量由大→小」排序。
+    donor_sort_by_excess=True 時，池內來源店按可轉出貨量由大至小（同量再按周轉日數由長至短）
+    排序（維持 ND 先於 RF），減少拆單並優先清理積壓店舖。
+    min_transfer_qty > 1 時，略過單筆低於門檻的碎單（min_qty_exempt 為 True 的 ND／零銷清貨列除外）。
+    om_pref_arr 非 None（且 om_arr 為 None）時，先於全池優先抽取同 OM 來源，不足才跨 OM 補足。
     回傳 (actual_np, gap_np, donate_np, desc_np)。"""
     actual_np = np.zeros(n_rows, dtype=int)
     donate_np = np.zeros(n_rows, dtype=int)
@@ -1255,9 +1264,24 @@ def _hybrid_allocate_transfers(
         np.asarray(tourist_avail0, dtype=float).copy() if tourist_avail0 is not None else None
     )
     nd_flag = np.asarray(nd_priority, dtype=bool) if nd_priority is not None else None
+    td_arr = np.asarray(donor_turnday, dtype=float) if donor_turnday is not None else None
+    min_qty = max(1, int(min_transfer_qty or 1))
+    exempt_flag = np.asarray(min_qty_exempt, dtype=bool) if min_qty_exempt is not None else None
+    use_om_pref = (om_arr is None) and (om_pref_arr is not None)
+    om_passes = (True, False) if use_om_pref else (None,)
 
-    def _nd_first(keys: list[int]) -> list[int]:
-        """池內 ND 列前置（ND 群組與 RF 群組各自維持來源檔列序）；池間順序不變。"""
+    def _order_donors(keys: list[int], avail_arr: np.ndarray) -> list[int]:
+        """池內來源店排序：關閉時維持原檔列序（ND 優先時前置）；開啟時按可轉出量由大至小、周轉由長至短。"""
+        if donor_sort_by_excess:
+            return sorted(
+                keys,
+                key=lambda p: (
+                    0 if (nd_flag is not None and nd_flag[p]) else 1,
+                    -float(avail_arr[p]),
+                    -(float(td_arr[p]) if td_arr is not None else 0.0),
+                    p,
+                ),
+            )
         if nd_flag is None:
             return keys
         return [p for p in keys if nd_flag[p]] + [p for p in keys if not nd_flag[p]]
@@ -1295,35 +1319,47 @@ def _hybrid_allocate_transfers(
             _urg = np.asarray(urgency_arr, dtype=float)[need_rows]
             _urg_key = np.where(np.isfinite(_urg), _urg, np.inf)
             order = np.lexsort((need_rows, -demand[need_rows], _urg_key))
-        remain_nt = {p: float(nt_avail[p]) for p in _nd_first(nt_src)}
-        remain_mix = {p: float(mix_avail[p]) for p in _nd_first(mix_src)}
+        remain_nt = {p: float(nt_avail[p]) for p in _order_donors(nt_src, nt_avail)}
+        remain_mix = {p: float(mix_avail[p]) for p in _order_donors(mix_src, mix_avail)}
         pools = [remain_nt, remain_mix]
         if tourist_avail is not None:
             tourist_src = [int(p) for p in _idx_list if float(tourist_avail[p]) > 0]
-            pools.append({p: float(tourist_avail[p]) for p in _nd_first(tourist_src)})
+            pools.append({p: float(tourist_avail[p]) for p in _order_donors(tourist_src, tourist_avail)})
         for n in order:
             row_pos = int(need_rows[n])
             rem = float(demand[row_pos])
             parts: list[str] = []
             donated_actual = 0
-            for pool in pools:
-                for spos in list(pool.keys()):
+            for same_om_phase in om_passes:
+                for pool in pools:
+                    for spos in list(pool.keys()):
+                        if rem <= 0:
+                            break
+                        if site_arr[spos] == site_arr[row_pos]:
+                            continue  # 自我調貨守衛：來源店＝需求店時排除（重複列資料異常防護）
+                        if nature_arr is not None and nature_arr[spos] == nature_arr[row_pos]:
+                            continue  # 需求 Nature 自身除外守衛（雙向契約，顯式防呆）
+                        if om_arr is not None and om_arr[spos] != om_arr[row_pos]:
+                            continue
+                        if same_om_phase is True and om_pref_arr[spos] != om_pref_arr[row_pos]:
+                            continue
+                        if same_om_phase is False and om_pref_arr[spos] == om_pref_arr[row_pos]:
+                            continue
+                        avail_n = pool[spos]
+                        if avail_n <= 0:
+                            continue
+                        take = min(rem, avail_n)
+                        if min_qty > 1 and take < min_qty:
+                            if exempt_flag is None or not bool(exempt_flag[spos]):
+                                continue
+                        if take > 0:
+                            pool[spos] -= take
+                            rem -= take
+                            donate_np[spos] += int(take)
+                            donated_actual += int(take)
+                            parts.append(f"{site_arr[spos]}:{int(take)}")
                     if rem <= 0:
                         break
-                    if site_arr[spos] == site_arr[row_pos]:
-                        continue  # 自我調貨守衛：來源店＝需求店時排除（重複列資料異常防護）
-                    if nature_arr is not None and nature_arr[spos] == nature_arr[row_pos]:
-                        continue  # 需求 Nature 自身除外守衛（雙向契約，顯式防呆）
-                    if om_arr is not None and om_arr[spos] != om_arr[row_pos]:
-                        continue
-                    avail_n = pool[spos]
-                    take = min(rem, avail_n)
-                    if take > 0:
-                        pool[spos] -= take
-                        rem -= take
-                        donate_np[spos] += int(take)
-                        donated_actual += int(take)
-                        parts.append(f"{site_arr[spos]}:{int(take)}")
                 if rem <= 0:
                     break
             actual_np[row_pos] = donated_actual
@@ -1351,6 +1387,11 @@ def transform_hybrid(
     urgent_first: bool = False,
     pool_nd_exclude: bool = False,
     real_supply_gate: bool = False,
+    donor_sort_by_excess: bool = False,
+    min_transfer_qty: int = 1,
+    rf_donor_min_keep: int = 0,
+    same_om_first: bool = False,
+    transfer_target_days: int = 14,
 ):
     """Safety Stock x NetStock Review 核心轉換（調貨事件 Review Safety 設定）。
 
@@ -1736,7 +1777,21 @@ def transform_hybrid(
             f"有 {_n_zero_excluded} 列 0 Sales 且有庫存不符合「90 日有貨／非新品」準則{_reason_txt}，"
             "不視為真坐貨：不適用全數可轉出，可轉出貨量按 0 計算。"
         )
-    ideal_14d = sold_val / 90.0 * 14
+    try:
+        _transfer_days = int(round(float(transfer_target_days)))
+    except (TypeError, ValueError):
+        _transfer_days = 14
+    _transfer_days = max(7, min(30, _transfer_days))
+    try:
+        _min_transfer_qty = max(1, min(20, int(round(float(min_transfer_qty or 1)))))
+    except (TypeError, ValueError):
+        _min_transfer_qty = 1
+    try:
+        _rf_donor_min_keep = max(0, min(20, int(round(float(rf_donor_min_keep or 0)))))
+    except (TypeError, ValueError):
+        _rf_donor_min_keep = 0
+
+    ideal_14d = sold_val / 90.0 * float(_transfer_days)
     # Safety 基準天數（按 Nature）— 只用於 Review 段；調貨段一律用上面的 14 日
     _safety_days, _safety_day_warnings = _hybrid_safety_days(safety_days)
     warnings.extend(_safety_day_warnings)
@@ -1813,11 +1868,16 @@ def transform_hybrid(
             )
 
     # 供給側：真坐貨（0 零售＋90 日全程有貨＋非新品）全數可轉出；
-    # 其餘列按逐列 14 日超額（0 零售但非真坐貨者已按 0 計，見上）
+    # 其餘列按逐列目標日數超額；開啟 RF 來源店保底時，有銷量 RF 店舖至少保留指定件數（如 3 件），
+    # 避免被抽至 1–2 件影響陳列與貨倉 MOQ 2 件補貨；ND 及真坐貨零銷店維持保留線 0。
+    _donor_keep_line = (
+        np.where(is_rf & (sold_val > 0), np.maximum(ideal_14d, float(_rf_donor_min_keep)), ideal_14d)
+        if _rf_donor_min_keep > 0 else ideal_14d
+    )
     per_row_excess = np.where(
         no_sale_has_stock & _true_zero,
         cm_stock_val,
-        np.where(_zero_excluded, 0.0, np.maximum(0, cm_stock_val - ideal_14d)),
+        np.where(_zero_excluded, 0.0, np.maximum(0, cm_stock_val - _donor_keep_line)),
     )
     # 供給側池級門檻（可轉出池）：維持計全部列（含 ND），讓 ND 死庫存仍可清走
     # 件數須先取整（無條件捨去）：0 < 超額 < 1 的小數列實際可轉出 0 件，
@@ -2031,15 +2091,28 @@ def transform_hybrid(
                      np.inf)
             if urgent_first else None
         )
+    _min_qty_exempt = (~is_rf) | (no_sale_has_stock & _true_zero)
+    _om_pref_arr = om_arr if (same_om_first and om_col is not None) else None
+    if same_om_first and om_col is None:
+        warnings.append("來源檔案缺少「OM」欄位，「同 OM 優先」無法套用，已按不限 OM 順序分配。")
     actual_np, gap_np, donate_np, desc_np = _hybrid_allocate_transfers(
         n_rows, sku_arr, site_arr, need_mask, demand, nt_avail0, mix_avail0,
         tourist_avail0=tourist_avail0, nature_arr=_guard_nature, nd_priority=_src_nd,
         urgency_arr=_urgency_arr,
+        donor_sort_by_excess=bool(donor_sort_by_excess),
+        donor_turnday=_shop_turn_day,
+        min_transfer_qty=_min_transfer_qty,
+        min_qty_exempt=_min_qty_exempt,
+        om_pref_arr=_om_pref_arr,
     )
     actual_om, gap_om, donate_om, desc_om = _hybrid_allocate_transfers(
         n_rows, sku_arr, site_arr, need_mask, demand, nt_avail0, mix_avail0, om_arr=om_arr,
         tourist_avail0=tourist_avail0, nature_arr=_guard_nature, nd_priority=_src_nd,
         urgency_arr=_urgency_arr,
+        donor_sort_by_excess=bool(donor_sort_by_excess),
+        donor_turnday=_shop_turn_day,
+        min_transfer_qty=_min_transfer_qty,
+        min_qty_exempt=_min_qty_exempt,
     )
     df["實際調入量"] = actual_np
     df["調入缺口"] = gap_np
@@ -2320,6 +2393,11 @@ def transform_hybrid(
         "urgent_first": bool(urgent_first),
         "pool_nd_exclude": bool(pool_nd_exclude),
         "real_supply_gate": bool(real_supply_gate),
+        "donor_sort_by_excess": bool(donor_sort_by_excess),
+        "min_transfer_qty": int(_min_transfer_qty),
+        "rf_donor_min_keep": int(_rf_donor_min_keep),
+        "same_om_first": bool(same_om_first and om_col is not None),
+        "transfer_target_days": int(_transfer_days),
         # 無貨可調（標示需要調貨但實際調入量 0）的需求列數／SKU 數；
         # 開關關閉時仍可由實際調入量反推，故兩種狀態皆記錄
         "no_supply_need_rows": int(_no_supply_mask.sum()),
@@ -2863,6 +2941,24 @@ def _write_hybrid_guide_sheet(ws, stats):
         "開啟（有貨可調＝SKU 級實際可轉出量 > 0；另附「調貨補足狀態」三態欄）"
         if st_.get("real_supply_gate")
         else "關閉（有貨可調＝Nature 池加總 TurnDay 達門檻）")
+    _kv("調貨目標周轉天數",
+        f'{int(st_.get("transfer_target_days", 14))} 日（調入需求與可轉出超額的計算目標；預設 14 日，與 Safety 基準天數互相獨立）')
+    _kv("來源店大額／積壓優先",
+        "開啟（池內來源店按可轉出貨量由大至小、周轉由長至短排序，減少拆單並優先清理積壓店舖）"
+        if st_.get("donor_sort_by_excess")
+        else "關閉（池內來源店按來源檔列序取用）")
+    _kv("單筆最低調貨件數",
+        f'≥ {int(st_.get("min_transfer_qty", 1))} 件（略過低於門檻的 RF 碎單；ND 及真坐貨零銷清貨不受限制）'
+        if int(st_.get("min_transfer_qty", 1)) > 1
+        else "不限制（≥ 1 件皆可調貨）")
+    _kv("RF 來源店最低保留件數",
+        f'至少保留 {int(st_.get("rf_donor_min_keep", 0))} 件（有銷量 RF 來源店保留線＝max(目標日數周轉, {int(st_.get("rf_donor_min_keep", 0))} 件)；ND 及真坐貨零銷店維持 0）'
+        if int(st_.get("rf_donor_min_keep", 0)) > 0
+        else "不設額外保底（只保留目標日數周轉量）")
+    _kv("同 OM 優先（不足才跨 OM）",
+        "開啟（不限OM 分配先由同 OM 來源補足，不足才由跨 OM 來源補足）"
+        if st_.get("same_om_first")
+        else "關閉（不限OM 分配直接按 Nature 池順序跨區取貨）")
     _kv("建議退D001", "開啟（中銷／低銷／零銷列退回超出 Safety 的庫存；高銷列須庫存高於 Safety 200% 才退至 2 倍 Safety；只限 Supply Source＝Warehouse，ND 列全數可退）" if st_.get("return_to_d001")
         else "關閉（不產生退倉建議）")
     _kv("參考日期", f'{st_.get("ref_date", "—")}（Past 90 Days 0 Sales 轉 ND 提示的新品判定基準，預設昨日）')

@@ -30,6 +30,11 @@ def build_hybrid_params(
     urgent_first: bool = False,
     pool_nd_exclude: bool = False,
     real_supply_gate: bool = False,
+    donor_sort_by_excess: bool = False,
+    min_transfer_qty: int = 1,
+    rf_donor_min_keep: int = 0,
+    same_om_first: bool = False,
+    transfer_target_days: int = 14,
 ) -> dict:
     if ref_date is None:
         ref_text = ""
@@ -54,6 +59,11 @@ def build_hybrid_params(
         "urgent_first": bool(urgent_first),
         "pool_nd_exclude": bool(pool_nd_exclude),
         "real_supply_gate": bool(real_supply_gate),
+        "donor_sort_by_excess": bool(donor_sort_by_excess),
+        "min_transfer_qty": int(min_transfer_qty),
+        "rf_donor_min_keep": int(rf_donor_min_keep),
+        "same_om_first": bool(same_om_first),
+        "transfer_target_days": int(transfer_target_days),
     }
 
 

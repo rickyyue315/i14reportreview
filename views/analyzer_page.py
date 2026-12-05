@@ -2155,33 +2155,37 @@ if uploaded_file is not None:
                 "ttd": 14, "d001": 100, "sd": (10, 9, 7),
                 "bidir": False, "nd_priority": False, "sales_reb": False,
                 "urgent": False, "pool_nd_ex": False, "real_supply": False, "return_d001": False,
+                "donor_sort": False, "min_qty": 1, "rf_min_keep": 0, "same_om_first": False, "transfer_days": 14,
             },
             "bidirectional": {
                 "label": "全線雙向平衡",
                 "btn_title": "🔁 全線雙向平衡",
-                "btn_sub": "開雙向 ＋ ND 優先轉出",
-                "desc": "允許跨區雙向調貨拉平存貨，同池內先由 ND 停補貨店舖轉出，並以缺貨深度優先及實際可轉出量消除假陽性。",
+                "btn_sub": "雙向 ＋ 同OM優先 ＋ 防碎單",
+                "desc": "允許跨區雙向調貨，開啟大來源優先、單筆 ≥2 件、RF 來源保留 3 件及同 OM 優先，減少拆單與跨區協調。",
                 "ttd": 14, "d001": 100, "sd": (10, 9, 7),
                 "bidir": True, "nd_priority": True, "sales_reb": False,
                 "urgent": True, "pool_nd_ex": False, "real_supply": True, "return_d001": False,
+                "donor_sort": True, "min_qty": 2, "rf_min_keep": 3, "same_om_first": True, "transfer_days": 14,
             },
             "sales_rescue": {
                 "label": "暢銷店救缺貨",
                 "btn_title": "⚖️ 暢銷店救缺貨",
-                "btn_sub": "開銷量再平衡 ＋ ND 優先轉出",
-                "desc": "讓高銷缺貨店優先加入調入需求，池健康度排除 ND 死庫存，同池內先由 ND 店舖轉出，快速釋放死貨支援暢銷店。",
+                "btn_sub": "銷量再平衡 ＋ 防碎單 ＋ 保底3件",
+                "desc": "高銷缺貨店優先調入，排除 ND 死庫存干擾；開啟大來源優先、單筆 ≥2 件、RF 來源保留 3 件及同 OM 優先。",
                 "ttd": 14, "d001": 100, "sd": (10, 9, 7),
                 "bidir": False, "nd_priority": True, "sales_reb": True,
                 "urgent": True, "pool_nd_ex": True, "real_supply": True, "return_d001": False,
+                "donor_sort": True, "min_qty": 2, "rf_min_keep": 3, "same_om_first": True, "transfer_days": 14,
             },
             "peak_tight": {
                 "label": "旺季緊密調貨",
                 "btn_title": "🔥 旺季緊密調貨",
-                "btn_sub": "10 日 / D001<200 ＋ 雙向 ＋ 再平衡",
-                "desc": "旺季提早觸發調貨（TurnDay 收緊至 10 日、D001 門檻提高至 200 件），全開雙向調貨、ND 優先、銷量再平衡與缺貨深度優先。",
+                "btn_sub": "10 日 / 補到 18 日 ＋ 雙向 ＋ 防碎單",
+                "desc": "旺季提早觸發調貨（TurnDay 10 日、D001 200 件、補貨目標 18 日），全開雙向調貨、銷量再平衡及全套執貨物流優化。",
                 "ttd": 10, "d001": 200, "sd": (10, 10, 8),
                 "bidir": True, "nd_priority": True, "sales_reb": True,
                 "urgent": True, "pool_nd_ex": True, "real_supply": True, "return_d001": False,
+                "donor_sort": True, "min_qty": 2, "rf_min_keep": 3, "same_om_first": True, "transfer_days": 18,
             },
         }
 
@@ -2204,6 +2208,11 @@ if uploaded_file is not None:
             st.session_state["hy_pool_nd_ex"] = bool(cfg["pool_nd_ex"])
             st.session_state["hy_real_supply"] = bool(cfg["real_supply"])
             st.session_state["hy_return_d001"] = bool(cfg["return_d001"])
+            st.session_state["hy_donor_sort"] = bool(cfg["donor_sort"])
+            st.session_state["hy_min_qty"] = int(cfg["min_qty"])
+            st.session_state["hy_rf_min_keep"] = int(cfg["rf_min_keep"])
+            st.session_state["hy_same_om_first"] = bool(cfg["same_om_first"])
+            st.session_state["hy_transfer_days"] = int(cfg["transfer_days"])
             st.toast(f"已載入情景：{cfg['label']}", icon="✅")
 
         _hy_sc_key = st.session_state.get("hy_scenario_key")
@@ -2256,12 +2265,13 @@ if uploaded_file is not None:
                 _hcfg = _HY_SCENARIO_PRESETS[_hy_sc_key]
                 _hchips = [
                     (f"TurnDay 門檻：{_hcfg['ttd']} 日", _hcfg["ttd"] != 14),
+                    (f"調貨目標：{_hcfg['transfer_days']} 日", _hcfg["transfer_days"] != 14),
                     (f"D001 門檻：{_hcfg['d001']} 件", _hcfg["d001"] != 100),
-                    (f"Safety 基準：{_hcfg['sd'][0]}/{_hcfg['sd'][1]}/{_hcfg['sd'][2]} 日", False),
                     (f"雙向調貨：{'開啟' if _hcfg['bidir'] else '關閉'}", bool(_hcfg["bidir"])),
-                    (f"ND 優先轉出：{'開啟' if _hcfg['nd_priority'] else '關閉'}", bool(_hcfg["nd_priority"])),
-                    (f"銷量再平衡：{'開啟' if _hcfg['sales_reb'] else '關閉'}", bool(_hcfg["sales_reb"])),
-                    (f"缺貨深度優先：{'開啟' if _hcfg['urgent'] else '關閉'}", bool(_hcfg["urgent"])),
+                    (f"大來源優先：{'開啟' if _hcfg['donor_sort'] else '關閉'}", bool(_hcfg["donor_sort"])),
+                    (f"單筆最低：{_hcfg['min_qty']} 件" if _hcfg["min_qty"] > 1 else "單筆最低：不限", _hcfg["min_qty"] > 1),
+                    (f"RF 來源保底：{_hcfg['rf_min_keep']} 件" if _hcfg["rf_min_keep"] > 0 else "RF 來源保底：無", _hcfg["rf_min_keep"] > 0),
+                    (f"同 OM 優先：{'開啟' if _hcfg['same_om_first'] else '關閉'}", bool(_hcfg["same_om_first"])),
                 ]
                 _hchips_html = "".join(
                     (
@@ -2376,6 +2386,16 @@ if uploaded_file is not None:
             _hy_adv_tags.append("實際可轉出量")
         if st.session_state.get("hy_return_d001"):
             _hy_adv_tags.append("建議退D001")
+        if st.session_state.get("hy_donor_sort"):
+            _hy_adv_tags.append("大來源優先")
+        if int(st.session_state.get("hy_min_qty", 1)) > 1:
+            _hy_adv_tags.append(f"單筆≥{int(st.session_state.get('hy_min_qty', 1))}件")
+        if int(st.session_state.get("hy_rf_min_keep", 0)) > 0:
+            _hy_adv_tags.append(f"RF來源保留{int(st.session_state.get('hy_rf_min_keep', 0))}件")
+        if st.session_state.get("hy_same_om_first"):
+            _hy_adv_tags.append("同OM優先")
+        if int(st.session_state.get("hy_transfer_days", 14)) != 14:
+            _hy_adv_tags.append(f"目標{int(st.session_state.get('hy_transfer_days', 14))}日")
         _hy_adv_label = (
             f"⚙️ 進階調貨與口徑設定（已啟用：{'、'.join(_hy_adv_tags)}；點此展開微調）"
             if _hy_adv_tags
@@ -2510,11 +2530,43 @@ if uploaded_file is not None:
                      "RP Type＝ND 列不保留舊 Safety，庫存全數可退。"
                      "本欄只作退倉建議，不影響調貨分配、Safety Review 與建議調整量。"
             )
+            st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
+            st.markdown("**✨ 調貨執貨與物流優化（減少拆單、防碎單、保護 RF 來源店與同 OM 優先）**")
+            donor_sort_by_excess = st.checkbox(
+                "🏆 來源店大額／積壓優先（先抽可轉出最多、周轉最長的店舖，減少拆單）",
+                value=False, key="hy_donor_sort",
+                help="預設關閉：同一池內按來源檔列序抽貨。開啟後按「可轉出貨量由大至小 → 周轉日數由長至短」排序（維持 ND 先於 RF），優先清理嚴重積壓店並減少把一張單拆給多間來源店。",
+            )
+            same_om_first = st.checkbox(
+                "🤝 同 OM 優先，不足才跨 OM 補足（不限OM 分配先由同 OM 店舖消化）",
+                value=False, key="hy_same_om_first",
+                help="預設關閉：不限OM 分配直接跨區按 Nature 池順序取貨。開啟後先在全部來源池內抽取同 OM 店舖，不足才由跨 OM 店舖補足，一張單同時減少跨區協調又不浪費貨源。",
+            )
+            _hy_opt_cols = st.columns(3)
+            with _hy_opt_cols[0]:
+                min_transfer_qty = st.number_input(
+                    "📦 單筆最低調貨件數 (件)",
+                    min_value=1, max_value=10, value=1, step=1, key="hy_min_qty",
+                    help="預設 1 件（不限）；設為 2 件可略過 RF 來源店的 1 件碎單以減省物流與執貨成本（ND 及真坐貨零銷清貨不受限制，仍可清走最後 1 件）。",
+                )
+            with _hy_opt_cols[1]:
+                rf_donor_min_keep = st.number_input(
+                    "🛡️ RF 來源店最低保留件數 (件)",
+                    min_value=0, max_value=10, value=0, step=1, key="hy_rf_min_keep",
+                    help="預設 0 件（只扣留目標周轉日數）。設為 3 件可配合貨倉 MOQ 2 件操作，避免有銷量的 RF 來源店被抽剩 1–2 件影響陳列或觸發補貨；ND 及真坐貨零銷店維持保留 0 件。",
+                )
+            with _hy_opt_cols[2]:
+                transfer_target_days = st.number_input(
+                    "📅 調貨目標周轉天數 (日)",
+                    min_value=7, max_value=30, value=14, step=1, key="hy_transfer_days",
+                    help="預設 14 日（與現行契約一致）；旺季前或推廣期可酌量調高至 18–21 日，同時影響調入補貨目標及來源店保留基準。",
+                )
         _current_hybrid_params = build_hybrid_params(
             turnday_threshold, d001_threshold, _safety_days, bidirectional, _dimension,
             hy_ref_date, nd_priority,
             sales_rebalance, sales_oos_days, sales_overstock_days, sales_overstock_min_units,
             return_to_d001, urgent_first, pool_nd_exclude, real_supply_gate,
+            donor_sort_by_excess, min_transfer_qty, rf_donor_min_keep, same_om_first, transfer_target_days,
         )
         if bidirectional:
             st.caption(
@@ -2657,6 +2709,11 @@ if uploaded_file is not None:
                     urgent_first=bool(urgent_first),
                     pool_nd_exclude=bool(pool_nd_exclude),
                     real_supply_gate=bool(real_supply_gate),
+                    donor_sort_by_excess=bool(donor_sort_by_excess),
+                    min_transfer_qty=int(min_transfer_qty),
+                    rf_donor_min_keep=int(rf_donor_min_keep),
+                    same_om_first=bool(same_om_first),
+                    transfer_target_days=int(transfer_target_days),
                 )
                 buf = generate_excel_hybrid(
                     raw_df, sc_summary, diagnosis, diagnosis_om, diag_summary, _stats,
