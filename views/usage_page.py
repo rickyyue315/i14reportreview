@@ -1,131 +1,60 @@
 # -*- coding: utf-8 -*-
+import html
 import streamlit as st
 from version import __version__
+from views.usage_guide_data import CATEGORY_OPTIONS, MODE_QUICK_INFO, TASK_GROUPS
 
 # 1. 頁首橫幅
 st.markdown(f"""
 <div class="header-container">
-    <div class="header-badge">USER GUIDE &amp; CALCULATION RULES · v{__version__}</div>
-    <h1 class="header-title">📖 使用說明</h1>
-    <p class="header-subtitle">於「分析工具」頁頂端選擇分析模式後，系統將自動切換對應的計算流程與輸出。本頁彙整各模式的用途說明與核心計算規則。</p>
+    <div class="header-badge">USER GUIDE &amp; MODE SELECTOR · v{__version__}</div>
+    <h1 class="header-title">📖 使用說明與選模式指南</h1>
+    <p class="header-subtitle">不知道選哪個模式？先按「今日要做甚麼」快速定位；需要核對詳細公式或必要欄位時，再展開下方各模式的完整規格。</p>
 </div>
 """, unsafe_allow_html=True)
 
-# 2. 系統操作流程（單一 HTML 區塊，避免跨 st.markdown 的 div 被隔離而產生空卡片）
-st.markdown("""
-<div class="custom-card">
-    <h3 style="margin-top: 0; margin-bottom: 0.25rem;">📋 系統操作流程</h3>
-    <div class="usage-steps-grid">
-        <div class="usage-step-card"><b>1. 🎯 選擇模式</b>於「分析工具」頁主頁面頂端選擇要執行的分析模式。</div>
-        <div class="usage-step-card"><b>2. 📂 上傳檔案</b>將 Excel 拖曳至主頁面的上傳區域（上限 300MB）。</div>
-        <div class="usage-step-card"><b>3. 🔧 設定參數</b>根據模式需要，調整 MTD 日期、Shop Nature Rate 等進階選項。</div>
-        <div class="usage-step-card"><b>4. ⚙️ 執行轉換</b>點擊「執行報表轉換與分析」，系統將自動過濾、計算並產生彙總表。</div>
-        <div class="usage-step-card"><b>5. 💾 下載成果</b>於視覺化儀表板中即時查閱統計資訊，並一鍵匯出美化後的 Excel 報表。</div>
-    </div>
-</div>
-""", unsafe_allow_html=True)
-
-st.caption(
-    "ℹ️ 2026-11-24 起來源檔新增 `Shop Blocked Qty (CM)`（店舖已安排退貨）：所有模式計算 "
-    "`Shop Stock Qty (CM)` 時會先自動扣減此欄，`Shop Stock Value (CM)` 亦按同一比例調低；"
-    "扣減後為 0 的列不會再被當作有貨。原欄位會保留在 RAW／Export 供對帳，"
-    "上載後主頁面會顯示扣減列數、件數與金額。"
+# 2. 任務導向速選器（置頂：先幫用家選對模式，再按需看細節）
+st.markdown("### 🧭 我想做甚麼？快速選模式")
+_task_keys = [g["key"] for g in TASK_GROUPS]
+_selected_task_key = st.radio(
+    "點選你今日的目標，系統只顯示相關模式與易混淆對照：",
+    _task_keys,
+    horizontal=True,
+    index=0,
+    key="usage_task_selector",
 )
+_active_task = next(g for g in TASK_GROUPS if g["key"] == _selected_task_key)
+st.caption(_active_task["subtitle"])
 
-# 2b. 圖解操作流程（收合於展開區塊，避免進入頁面時即載入圖片拖慢顯示）
-with st.expander("🖼️ 圖解操作流程（實際畫面擷圖）", expanded=False):
-    st.caption("以下為實際操作畫面：先選模式，再上傳檔案。")
-    st.image("assets/guide/01_mode_select_annotated.png", caption="步驟 1：於主頁面頂端選擇分析模式", width="stretch")
-    st.image("assets/guide/02_upload_annotated.png", caption="步驟 2：將 By SKUxShop Excel 拖曳至上傳區域", width="stretch")
 
-# 2c. 轉貨模式選型對照（四個轉貨模式並排，方便先選型再看細則）
-st.markdown("### 🚚 轉貨模式選型對照")
-st.caption(
-    "四個轉貨模式的分工：前兩個屬「派貨型」，把來源店的貨按銷量派完；"
-    "後兩個屬「需求型」，按接收店的 Safety 缺口或容量收貨。"
-    "本表只涵蓋這四個模式，其餘模式見下方各節。"
-)
-st.markdown("""
-<div class="usage-cmp-wrap">
-<table class="usage-cmp">
-<thead>
-<tr>
-<th>項目</th>
-<th class="cmp-push">P90D 0 Sales Review（轉貨模式）<span class="cmp-tag">派貨型 · 清 0 銷售</span></th>
-<th class="cmp-push">ND SKU with Stock Review（轉貨模式）<span class="cmp-tag">派貨型 · 清 ND</span></th>
-<th class="cmp-pull">ND 清貨轉貨（同 OM）（轉貨模式）<span class="cmp-tag">需求型 · 清 ND＋補缺</span></th>
-<th class="cmp-pull">強制清貨（全 SKU）（轉貨模式）<span class="cmp-tag">需求型 · 強制清空</span></th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td class="cmp-dim">轉出來源</td>
-<td>已選店舖、Sold Qty (P90D) ≤ 0 且有庫存；須 90 日真坐貨（LM／LLM &gt; 0）及非 90 天內新品</td>
-<td>已選店舖、RP Type＝ND 且有庫存（不看銷量）</td>
-<td>已選 ND 店舖、淨庫存 &gt; 0；可只清無銷量（D2）或全部 ND（D）；可排除 Nature、可加 RF 過剩（只在「全部 ND」）</td>
-<td>已選店舖、有庫存即可，不分 RP Type</td>
-</tr>
-<tr>
-<td class="cmp-dim">轉出量</td>
-<td>Shop Stock Qty (CM) 全數</td>
-<td>Shop Stock Qty (CM) 全數</td>
-<td>淨庫存全數；RF 過剩 = min(總 − Safety, max(總 × 50%, 2), 淨)</td>
-<td>ND 全數；RF 只出「庫存 − Safety」，Safety 留在店</td>
-</tr>
-<tr>
-<td class="cmp-dim">接收店</td>
-<td>同 SKU、Sold Qty (P90D) &gt; 0、非 ND</td>
-<td>同 SKU、RP Type＝RF、Sold Qty (P90D) &gt; 0</td>
-<td>同 SKU、同一個 OM、RF，且總庫存有 Safety 缺口（在途可計）</td>
-<td>同 SKU、RF、非清貨店，未達容量即可（不必有缺口）</td>
-</tr>
-<tr>
-<td class="cmp-dim">每店收幾多</td>
-<td>按 Sold Qty (P90D) 比例分完（最大餘數法）；可集中 1–5 間、可封 14 日</td>
-<td>同左，同一分配引擎</td>
-<td>緊急：max(Safety, 2)；潛在：補至 Safety；每來源可設不限／2 間／2 間（優化 ×1–2，可加最少 3 件）</td>
-<td>上限 max(Safety × 2, 3) 件，已收會扣減</td>
-</tr>
-<tr>
-<td class="cmp-dim">排序與 OM</td>
-<td>銷量降序；不分 OM</td>
-<td>銷量降序；不分 OM</td>
-<td>緊急 → 潛在；同級 Tourist → Mix → Non Tourist（可關）或銷量；只配同一個 OM</td>
-<td>無貨優先 → 低於 Safety → 容量內；同級銷量；同一個 OM（預設）或跨 OM</td>
-</tr>
-<tr>
-<td class="cmp-dim">清不完</td>
-<td>未分配，保留原店</td>
-<td>未分配，保留原店</td>
-<td>需求已滿，保留原店（來源剩 1 件會微調）</td>
-<td>容量已滿／無接收店，保留原店</td>
-</tr>
-<tr>
-<td class="cmp-dim">適合場景</td>
-<td>清理 90 日零銷售死貨</td>
-<td>清理 ND 庫存（仍有少量銷售亦可）</td>
-<td>清 ND 同時補同區缺貨，避免跨區</td>
-<td>退倉／換季／轉陳列，要一定清空</td>
-</tr>
-</tbody>
-</table>
-</div>
-<div class="usage-pick">
-    <div class="usage-pick-row"><b>情境一</b><span>只想清掉死貨，接收店有賣就分 → P90D 0 Sales Review（轉貨模式）／ND SKU with Stock Review（轉貨模式）</span></div>
-    <div class="usage-pick-row"><b>情境二</b><span>要清 ND，但只補真正缺貨的同區店、不想跨區 → ND 清貨轉貨（同 OM）</span></div>
-    <div class="usage-pick-row"><b>情境三</b><span>退倉／換季／轉陳列，要一定清空（必要時跨區）→ 強制清貨（全 SKU）</span></div>
-    <div class="usage-pick-row warn"><b>留意</b><span>強制清貨不要求缺口，會有店收到高於 Safety；RF 來源只出 Safety 以上，要連 Safety 一齊清走須用 ND 清貨。</span></div>
-</div>
-""", unsafe_allow_html=True)
-st.caption(
-    "共通：勾選轉出店 → 可先做 MCH 篩選 → 執行；四個模式都輸出六張工作表"
-    "（說明／轉貨單／轉出店舖彙總／接收店舖彙總／SKU 轉貨彙總／MCH1 分類彙總），"
-    "ND 清貨另可加「合併轉貨單」；Site Code × SKU 重複即停止計算。"
-)
+def _build_mode_cards_html(labels):
+    cards = []
+    for lbl in labels:
+        info = MODE_QUICK_INFO.get(lbl)
+        if not info:
+            continue
+        accent = f" {info['accent']}" if info.get("accent") else ""
+        pill_cls = f" {info['pill_class']}" if info.get("pill_class") else ""
+        cards.append(
+            f'<div class="guide-mode-card{accent}">'
+            f'<div class="guide-card-head">'
+            f'<span class="guide-card-title">{html.escape(info["mode_name"])}</span>'
+            f'<span class="guide-card-pill{pill_cls}">{html.escape(info["tag"])}</span>'
+            f'</div>'
+            f'<div class="guide-card-when"><b>何時用：</b>{html.escape(info["when"])}</div>'
+            f'<div class="guide-card-diff"><b>留意：</b>{html.escape(info["diff"])}</div>'
+            f'<div class="guide-card-out">📄 <b>先看工作表：</b>{html.escape(info["first_sheet"])}</div>'
+            f'</div>'
+        )
+    return '<div class="guide-cards-grid">' + "".join(cards) + "</div>"
 
-# 3. 各模式說明與計算規則（每個模式一個收合區塊）
-st.markdown("### 🎯 各模式說明與核心計算規則")
-st.caption("點開任一模式，查看該模式的用途說明（🎯）與核心計算規則（⚙️）。")
+
+st.markdown(_build_mode_cards_html(_active_task["mode_labels"]), unsafe_allow_html=True)
+
+with st.expander(_active_task["compare_title"], expanded=True):
+    st.markdown(_active_task["compare_html"], unsafe_allow_html=True)
+
+# 3. 各模式完整說明資料（渲染區位於清單之後，支援分類篩選、搜尋與三段分頁）
 
 MODES = [
     ("📦 Overstock Review",
@@ -671,18 +600,110 @@ def _render_figures(specs):
                     st.caption(_fig["caption"])
 
 
-for _label, _desc, _rules, *_extra in MODES:
-    with st.expander(_label, expanded=False):
-        st.markdown("#### 🎯 模式說明")
-        st.markdown(_desc)
-        _render_figures(_figures_of(_extra, first=True))
-        if _rules:
-            st.markdown("#### ⚙️ 核心計算規則")
-            st.markdown(_rules)
-        _render_figures(_figures_of(_extra, first=False))
+st.markdown("### 📚 各模式詳細說明與計算規則")
+st.caption("按分類或關鍵字快速篩選；點開任一模式，預設先看「📌 30 秒速覽」，需要核對公式或欄位時再切換分頁。")
 
-# 4. 必要欄位檢核標準（單一 HTML 區塊）
-st.markdown("""
+_fcol1, _fcol2 = st.columns([1.2, 2])
+with _fcol1:
+    _selected_cat = st.selectbox(
+        "按分類篩選",
+        CATEGORY_OPTIONS,
+        index=0,
+        key="usage_mode_cat_filter",
+    )
+with _fcol2:
+    _search_kw = st.text_input(
+        "🔎 搜尋模式名稱、用途或關鍵字",
+        placeholder="例如：ND、Safety、OM、Top 80%、Must Carry、RAW...",
+        key="usage_mode_search",
+    ).strip().lower()
+
+_filtered_modes = []
+for _item in MODES:
+    _label, _desc, _rules, *_extra = _item
+    _info = MODE_QUICK_INFO.get(_label, {})
+    if _selected_cat != CATEGORY_OPTIONS[0] and _info.get("category") != _selected_cat:
+        continue
+    if _search_kw:
+        _haystack = " ".join([
+            _label,
+            _info.get("mode_name", ""),
+            _info.get("tag", ""),
+            _info.get("when", ""),
+            _info.get("diff", ""),
+            _info.get("first_sheet", ""),
+            _info.get("required_cols", ""),
+            _desc or "",
+            _rules or "",
+        ]).lower()
+        if _search_kw not in _haystack:
+            continue
+    _filtered_modes.append(_item)
+
+st.caption(f"目前顯示 **{len(_filtered_modes)} / {len(MODES)}** 個模式。")
+
+if not _filtered_modes:
+    st.info("找不到符合條件的模式，請清除關鍵字或改選「全部模式（22）」。")
+else:
+    for _label, _desc, _rules, *_extra in _filtered_modes:
+        _info = MODE_QUICK_INFO.get(_label, {})
+        _tag = _info.get("tag", "")
+        _exp_title = f"{_label}　·　{_tag}" if _tag else _label
+        with st.expander(_exp_title, expanded=False):
+            _t_quick, _t_detail, _t_cols = st.tabs([
+                "📌 30 秒速覽",
+                "⚙️ 詳細說明與計算規則（稽核參考）",
+                "📋 必要欄位",
+            ])
+            with _t_quick:
+                if _info:
+                    st.markdown(
+                        f'<div class="guide-quick-box">'
+                        f'<div class="guide-quick-row"><b>適合情境：</b>{html.escape(_info["when"])}</div>'
+                        f'<div class="guide-quick-row warn"><b>不要選錯：</b>{html.escape(_info["diff"])}</div>'
+                        f'<div class="guide-quick-row"><b>關鍵前提：</b>{html.escape(_info["input_tip"])}</div>'
+                        f'<div class="guide-quick-row"><b>匯出後先看：</b>{html.escape(_info["first_sheet"])}</div>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+                _render_figures(_figures_of(_extra, first=True))
+            with _t_detail:
+                st.markdown("#### 🎯 詳細功能說明")
+                st.markdown(_desc)
+                if _rules:
+                    st.markdown("#### ⚙️ 核心計算規則")
+                    st.markdown(_rules)
+                _render_figures(_figures_of(_extra, first=False))
+            with _t_cols:
+                if _info.get("required_cols"):
+                    st.markdown(_info["required_cols"])
+                st.caption("註：所有模式均自動先從 `Shop Stock Qty (CM)` 扣減 `Shop Blocked Qty (CM)`（如有該欄）。")
+
+# 4. 操作流程、畫面擷圖與共用資料規則（收合於底部，保持首屏清爽）
+st.markdown("### 🛠️ 新手操作指引與共用資料規則")
+
+with st.expander("📋 第一次使用？5 步操作流程與實際畫面擷圖", expanded=False):
+    st.markdown("""
+    <div class="usage-steps-grid" style="margin-top: 0.25rem; margin-bottom: 1rem;">
+        <div class="usage-step-card"><b>1. 🎯 選擇模式</b>於「分析工具」頁主頁面頂端選擇要執行的分析模式。</div>
+        <div class="usage-step-card"><b>2. 📂 上傳檔案</b>將 Excel 拖曳至主頁面的上傳區域（上限 300MB）。</div>
+        <div class="usage-step-card"><b>3. 🔧 設定參數</b>根據模式需要，調整 MTD 日期、周轉天數等選項。</div>
+        <div class="usage-step-card"><b>4. ⚙️ 執行轉換</b>點擊「執行報表轉換與分析」，系統自動過濾、計算並產生彙總表。</div>
+        <div class="usage-step-card"><b>5. 💾 下載成果</b>於儀表板即時查閱統計資料，並一鍵匯出美化後的 Excel 報表。</div>
+    </div>
+    """, unsafe_allow_html=True)
+    st.caption("以下為實際操作畫面：先選模式，再上傳檔案。")
+    st.image("assets/guide/01_mode_select_annotated.png", caption="步驟 1：於主頁面頂端選擇分析模式", width="stretch")
+    st.image("assets/guide/02_upload_annotated.png", caption="步驟 2：將 By SKUxShop Excel 拖曳至上傳區域", width="stretch")
+
+with st.expander("ℹ️ 共用資料處理規則（Shop Blocked Qty 扣減、LLM 欄位、全模式必要欄位總表）", expanded=False):
+    st.info(
+        "ℹ️ 2026-11-24 起來源檔新增 `Shop Blocked Qty (CM)`（店舖已安排退貨）：所有模式計算 "
+        "`Shop Stock Qty (CM)` 時會先自動扣減此欄，`Shop Stock Value (CM)` 亦按同一比例調低；"
+        "扣減後為 0 的列不會再被當作有貨。原欄位會保留在 RAW／Export 供對帳，"
+        "上載後主頁面會顯示扣減列數、件數與金額。"
+    )
+    st.markdown("""
 <div class="custom-card">
     <h3 style="margin-top: 0;">🔍 必要欄位檢核標準</h3>
     <p style="font-weight: 600; color: #1e293b; margin-bottom: 0.4rem;">共用必要欄位（依模式檢核，混合模式不要求未參與計算的 Shop Stock Status）：</p>
@@ -702,7 +723,7 @@ st.markdown("""
         <li>✅ <b>ND SKU with Stock Review(轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／RP Type／Sold Qty (P90D)／Shop Stock Qty (CM)；RP Type 缺失即停止；Item_Shop 缺欄時 Shop Name 留空並列 warning)</span></li>
         <li>✅ <b>強制清貨（全 SKU） (轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／Sold Qty (P90D)／Shop Stock Qty (CM)／RP Type／Adj. Safety Stock；OM 選填)</span></li>
         <li>✅ <b>ND 清貨轉貨(同 OM) (轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／RP Type／Sold Qty (P90D)／Shop Stock Qty (CM)／Adj. Safety Stock 或 Safety Stock (現時)；RP Type 或 Safety 缺失即停止；OM 為選填，缺欄時全部店舖視為同一組並列 warning)</span></li>
-        <li>✅ <b>Safety Stock 月度變化分析</b> <span style="color:#0369a1;font-size:0.84em">(MONTH／YEAR（尾部欄位，恒為必要）／Site Code／Adj. Safety Stock／RP Type／Sold Qty (CM - MTD)／Net Sales (CM - MTD)／Shop Stock Qty (CM))</span></li>
+        <li>✅ <b>Safety Stock 月度變化分析</b> <span style="color:#0369a1;font-size:0.84em">(MONTH／YEAR（尾部欄位，恆為必要）／Site Code／Adj. Safety Stock／RP Type／Sold Qty (CM - MTD)／Net Sales (CM - MTD)／Shop Stock Qty (CM))</span></li>
         <li>✅ <b>店舖精簡SKU模式</b> <span style="color:#0369a1;font-size:0.84em">(Sold Qty (P90D)／Shop Stock Qty (LLM)、(LM) 或 (CM) 至少一個；三者同時缺失才停止；金額口徑須 Net Sales (M-2)／(M-1)／(CM - MTD)，缺欄時只出件數判定並列 warning；Top 比例可選 70%／80%)</span></li>
         <li>✅ <b>店舖精簡SKU模式(指定店舖)</b> <span style="color:#0369a1;font-size:0.84em">(同上＋Site Code；Top 比例可選 70%／80%；金額口徑須 Net Sales (M-2)／(M-1)／(CM - MTD)，缺欄時只出件數兩欄並列 warning；Shop Nature 缺失時 Nature 判定欄留空，不停止；Top N% 分組可選 MCH2（預設）／MC／Adj. SST，所選欄缺失時按 MCH2 → MC → Adj. SST 退回（再缺則單一分組）並列 warning)</span></li>
         <li>✅ <b>RAW 明細轉化</b>／<b>RAW 明細轉化 (不含 Value)</b> <span style="color:#0369a1;font-size:0.84em">(無額外必要欄位，沿用共用必要欄位；Item_Shop 缺欄時 SKU Desc／Shop Name 留空並列 warning；兩變體只差在是否刪除欄名含「Value」的欄位)</span></li>

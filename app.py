@@ -407,6 +407,12 @@ button[kind="secondary"]:hover:not(:disabled) {
     margin-right: 8px;
     vertical-align: middle;
 }
+.mode-desc-banner .mode-guide-hint {
+    color: #64748b;
+    font-size: 0.78rem;
+    margin-left: 6px;
+    white-space: nowrap;
+}
 
 /* ---- 介面優化：橫向單選按鈕 (Radio Group) 膠囊卡片化 ---- */
 div[data-testid="stRadio"] > div[role="radiogroup"] {
@@ -539,6 +545,94 @@ div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
 }
 .usage-pick-row.warn { background: #fffbeb; }
 .usage-pick-row.warn b { color: #9a3412; }
+
+/* ---- 使用說明頁：任務導向速選卡與模式速覽卡 ---- */
+.guide-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+    gap: 12px;
+    margin: 0.65rem 0 0.9rem 0;
+}
+.guide-mode-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-top: 4px solid #0284c7;
+    border-radius: 12px;
+    padding: 0.85rem 1rem;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.guide-mode-card.accent-amber { border-top-color: #d97706; }
+.guide-mode-card.accent-emerald { border-top-color: #059669; }
+.guide-mode-card.accent-violet { border-top-color: #7c3aed; }
+.guide-mode-card.accent-slate { border-top-color: #475569; }
+.guide-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.guide-card-title {
+    font-weight: 700;
+    font-size: 0.92rem;
+    color: #0f172a;
+}
+.guide-card-pill {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #f0f9ff;
+    color: #0369a1;
+    border: 1px solid #bae6fd;
+}
+.guide-card-pill.pill-amber { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
+.guide-card-pill.pill-emerald { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+.guide-card-pill.pill-violet { background: #f5f3ff; color: #5b21b6; border-color: #ddd6fe; }
+.guide-card-pill.pill-slate { background: #f1f5f9; color: #334155; border-color: #cbd5e1; }
+.guide-card-when {
+    font-size: 0.84rem;
+    color: #1e293b;
+    line-height: 1.5;
+}
+.guide-card-diff {
+    font-size: 0.78rem;
+    color: #9a3412;
+    background: #fffbeb;
+    border-left: 3px solid #f59e0b;
+    padding: 4px 8px;
+    border-radius: 4px;
+    line-height: 1.45;
+}
+.guide-card-out {
+    font-size: 0.77rem;
+    color: #475569;
+    margin-top: auto;
+    padding-top: 4px;
+    border-top: 1px dashed #e2e8f0;
+}
+.guide-quick-box {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 0.8rem 1rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.86rem;
+    line-height: 1.65;
+    color: #1e293b;
+}
+.guide-quick-row {
+    margin-bottom: 0.35rem;
+}
+.guide-quick-row:last-child { margin-bottom: 0; }
+.guide-quick-row b {
+    color: #0369a1;
+    margin-right: 4px;
+}
+.guide-quick-row.warn b { color: #b45309; }
 
 .col-badge {
     display: inline-block;
