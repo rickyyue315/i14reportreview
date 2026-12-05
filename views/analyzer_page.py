@@ -2146,6 +2146,147 @@ if uploaded_file is not None:
                 width='stretch',
             )
     elif mode == "Safety Stock x NetStock Review":
+        _HY_SCENARIO_PRESETS = {
+            "standard": {
+                "label": "標準單向補貨",
+                "btn_title": "🧭 標準單向補貨",
+                "btn_sub": "只補遊客區 · 14 日 / D001<100",
+                "desc": "沿用日常標準：只向遊客區補貨（Non Tourist → Mix），TurnDay 14 日、D001 門檻 100 件，Safety 基準 10／9／7 日。",
+                "ttd": 14, "d001": 100, "sd": (10, 9, 7),
+                "bidir": False, "nd_priority": False, "sales_reb": False,
+                "urgent": False, "pool_nd_ex": False, "real_supply": False, "return_d001": False,
+            },
+            "bidirectional": {
+                "label": "全線雙向平衡",
+                "btn_title": "🔁 全線雙向平衡",
+                "btn_sub": "開雙向 ＋ ND 優先轉出",
+                "desc": "允許跨區雙向調貨拉平存貨，同池內先由 ND 停補貨店舖轉出，並以缺貨深度優先及實際可轉出量消除假陽性。",
+                "ttd": 14, "d001": 100, "sd": (10, 9, 7),
+                "bidir": True, "nd_priority": True, "sales_reb": False,
+                "urgent": True, "pool_nd_ex": False, "real_supply": True, "return_d001": False,
+            },
+            "sales_rescue": {
+                "label": "暢銷店救缺貨",
+                "btn_title": "⚖️ 暢銷店救缺貨",
+                "btn_sub": "開銷量再平衡 ＋ ND 優先轉出",
+                "desc": "讓高銷缺貨店優先加入調入需求，池健康度排除 ND 死庫存，同池內先由 ND 店舖轉出，快速釋放死貨支援暢銷店。",
+                "ttd": 14, "d001": 100, "sd": (10, 9, 7),
+                "bidir": False, "nd_priority": True, "sales_reb": True,
+                "urgent": True, "pool_nd_ex": True, "real_supply": True, "return_d001": False,
+            },
+            "peak_tight": {
+                "label": "旺季緊密調貨",
+                "btn_title": "🔥 旺季緊密調貨",
+                "btn_sub": "10 日 / D001<200 ＋ 雙向 ＋ 再平衡",
+                "desc": "旺季提早觸發調貨（TurnDay 收緊至 10 日、D001 門檻提高至 200 件），全開雙向調貨、ND 優先、銷量再平衡與缺貨深度優先。",
+                "ttd": 10, "d001": 200, "sd": (10, 10, 8),
+                "bidir": True, "nd_priority": True, "sales_reb": True,
+                "urgent": True, "pool_nd_ex": True, "real_supply": True, "return_d001": False,
+            },
+        }
+
+        def _apply_hy_scenario(sc_key):
+            if not sc_key or sc_key not in _HY_SCENARIO_PRESETS:
+                st.session_state["hy_scenario_key"] = None
+                st.toast("已切換為自訂參數模式，可於下方自由微調。", icon="🛠️")
+                return
+            cfg = _HY_SCENARIO_PRESETS[sc_key]
+            st.session_state["hy_scenario_key"] = sc_key
+            st.session_state["hy_ttd"] = int(cfg["ttd"])
+            st.session_state["hy_d001"] = int(cfg["d001"])
+            st.session_state["hy_sd_tourist"] = int(cfg["sd"][0])
+            st.session_state["hy_sd_mix"] = int(cfg["sd"][1])
+            st.session_state["hy_sd_nt"] = int(cfg["sd"][2])
+            st.session_state["hy_bidir"] = bool(cfg["bidir"])
+            st.session_state["hy_nd_priority"] = bool(cfg["nd_priority"])
+            st.session_state["hy_sales_reb"] = bool(cfg["sales_reb"])
+            st.session_state["hy_urgent_first"] = bool(cfg["urgent"])
+            st.session_state["hy_pool_nd_ex"] = bool(cfg["pool_nd_ex"])
+            st.session_state["hy_real_supply"] = bool(cfg["real_supply"])
+            st.session_state["hy_return_d001"] = bool(cfg["return_d001"])
+            st.toast(f"已載入情景：{cfg['label']}", icon="✅")
+
+        _hy_sc_key = st.session_state.get("hy_scenario_key")
+        if _hy_sc_key not in _HY_SCENARIO_PRESETS:
+            _hy_sc_key = None
+
+        with st.container(border=True):
+            _hy_hl, _hy_hr = st.columns([5, 1])
+            with _hy_hl:
+                st.markdown(
+                    """
+                    <div style="border-left: 4px solid #2563EB; background: #EFF6FF; padding: 10px 14px; border-radius: 8px; margin-bottom: 8px;">
+                        <div style="font-size: 16px; font-weight: 700; color: #1E3A8A;">⚡ 步驟 0：選擇調貨與安全庫存檢視情景（一鍵載入建議組合）</div>
+                        <div style="font-size: 13px; color: #1E40AF; margin-top: 2px;">
+                            一鍵自動設定雙向調貨、ND 優先轉出、銷量再平衡及 TurnDay／D001 門檻；載入後仍可於下方微調。
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with _hy_hr:
+                st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+                st.button(
+                    "恢復自訂參數",
+                    key="hy_sc_btn_custom",
+                    type="secondary",
+                    width="stretch",
+                    disabled=(_hy_sc_key is None),
+                    on_click=_apply_hy_scenario,
+                    args=(None,),
+                    help="保留目前數值並取消情景標籤，方便自由手動調整。",
+                )
+
+            _hy_cols = st.columns(len(_HY_SCENARIO_PRESETS))
+            for _idx, (_hk, _hcfg) in enumerate(_HY_SCENARIO_PRESETS.items()):
+                _active = (_hy_sc_key == _hk)
+                _blbl = f"{_hcfg['btn_title']}（已套用）\n{_hcfg['btn_sub']}" if _active else f"{_hcfg['btn_title']}\n{_hcfg['btn_sub']}"
+                with _hy_cols[_idx]:
+                    st.button(
+                        _blbl,
+                        key=f"hy_sc_btn_{_hk}",
+                        type="primary" if _active else "secondary",
+                        width="stretch",
+                        on_click=_apply_hy_scenario,
+                        args=(_hk,),
+                        help=_hcfg["desc"],
+                    )
+
+            if _hy_sc_key:
+                _hcfg = _HY_SCENARIO_PRESETS[_hy_sc_key]
+                _hchips = [
+                    (f"TurnDay 門檻：{_hcfg['ttd']} 日", _hcfg["ttd"] != 14),
+                    (f"D001 門檻：{_hcfg['d001']} 件", _hcfg["d001"] != 100),
+                    (f"Safety 基準：{_hcfg['sd'][0]}/{_hcfg['sd'][1]}/{_hcfg['sd'][2]} 日", False),
+                    (f"雙向調貨：{'開啟' if _hcfg['bidir'] else '關閉'}", bool(_hcfg["bidir"])),
+                    (f"ND 優先轉出：{'開啟' if _hcfg['nd_priority'] else '關閉'}", bool(_hcfg["nd_priority"])),
+                    (f"銷量再平衡：{'開啟' if _hcfg['sales_reb'] else '關閉'}", bool(_hcfg["sales_reb"])),
+                    (f"缺貨深度優先：{'開啟' if _hcfg['urgent'] else '關閉'}", bool(_hcfg["urgent"])),
+                ]
+                _hchips_html = "".join(
+                    (
+                        "<span style='display:inline-block; padding:4px 11px; margin:3px 6px 3px 0; border-radius:999px; font-size:12.5px; "
+                        + ("background:#DBEAFE; color:#1D4ED8; border:1px solid #93C5FD; font-weight:600;'>"
+                           if _hi else "background:#FFFFFF; color:#334155; border:1px solid #E2E8F0;'>")
+                        + f"{_txt}</span>"
+                    )
+                    for _txt, _hi in _hchips
+                )
+                st.markdown(
+                    f"""
+                    <div style="background:#EFF6FF; border:1px solid #BFDBFE; border-radius:10px; padding:12px 14px; margin-top:8px;">
+                        <div style="font-size:14px; font-weight:700; color:#1E3A8A; margin-bottom:4px;">
+                            目前套用：{_hcfg['label']}
+                            <span style="font-weight:400; color:#1E40AF; font-size:13px; margin-left:8px;">{_hcfg['desc']}</span>
+                        </div>
+                        <div style="margin-top:6px;">{_hchips_html}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.caption("目前為「**自訂參數**」：可點選上方任一情景一鍵載入建議設定，或直接於下方手動微調。")
+
         with st.expander("🔀 調貨事件 Review Safety 設定說明（點選展開）", expanded=False):
             st.caption("🔀 **調貨事件 Review Safety 設定**：沿用 Stock Checking 調貨規則（14 日目標、NT 優先→Mix 補足）後，以 **Safety 基準周轉天數**（按 Shop Nature 分別設定，預設 Tourist 10 / Mix 9 / Non Tourist 7 日，可調 7–10）Review Safety Stock 設定 — 需調入列若現有設定低於所需量 → 「Safety 設定不足」；有貨可轉出列若現有設定高於生效基準 → 「Safety 設定過高」，並給出建議調整值與調整量（**下調建議補底 3 件**——受限 SAP MOQ，Safety 1–2 件難以補貨：現有 ≥ 3 件而下調至 1–2 件者建議最低 3 件；現有本身 1–2 件不強制上調；零銷售歸零建議不受保底；上調建議照常）。另附 **全列預防性 Safety 設定建議**（統計範圍為全部店舖×SKU 列，不依賴調貨事件；ND 列不作上調）：RAW「全列」五欄與「🛡️ Safety 設定建議 (全列)」分頁供一次過設定適合的 Safety Stock，減少日後調貨次數。主表另附「建議 Safety 設定值 Turnday」（建議值 ÷ (P90D 月均 ÷ 30)，月均 0 留空），受保底影響的建議在店舖問題 SKU 建議方法加註保底原因。Safety 基準與調貨的 14 日線**互相獨立**（調整 Safety 天數不會改變任何調貨數字）。調貨結果分 **不限OM** 與 **同OM**（來源店須與需求店同 OM）兩套對照；OM 限制只影響調貨分配，不影響 Safety Review 與建議調整。調貨段除 Stock Checking 規則外，另含本模式的資料品質補正（Shop Nature 正規化、月銷空白／為 0 但有 P90D 銷售時逐列回補、D001 逐列 Net→Stock 回補），同檔與 Stock Checking 模式的結果可能有細微差異。可勾選 **允許雙向調貨**：存貨偏重遊客區時，Mix / Non Tourist 缺貨店舖亦可調入、遊客區店舖可轉出。可選擇 **分類維度**（預設 Shop Nature）：改以 RP Type（RF＝可補貨／ND＝不可補貨）、Shop Nature＋RP Type、OM、Shop Nature＋OM、銷量（高銷／中銷／低銷／零銷 四帶）或 銷量＋Shop Nature（Nature×銷量帶 12 組）分類；其中 OM／銷量／銷量＋Shop Nature 維度計算與預設相同，僅 Summary／交叉表改按 OM、Nature×OM、銷量帶或 Nature×銷量帶分組（TurnDay 與 Safety 基準天數恆按 Shop Nature）；**RP Type 為 ND 的店舖列一律不作調貨需求方（仍可作供應方轉出）**。來源缺「OM」欄或全欄空白時，OM 兩個維度退回 Shop Nature。可勾選 **ND 優先轉出**（預設關閉）：同一 Shop Nature 池內 **RP Type＝ND 的店舖先於 RF 店舖轉出**（池間順序仍為 Non Tourist → Mix → Tourist，轉出資格一律不放寬），只改變逐列轉出量與調貨來源，**不影響 Safety Review 與建議調整量**。RAW／主表恆附 **銷量帶**（同 SKU 內按 Sold Qty (P90D) 排名分帶）與 **銷量存貨分類**（高銷缺貨／低銷積壓／零銷積壓／正常；店舖周轉日數門檻預設缺貨 7 日、積壓 30 日、保底 2 件，與調貨 14 日線及 Safety 基準天數互相獨立）；「Review 摘要」另附 **⑤ 銷量 × 存貨分類交叉表**（統計範圍為全部店舖×SKU 列）與 **⑥ 全列 Safety 調整方向分類／明細**。可勾選 **啟用銷量再平衡**（預設關閉）：高銷缺貨的 RF 店舖列即使所屬 Nature 池不缺貨亦可加入調貨需求方（仍須 D001 低於門檻、補到 14 日需求 > 0 且同 SKU 有貨可調），積壓列經既有轉出判定提供來源；跟隨單向／雙向框架，自我調貨／同 Nature／同OM 守衛與池級歸零不放寬。另附 SKU 級 **Summary**（按所選維度分組的庫存/銷量佔比與「存貨偏重提示」，偏重數值以醒目橘色底色加強顯示，存貨偏低分組另以淺藍底標示庫存佔比欄；以銷量／銷量＋Shop Nature 分類時，零銷組「加總 - Shop Stock Qty (CM) %」大於 0% 另以醒目紅底標示——零銷售而仍有存貨，理論上全屬 Overstock）。")
 
@@ -2212,140 +2353,163 @@ if uploaded_file is not None:
         _safety_days = {
             "Tourist": int(sd_tourist), "Mix": int(sd_mix), "Non Tourist": int(sd_nt),
         }
-        bidirectional = st.checkbox(
-            "🔁 允許雙向調貨（任何 Nature 缺貨皆可調入，遊客區店舖亦可轉出）",
-            value=False, key="hy_bidir",
-            help="預設關閉：維持現行規則（只向遊客區調入，來源 Mix / Non Tourist）。"
-                 "開啟後任何 Nature 加總 TurnDay 低於門檻且其他任一 Nature 有貨即標示需要調貨；"
-                 "新增「可轉出貨量 (Tourist)」與 Summary「由Tourist 店舖預計調出數量」欄位，"
-                 "來源優先序固定 Non Tourist → Mix → Tourist。"
-        )
-        nd_priority = st.checkbox(
-            "🥇 ND 優先轉出（同一 Shop Nature 池內，RP Type＝ND 的店舖先於 RF 轉出）",
-            value=False, key="hy_nd_priority",
-            help="預設關閉：池內按來源檔列序取用（現行規則）。"
-                 "開啟後「同一 Shop Nature 池內」RP Type＝ND 的來源列先於 RF 列被取用，"
-                 "池間順序仍為 Non Tourist → Mix → Tourist（雙向時才含 Tourist），"
-                 "展開為 Non Tourist-ND → Non Tourist-RF → Mix-ND → Mix-RF → Tourist-ND → Tourist-RF；"
-                 "ND／RF 兩段各自維持來源檔列序（不按可轉出貨量重排）。\n"
-                 "轉出資格一律不放寬：仍須該池加總 TurnDay ≥ 門檻、該列有 14 日超額（零銷售有貨列為全數庫存）、"
-                 "非自我調貨、非同 Nature（「以 RP Type 分類」維度允許同 Nature 互調）、同OM 變體另須同 OM；"
-                 "ND 列仍不作調貨需求方。\n"
-                 "本開關只改變調貨分配結果（轉出量／調貨來源／事件類型／調貨後庫存與 TurnDay），"
-                 "不影響 Safety Review、建議 Safety 設定值與調整量。"
-                  "「ND」的定義為正規化後非 RF（含無法辨識而歸入 ND 的列）；來源檔缺「RP Type」欄時自動失效並列 warning。"
-         )
-        st.markdown("**📈 銷量分類與銷量再平衡**")
-        _sales_hint = (
-            "「銷量帶」與「銷量存貨分類」兩個顯示欄位恆輸出（RAW／主表，全列覆蓋），不受本開關影響；"
-            "開關只控制是否讓「高銷缺貨」店舖列加入調貨需求方與積壓列經既有來源判定轉出。"
-        )
-        sales_rebalance = st.checkbox(
-            "⚖️ 啟用銷量再平衡（高銷缺貨店舖可調入＋低銷／零銷積壓列可轉出）",
-            value=False, key="hy_sales_reb",
-            help="預設關閉：調貨需求判定維持現行規則（按 Nature 池加總 TurnDay）。"
-                 "開啟後，同 SKU 內銷量屬高銷帶且店舖周轉日數低於缺貨線的店舖×SKU 列，"
-                 "即使所屬 Nature 池整體不缺貨，也可加入調貨需求方（仍須 RP Type＝RF、"
-                 "補到 14 日需求 > 0、D001 < 門檻且同 SKU 有貨可調）；"
-                 "積壓列（低銷／零銷且達積壓線與保底件數）經既有轉出判定提供來源。"
-                 "單向模式需求方仍限 Tourist 列、轉出池仍限 Mix／Non Tourist（跟隨「允許雙向調貨」框架）；"
-                 "自我調貨／同 Nature／同OM 守衛與池級歸零全部保留；"
-                 "Safety 分類欄位屬觀察層，與調貨的 14 日線及 Safety 基準天數互相獨立。"
-        )
-        _sales_cols = st.columns(3)
-        with _sales_cols[0]:
-            sales_oos_days = st.number_input(
-                "📉 高銷缺貨線 (日)",
-                min_value=_HYBRID_SALES_OOS_DAYS_MIN, max_value=_HYBRID_SALES_OOS_DAYS_MAX,
-                value=_HYBRID_SALES_OOS_DAYS_DEFAULT, step=1, key="hy_sales_oos",
-                help="店舖周轉日數（Shop Stock Qty (CM) ÷ 生效月銷 × 30.5）低於此值且銷量帶＝高銷 → 「高銷缺貨」。"
-                     + _sales_hint
-            )
-        with _sales_cols[1]:
-            sales_overstock_days = st.number_input(
-                "📦 低銷積壓線 (日)",
-                min_value=_HYBRID_SALES_OVERSTOCK_DAYS_MIN, max_value=_HYBRID_SALES_OVERSTOCK_DAYS_MAX,
-                value=_HYBRID_SALES_OVERSTOCK_DAYS_DEFAULT, step=1, key="hy_sales_over",
-                help="銷量帶＝低銷且店舖周轉日數不少於此值且庫存達保底件數 → 「低銷積壓」（零銷不計周轉，只看保底件數）。"
-                     + _sales_hint
-            )
-        with _sales_cols[2]:
-            sales_overstock_min_units = st.number_input(
-                "🧱 積壓保底件數 (件)",
-                min_value=_HYBRID_SALES_OVERSTOCK_MIN_UNITS_MIN, max_value=_HYBRID_SALES_OVERSTOCK_MIN_UNITS_MAX,
-                value=_HYBRID_SALES_OVERSTOCK_MIN_UNITS_DEFAULT, step=1, key="hy_sales_minu",
-                help="低銷／零銷積壓分類要求庫存不少於此件數，避免尾數庫存誤報積壓。"
-                     + _sales_hint
-            )
-        st.markdown("**🚚 調貨分配順序與池健康度口徑**")
-        urgent_first = st.checkbox(
-            "🆘 缺貨深度優先（供給不足時先補周轉日數最淺的店舖）",
-            value=False, key="hy_urgent_first",
-            help="預設關閉：同一 SKU 內需求列按需求量由大→小分配（現行規則）。"
-                 "開啟後改為按**店舖周轉日數由淺至深**分配——周轉日數＝該列調貨前 "
-                 "Shop Stock Qty (CM) ÷ 生效月銷 × 30.5，數值越低＝缺貨越深。\n"
-                 "解決的問題：供給不足時，0 庫存的斷貨店舖會被需求量較大的「快滿」店舖蓋過，"
-                 "結果分文未得仍舊斷貨；開啟後最深缺貨者先獲調入。\n"
-                 "同周轉日數時仍以需求量為次要鍵，故同深度行為與現行一致。\n"
-                 "只改變同 SKU 內需求列的分配次序（實際調入量／調入缺口／調貨來源／調貨後庫存與 TurnDay）；"
-                 "觸發判定、轉出資格、池門檻與 Safety Review、建議調整量全部不變。"
-        )
-        pool_nd_exclude = st.checkbox(
-            "🎯 池健康度排除 ND 死庫存（ND 店舖不會再補貨，其庫存不計入需求側門檻）",
-            value=False, key="hy_pool_nd_ex",
-            help="預設關閉：該 Nature 的 SKU 級加總 TurnDay 計全部列（含 ND）。\n"
-                 "問題：ND 店舖永不補貨，其庫存不會再進來，卻會灌高加總 TurnDay，"
-                 "令該池真實缺貨的 RF 店舖因「池看來健康」而不被標示需要調貨"
-                 "（例如 Tourist-ND 店持有 300 件 → Tourist 池 TurnDay 300 → "
-                 "同 SKU 的 0 庫存 RF 店舖連同可用的 Non Tourist 供應完全未被觸發）。\n"
-                 "開啟後**需求側門檻**（判定該 Nature 是否缺貨）只計 RP Type＝RF 列，"
-                 "門檻所用數值另存「加總 TurnDay (RF)」三欄供稽核；"
-                 "原有全列「加總 TurnDay」欄位值不變（資料契約），Summary 與店舖問題 SKU 亦維持全列口徑。\n"
-                 "**供給側（可轉出池級門檻）維持計全部列（含 ND）**——ND 死庫存正是最該清走的貨，"
-                 "「池看來健康」在此是正確訊號；若一併排除反而會把池判為不足而鎖死，"
-                 "與「ND 優先轉出」的用意相反。\n"
-                 "因此觸發面只會擴大不會收縮。缺「RP Type」欄時自動失效並列 warning。"
-        )
-        real_supply_gate = st.checkbox(
-            "📦 有貨可調改用實際可轉出量（消除「標示需要調貨但一件都調不到」的假陽性列）",
-            value=False, key="hy_real_supply",
-            help="預設關閉：該 Nature 池加總 TurnDay 達門檻即視為有貨可調。\n"
-                 "問題：池內可能沒有任何一列有 14 日超額；且某 Nature 完全沒有列時其加總 TurnDay "
-                 "為無窮大而令門檻**空過**。兩者都會產生「標示需要調貨、實際調入量 0、"
-                 "調入缺口＝全部需求」而無任何可調出貨的假陽性事件列，與真正「部分補足」的需求列"
-                 "在下游完全無法區分。\n"
-                 "開啟後「有貨可調」一律改以 **SKU 級實際可轉出量 > 0** 判定，與「以 RP Type 分類」"
-                 "維度及銷量再平衡通道同一口徑（七種維度統一）；此條件隱含池級門檻（可轉出量已按"
-                 "池門檻逐列歸零），故池門檻仍然生效。供給額度排除需求列自身所屬的 Nature，配合分配層"
-                 "「需求 Nature 自身除外」契約。\n"
-                 "**觸發面只會收縮**（原本標示但實際無貨可調的列不再進入事件表，連帶其可轉出未使用"
-                 "來源列亦不進 Review），總調入量與需求／分配演算法不變。\n"
-                 "同時新增「**調貨補足狀態**」欄區分三態：已補足（缺口 0）／部分補足／"
-                 "無貨可調（實際調入量 0），非需求列留空；開啟後「無貨可調」只剩真實的供給競爭／"
-                 "守衛阻擋（同 SKU 多個需求列爭用同一批貨、自我調貨守衛，非 RP 維度另有同 Nature 守衛），"
-                 "「店舖問題 SKU」的缺口說明按補足狀態分流（無貨可調者改建議由 D001／供應商補貨），"
-                 "指標卡加無貨可調概況一排。"
-        )
-        return_to_d001 = st.checkbox(
-            "📤 建議退D001（中銷／低銷／零銷退回超出 Safety 的庫存；高銷須庫存高於 Safety 200%）",
-            value=False, key="hy_return_d001",
-            help="預設關閉：只輸出店舖間調貨建議。"
-                 "開啟後新增 RAW 欄「建議退D001 量」與「退D001 建議」工作表："
-                 "接收目標為 D001（Warehouse，可無限接收貨量），故不跑分配。"
-                 "退貨基準為 Safety Stock (現時)（非調貨段的 14 日線，與池級門檻脫鉤，逐列判定）："
-                 "中銷／低銷／零銷列退回超出 Safety 的庫存（庫存 − Safety）；"
-                 "高銷列原則上不退，僅當 Safety > 0 且庫存 ≥ 3×Safety（高於 Safety 200%）時退至 2×Safety。"
-                 "調貨優先：先扣已轉出量，需要調貨列一律不退。"
-                 "只有 Supply Source＝Warehouse 的列納入退倉（Vendor 直送不經 D001，空白或其他值同告排除）；"
-                 "RP Type＝ND 列不保留舊 Safety，庫存全數可退。"
-                 "本欄只作退倉建議，不影響調貨分配、Safety Review 與建議調整量。"
-        )
         hy_ref_date = st.date_input(
             "📅 參考日期（New SKU 判定基準；Launch Date 起 90 天內視為新品）",
             value=datetime.now().date() - timedelta(days=1),
             key="hy_ref_date",
             help="Past 90 Days 0 Sales 轉 ND 候選的新品保護以此日期起計 90 天（Launch Date 在此日期前 90 天內視為新品，不作 ND 提示）。預設為昨日，與報表資料基準一致。",
         )
+
+        # ── 進階調貨與篩選設定（收折，標題列同步顯示已啟用開關）──
+        _hy_adv_tags = []
+        if st.session_state.get("hy_bidir"):
+            _hy_adv_tags.append("雙向調貨")
+        if st.session_state.get("hy_nd_priority"):
+            _hy_adv_tags.append("ND 優先轉出")
+        if st.session_state.get("hy_sales_reb"):
+            _hy_adv_tags.append("銷量再平衡")
+        if st.session_state.get("hy_urgent_first"):
+            _hy_adv_tags.append("缺貨深度優先")
+        if st.session_state.get("hy_pool_nd_ex"):
+            _hy_adv_tags.append("池排除 ND")
+        if st.session_state.get("hy_real_supply"):
+            _hy_adv_tags.append("實際可轉出量")
+        if st.session_state.get("hy_return_d001"):
+            _hy_adv_tags.append("建議退D001")
+        _hy_adv_label = (
+            f"⚙️ 進階調貨與口徑設定（已啟用：{'、'.join(_hy_adv_tags)}；點此展開微調）"
+            if _hy_adv_tags
+            else "⚙️ 進階調貨與口徑設定（選用：雙向調貨、ND 優先、銷量再平衡、分配順序、退D001 與銷量門檻）"
+        )
+        with st.expander(_hy_adv_label, expanded=False):
+            bidirectional = st.checkbox(
+                "🔁 允許雙向調貨（任何 Nature 缺貨皆可調入，遊客區店舖亦可轉出）",
+                value=False, key="hy_bidir",
+                help="預設關閉：維持現行規則（只向遊客區調入，來源 Mix / Non Tourist）。"
+                     "開啟後任何 Nature 加總 TurnDay 低於門檻且其他任一 Nature 有貨即標示需要調貨；"
+                     "新增「可轉出貨量 (Tourist)」與 Summary「由Tourist 店舖預計調出數量」欄位，"
+                     "來源優先序固定 Non Tourist → Mix → Tourist。"
+            )
+            nd_priority = st.checkbox(
+                "🥇 ND 優先轉出（同一 Shop Nature 池內，RP Type＝ND 的店舖先於 RF 轉出）",
+                value=False, key="hy_nd_priority",
+                help="預設關閉：池內按來源檔列序取用（現行規則）。"
+                     "開啟後「同一 Shop Nature 池內」RP Type＝ND 的來源列先於 RF 列被取用，"
+                     "池間順序仍為 Non Tourist → Mix → Tourist（雙向時才含 Tourist），"
+                     "展開為 Non Tourist-ND → Non Tourist-RF → Mix-ND → Mix-RF → Tourist-ND → Tourist-RF；"
+                     "ND／RF 兩段各自維持來源檔列序（不按可轉出貨量重排）。\n"
+                     "轉出資格一律不放寬：仍須該池加總 TurnDay ≥ 門檻、該列有 14 日超額（零銷售有貨列為全數庫存）、"
+                     "非自我調貨、非同 Nature（「以 RP Type 分類」維度允許同 Nature 互調）、同OM 變體另須同 OM；"
+                     "ND 列仍不作調貨需求方。\n"
+                     "本開關只改變調貨分配結果（轉出量／調貨來源／事件類型／調貨後庫存與 TurnDay），"
+                     "不影響 Safety Review、建議 Safety 設定值與調整量。"
+                      "「ND」的定義為正規化後非 RF（含無法辨識而歸入 ND 的列）；來源檔缺「RP Type」欄時自動失效並列 warning。"
+             )
+            st.markdown("**📈 銷量分類與銷量再平衡**")
+            _sales_hint = (
+                "「銷量帶」與「銷量存貨分類」兩個顯示欄位恆輸出（RAW／主表，全列覆蓋），不受本開關影響；"
+                "開關只控制是否讓「高銷缺貨」店舖列加入調貨需求方與積壓列經既有來源判定轉出。"
+            )
+            sales_rebalance = st.checkbox(
+                "⚖️ 啟用銷量再平衡（高銷缺貨店舖可調入＋低銷／零銷積壓列可轉出）",
+                value=False, key="hy_sales_reb",
+                help="預設關閉：調貨需求判定維持現行規則（按 Nature 池加總 TurnDay）。"
+                     "開啟後，同 SKU 內銷量屬高銷帶且店舖周轉日數低於缺貨線的店舖×SKU 列，"
+                     "即使所屬 Nature 池整體不缺貨，也可加入調貨需求方（仍須 RP Type＝RF、"
+                     "補到 14 日需求 > 0、D001 < 門檻且同 SKU 有貨可調）；"
+                     "積壓列（低銷／零銷且達積壓線與保底件數）經既有轉出判定提供來源。"
+                     "單向模式需求方仍限 Tourist 列、轉出池仍限 Mix／Non Tourist（跟隨「允許雙向調貨」框架）；"
+                     "自我調貨／同 Nature／同OM 守衛與池級歸零全部保留；"
+                     "Safety 分類欄位屬觀察層，與調貨的 14 日線及 Safety 基準天數互相獨立。"
+            )
+            _sales_cols = st.columns(3)
+            with _sales_cols[0]:
+                sales_oos_days = st.number_input(
+                    "📉 高銷缺貨線 (日)",
+                    min_value=_HYBRID_SALES_OOS_DAYS_MIN, max_value=_HYBRID_SALES_OOS_DAYS_MAX,
+                    value=_HYBRID_SALES_OOS_DAYS_DEFAULT, step=1, key="hy_sales_oos",
+                    help="店舖周轉日數（Shop Stock Qty (CM) ÷ 生效月銷 × 30.5）低於此值且銷量帶＝高銷 → 「高銷缺貨」。"
+                         + _sales_hint
+                )
+            with _sales_cols[1]:
+                sales_overstock_days = st.number_input(
+                    "📦 低銷積壓線 (日)",
+                    min_value=_HYBRID_SALES_OVERSTOCK_DAYS_MIN, max_value=_HYBRID_SALES_OVERSTOCK_DAYS_MAX,
+                    value=_HYBRID_SALES_OVERSTOCK_DAYS_DEFAULT, step=1, key="hy_sales_over",
+                    help="銷量帶＝低銷且店舖周轉日數不少於此值且庫存達保底件數 → 「低銷積壓」（零銷不計周轉，只看保底件數）。"
+                         + _sales_hint
+                )
+            with _sales_cols[2]:
+                sales_overstock_min_units = st.number_input(
+                    "🧱 積壓保底件數 (件)",
+                    min_value=_HYBRID_SALES_OVERSTOCK_MIN_UNITS_MIN, max_value=_HYBRID_SALES_OVERSTOCK_MIN_UNITS_MAX,
+                    value=_HYBRID_SALES_OVERSTOCK_MIN_UNITS_DEFAULT, step=1, key="hy_sales_minu",
+                    help="低銷／零銷積壓分類要求庫存不少於此件數，避免尾數庫存誤報積壓。"
+                         + _sales_hint
+                )
+            st.markdown("**🚚 調貨分配順序與池健康度口徑**")
+            urgent_first = st.checkbox(
+                "🆘 缺貨深度優先（供給不足時先補周轉日數最淺的店舖）",
+                value=False, key="hy_urgent_first",
+                help="預設關閉：同一 SKU 內需求列按需求量由大→小分配（現行規則）。"
+                     "開啟後改為按**店舖周轉日數由淺至深**分配——周轉日數＝該列調貨前 "
+                     "Shop Stock Qty (CM) ÷ 生效月銷 × 30.5，數值越低＝缺貨越深。\n"
+                     "解決的問題：供給不足時，0 庫存的斷貨店舖會被需求量較大的「快滿」店舖蓋過，"
+                     "結果分文未得仍舊斷貨；開啟後最深缺貨者先獲調入。\n"
+                     "同周轉日數時仍以需求量為次要鍵，故同深度行為與現行一致。\n"
+                     "只改變同 SKU 內需求列的分配次序（實際調入量／調入缺口／調貨來源／調貨後庫存與 TurnDay）；"
+                     "觸發判定、轉出資格、池門檻與 Safety Review、建議調整量全部不變。"
+            )
+            pool_nd_exclude = st.checkbox(
+                "🎯 池健康度排除 ND 死庫存（ND 店舖不會再補貨，其庫存不計入需求側門檻）",
+                value=False, key="hy_pool_nd_ex",
+                help="預設關閉：該 Nature 的 SKU 級加總 TurnDay 計全部列（含 ND）。\n"
+                     "問題：ND 店舖永不補貨，其庫存不會再進來，卻會灌高加總 TurnDay，"
+                     "令該池真實缺貨的 RF 店舖因「池看來健康」而不被標示需要調貨"
+                     "（例如 Tourist-ND 店持有 300 件 → Tourist 池 TurnDay 300 → "
+                     "同 SKU 的 0 庫存 RF 店舖連同可用的 Non Tourist 供應完全未被觸發）。\n"
+                     "開啟後**需求側門檻**（判定該 Nature 是否缺貨）只計 RP Type＝RF 列，"
+                     "門檻所用數值另存「加總 TurnDay (RF)」三欄供稽核；"
+                     "原有全列「加總 TurnDay」欄位值不變（資料契約），Summary 與店舖問題 SKU 亦維持全列口徑。\n"
+                     "**供給側（可轉出池級門檻）維持計全部列（含 ND）**——ND 死庫存正是最該清走的貨，"
+                     "「池看來健康」在此是正確訊號；若一併排除反而會把池判為不足而鎖死，"
+                     "與「ND 優先轉出」的用意相反。\n"
+                     "因此觸發面只會擴大不會收縮。缺「RP Type」欄時自動失效並列 warning。"
+            )
+            real_supply_gate = st.checkbox(
+                "📦 有貨可調改用實際可轉出量（消除「標示需要調貨但一件都調不到」的假陽性列）",
+                value=False, key="hy_real_supply",
+                help="預設關閉：該 Nature 池加總 TurnDay 達門檻即視為有貨可調。\n"
+                     "問題：池內可能沒有任何一列有 14 日超額；且某 Nature 完全沒有列時其加總 TurnDay "
+                     "為無窮大而令門檻**空過**。兩者都會產生「標示需要調貨、實際調入量 0、"
+                     "調入缺口＝全部需求」而無任何可調出貨的假陽性事件列，與真正「部分補足」的需求列"
+                     "在下游完全無法區分。\n"
+                     "開啟後「有貨可調」一律改以 **SKU 級實際可轉出量 > 0** 判定，與「以 RP Type 分類」"
+                     "維度及銷量再平衡通道同一口徑（七種維度統一）；此條件隱含池級門檻（可轉出量已按"
+                     "池門檻逐列歸零），故池門檻仍然生效。供給額度排除需求列自身所屬的 Nature，配合分配層"
+                     "「需求 Nature 自身除外」契約。\n"
+                     "**觸發面只會收縮**（原本標示但實際無貨可調的列不再進入事件表，連帶其可轉出未使用"
+                     "來源列亦不進 Review），總調入量與需求／分配演算法不變。\n"
+                     "同時新增「**調貨補足狀態**」欄區分三態：已補足（缺口 0）／部分補足／"
+                     "無貨可調（實際調入量 0），非需求列留空；開啟後「無貨可調」只剩真實的供給競爭／"
+                     "守衛阻擋（同 SKU 多個需求列爭用同一批貨、自我調貨守衛，非 RP 維度另有同 Nature 守衛），"
+                     "「店舖問題 SKU」的缺口說明按補足狀態分流（無貨可調者改建議由 D001／供應商補貨），"
+                     "指標卡加無貨可調概況一排。"
+            )
+            return_to_d001 = st.checkbox(
+                "📤 建議退D001（中銷／低銷／零銷退回超出 Safety 的庫存；高銷須庫存高於 Safety 200%）",
+                value=False, key="hy_return_d001",
+                help="預設關閉：只輸出店舖間調貨建議。"
+                     "開啟後新增 RAW 欄「建議退D001 量」與「退D001 建議」工作表："
+                     "接收目標為 D001（Warehouse，可無限接收貨量），故不跑分配。"
+                     "退貨基準為 Safety Stock (現時)（非調貨段的 14 日線，與池級門檻脫鉤，逐列判定）："
+                     "中銷／低銷／零銷列退回超出 Safety 的庫存（庫存 − Safety）；"
+                     "高銷列原則上不退，僅當 Safety > 0 且庫存 ≥ 3×Safety（高於 Safety 200%）時退至 2×Safety。"
+                     "調貨優先：先扣已轉出量，需要調貨列一律不退。"
+                     "只有 Supply Source＝Warehouse 的列納入退倉（Vendor 直送不經 D001，空白或其他值同告排除）；"
+                     "RP Type＝ND 列不保留舊 Safety，庫存全數可退。"
+                     "本欄只作退倉建議，不影響調貨分配、Safety Review 與建議調整量。"
+            )
         _current_hybrid_params = build_hybrid_params(
             turnday_threshold, d001_threshold, _safety_days, bidirectional, _dimension,
             hy_ref_date, nd_priority,
@@ -3660,6 +3824,120 @@ if uploaded_file is not None:
             "Adj. SST（陳列分類）": "Adj. SST",
         }
         if mode == _SHOP_SIMPLIFY_MODE:
+            _SS_SLIM_PRESETS = {
+                "standard": {
+                    "label": "標準精簡",
+                    "btn_title": "⚖️ 標準精簡",
+                    "btn_sub": "Top 80% · MCH2 · 自動 SCT",
+                    "desc": "預設平衡力度：按 MCH2 中類保留 Top 80% 核心貨品，並自動填入 SCT 建議。",
+                    "ratio_label": "Top 80%（預設）",
+                    "group_label": "MCH2（中類，預設）",
+                    "sct_on": True,
+                },
+                "aggressive": {
+                    "label": "積極精簡",
+                    "btn_title": "✂️ 積極精簡",
+                    "btn_sub": "Top 70% · MCH2 · 嚴格去冗",
+                    "desc": "門檻收緊至 Top 70%，加大精簡力度、更快識別低貢獻貨品。",
+                    "ratio_label": "Top 70%",
+                    "group_label": "MCH2（中類，預設）",
+                    "sct_on": True,
+                },
+                "fine_mc": {
+                    "label": "精細小類檢視",
+                    "btn_title": "🔬 精細小類檢視",
+                    "btn_sub": "Top 80% · MC 小類 · 保品類寬度",
+                    "desc": "改按 MC 小類獨立計算 Top 80%，避免誤刪細分品類內的暢銷款。",
+                    "ratio_label": "Top 80%（預設）",
+                    "group_label": "MC（小類）",
+                    "sct_on": True,
+                },
+            }
+
+            def _apply_shopslim_preset(sc_key):
+                if not sc_key or sc_key not in _SS_SLIM_PRESETS:
+                    st.session_state["shopslim_scenario_key"] = None
+                    st.toast("已切換為自訂參數模式，可於下方自由微調。", icon="🛠️")
+                    return
+                cfg = _SS_SLIM_PRESETS[sc_key]
+                st.session_state["shopslim_scenario_key"] = sc_key
+                st.session_state["shopslim_top_ratio"] = cfg["ratio_label"]
+                st.session_state["shopslim_group"] = cfg["group_label"]
+                st.session_state["shopslim_sct_on"] = bool(cfg["sct_on"])
+                st.toast(f"已載入情景：{cfg['label']}", icon="✅")
+
+            _sl_sc_key = st.session_state.get("shopslim_scenario_key")
+            if _sl_sc_key not in _SS_SLIM_PRESETS:
+                _sl_sc_key = None
+
+            with st.container(border=True):
+                _sl_hl, _sl_hr = st.columns([5, 1])
+                with _sl_hl:
+                    st.markdown(
+                        """
+                        <div style="border-left: 4px solid #0D9488; background: #F0FDFA; padding: 10px 14px; border-radius: 8px; margin-bottom: 8px;">
+                            <div style="font-size: 16px; font-weight: 700; color: #115E59;">⚡ 步驟 0：選擇精簡力度與分組情景（一鍵載入建議設定）</div>
+                            <div style="font-size: 13px; color: #134E4A; margin-top: 2px;">
+                                一鍵配齊 Top 比例、分類粒度與 SCT 建議開關；載入後仍可於下方自由修改。
+                            </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                with _sl_hr:
+                    st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+                    st.button(
+                        "恢復自訂參數",
+                        key="shopslim_sc_btn_custom",
+                        type="secondary",
+                        width="stretch",
+                        disabled=(_sl_sc_key is None),
+                        on_click=_apply_shopslim_preset,
+                        args=(None,),
+                    )
+                _sl_cols = st.columns(len(_SS_SLIM_PRESETS))
+                for _idx, (_sk, _scfg) in enumerate(_SS_SLIM_PRESETS.items()):
+                    _act = (_sl_sc_key == _sk)
+                    _lbl = f"{_scfg['btn_title']}（已套用）\n{_scfg['btn_sub']}" if _act else f"{_scfg['btn_title']}\n{_scfg['btn_sub']}"
+                    with _sl_cols[_idx]:
+                        st.button(
+                            _lbl,
+                            key=f"shopslim_sc_btn_{_sk}",
+                            type="primary" if _act else "secondary",
+                            width="stretch",
+                            on_click=_apply_shopslim_preset,
+                            args=(_sk,),
+                            help=_scfg["desc"],
+                        )
+                if _sl_sc_key:
+                    _scfg = _SS_SLIM_PRESETS[_sl_sc_key]
+                    _sl_chips = [
+                        (f"Top 比例：{_scfg['ratio_label'].split('（')[0]}", _scfg["ratio_label"] == "Top 70%"),
+                        (f"分組維度：{_scfg['group_label'].split('（')[0]}", _scfg["group_label"].startswith("MC")),
+                        ("SCT 建議：自動填寫（4 種情況）", True),
+                    ]
+                    _sl_chips_html = "".join(
+                        "<span style='display:inline-block; padding:4px 11px; margin:3px 6px 3px 0; border-radius:999px; font-size:12.5px; "
+                        + ("background:#CCFBF1; color:#0F766E; border:1px solid #5EEAD4; font-weight:600;'>"
+                           if _hi else "background:#FFFFFF; color:#334155; border:1px solid #E2E8F0;'>")
+                        + f"{_txt}</span>"
+                        for _txt, _hi in _sl_chips
+                    )
+                    st.markdown(
+                        f"""
+                        <div style="background:#F0FDFA; border:1px solid #99F6E4; border-radius:10px; padding:12px 14px; margin-top:8px;">
+                            <div style="font-size:14px; font-weight:700; color:#115E59; margin-bottom:4px;">
+                                目前套用：{_scfg['label']}
+                                <span style="font-weight:400; color:#134E4A; font-size:13px; margin-left:8px;">{_scfg['desc']}</span>
+                            </div>
+                            <div style="margin-top:6px;">{_sl_chips_html}</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    st.caption("目前為「**自訂參數**」：可點選上方情景一鍵載入，或直接於下方手動微調。")
+
             st.markdown("#### 🎯 Top 比例與金額視窗")
             _SHOPSLIM_RATIO_OPTIONS = {"Top 80%（預設）": 0.8, "Top 70%": 0.7}
             _shopslim_ratio_label = st.radio(
@@ -3780,6 +4058,142 @@ if uploaded_file is not None:
         _shopslimsite_window = None
         _shopslimsite_sct_rules = None
         if mode == _SHOP_SIMPLIFY_SITE_MODE:
+            _SS_SITE_PRESETS = {
+                "standard": {
+                    "label": "標準精簡",
+                    "btn_title": "⚖️ 標準精簡",
+                    "btn_sub": "Top 80% · MCH2 · 單店檢視",
+                    "desc": "日常單店檢視：按 MCH2 中類保留 Top 80% 核心貨品，並自動填入 16 種情況 SCT 建議。",
+                    "ratio_label": "Top 80%（預設）",
+                    "group_label": "MCH2（中類，預設）",
+                    "scope": _SHOP_SIMPLIFY_SITE_SINGLE,
+                    "consolidate": True,
+                    "sct_on": True,
+                },
+                "aggressive": {
+                    "label": "積極精簡",
+                    "btn_title": "✂️ 積極精簡",
+                    "btn_sub": "Top 70% · MCH2 · 嚴格去冗",
+                    "desc": "門檻收緊至 Top 70%，加大單店精簡力度，快速聚焦最核心暢銷貨品。",
+                    "ratio_label": "Top 70%",
+                    "group_label": "MCH2（中類，預設）",
+                    "scope": _SHOP_SIMPLIFY_SITE_SINGLE,
+                    "consolidate": True,
+                    "sct_on": True,
+                },
+                "fine_mc": {
+                    "label": "精細小類檢視",
+                    "btn_title": "🔬 精細小類檢視",
+                    "btn_sub": "Top 80% · MC 小類 · 保品類寬度",
+                    "desc": "按 MC 小類獨立計算 Top 80%，保留各細分品類的代表貨品。",
+                    "ratio_label": "Top 80%（預設）",
+                    "group_label": "MC（小類）",
+                    "scope": _SHOP_SIMPLIFY_SITE_SINGLE,
+                    "consolidate": True,
+                    "sct_on": True,
+                },
+                "new_shop_ref": {
+                    "label": "新舖參考老舖",
+                    "btn_title": "🆕 新舖參考老舖",
+                    "btn_sub": "多店合併池 ＋ 整合每 SKU 一列",
+                    "desc": "自動切換至「多店舖群組」並整合為每 SKU 一列，適合新舖銷量未夠、須合併同區老舖計算 Top 80% 時使用。",
+                    "ratio_label": "Top 80%（預設）",
+                    "group_label": "MCH2（中類，預設）",
+                    "scope": _SHOP_SIMPLIFY_SITE_GROUP,
+                    "consolidate": True,
+                    "sct_on": True,
+                },
+            }
+
+            def _apply_shopslimsite_preset(sc_key):
+                if not sc_key or sc_key not in _SS_SITE_PRESETS:
+                    st.session_state["shopslimsite_scenario_key"] = None
+                    st.toast("已切換為自訂參數模式，可於下方自由微調。", icon="🛠️")
+                    return
+                cfg = _SS_SITE_PRESETS[sc_key]
+                st.session_state["shopslimsite_scenario_key"] = sc_key
+                st.session_state["shopslimsite_top_ratio"] = cfg["ratio_label"]
+                st.session_state["shopslimsite_group"] = cfg["group_label"]
+                st.session_state["shopslimsite_scope"] = cfg["scope"]
+                st.session_state["shopslimsite_consolidate"] = bool(cfg["consolidate"])
+                st.session_state["shopslimsite_sct_on"] = bool(cfg["sct_on"])
+                st.toast(f"已載入情景：{cfg['label']}", icon="✅")
+
+            _sls_sc_key = st.session_state.get("shopslimsite_scenario_key")
+            if _sls_sc_key not in _SS_SITE_PRESETS:
+                _sls_sc_key = None
+
+            with st.container(border=True):
+                _sls_hl, _sls_hr = st.columns([5, 1])
+                with _sls_hl:
+                    st.markdown(
+                        """
+                        <div style="border-left: 4px solid #0D9488; background: #F0FDFA; padding: 10px 14px; border-radius: 8px; margin-bottom: 8px;">
+                            <div style="font-size: 16px; font-weight: 700; color: #115E59;">⚡ 步驟 0：選擇精簡力度與檢視情景（一鍵載入 Top 比例、分組及合併方式）</div>
+                            <div style="font-size: 13px; color: #134E4A; margin-top: 2px;">
+                                無須再逐項設定 Top 80%/70%、MCH2/MC 分組、多店合併與 SCT 建議開關；載入後仍可於下方自由微調。
+                            </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                with _sls_hr:
+                    st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+                    st.button(
+                        "恢復自訂參數",
+                        key="shopslimsite_sc_btn_custom",
+                        type="secondary",
+                        width="stretch",
+                        disabled=(_sls_sc_key is None),
+                        on_click=_apply_shopslimsite_preset,
+                        args=(None,),
+                    )
+                _sls_cols = st.columns(len(_SS_SITE_PRESETS))
+                for _idx, (_sk, _scfg) in enumerate(_SS_SITE_PRESETS.items()):
+                    _act = (_sls_sc_key == _sk)
+                    _lbl = f"{_scfg['btn_title']}（已套用）\n{_scfg['btn_sub']}" if _act else f"{_scfg['btn_title']}\n{_scfg['btn_sub']}"
+                    with _sls_cols[_idx]:
+                        st.button(
+                            _lbl,
+                            key=f"shopslimsite_sc_btn_{_sk}",
+                            type="primary" if _act else "secondary",
+                            width="stretch",
+                            on_click=_apply_shopslimsite_preset,
+                            args=(_sk,),
+                            help=_scfg["desc"],
+                        )
+                if _sls_sc_key:
+                    _scfg = _SS_SITE_PRESETS[_sls_sc_key]
+                    _is_grp = (_scfg["scope"] == _SHOP_SIMPLIFY_SITE_GROUP)
+                    _sls_chips = [
+                        (f"Top 比例：{_scfg['ratio_label'].split('（')[0]}", _scfg["ratio_label"] == "Top 70%"),
+                        (f"分組維度：{_scfg['group_label'].split('（')[0]}", _scfg["group_label"].startswith("MC")),
+                        (f"指定方式：{'多店舖群組' if _is_grp else '單一店舖'}", _is_grp),
+                        (f"整合每 SKU 一列：{'開啟' if (_is_grp and _scfg['consolidate']) else '不適用'}", _is_grp),
+                        ("SCT 建議：自動填寫（16 種情況）", True),
+                    ]
+                    _sls_chips_html = "".join(
+                        "<span style='display:inline-block; padding:4px 11px; margin:3px 6px 3px 0; border-radius:999px; font-size:12.5px; "
+                        + ("background:#CCFBF1; color:#0F766E; border:1px solid #5EEAD4; font-weight:600;'>"
+                           if _hi else "background:#FFFFFF; color:#334155; border:1px solid #E2E8F0;'>")
+                        + f"{_txt}</span>"
+                        for _txt, _hi in _sls_chips
+                    )
+                    st.markdown(
+                        f"""
+                        <div style="background:#F0FDFA; border:1px solid #99F6E4; border-radius:10px; padding:12px 14px; margin-top:8px;">
+                            <div style="font-size:14px; font-weight:700; color:#115E59; margin-bottom:4px;">
+                                目前套用：{_scfg['label']}
+                                <span style="font-weight:400; color:#134E4A; font-size:13px; margin-left:8px;">{_scfg['desc']}</span>
+                            </div>
+                            <div style="margin-top:6px;">{_sls_chips_html}</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    st.caption("目前為「**自訂參數**」：可點選上方情景一鍵載入，或直接於下方手動微調。")
+
             st.markdown("#### 🏪 指定店舖（Top 比例與判定）")
             _SHOPSLIM_RATIO_OPTIONS = {"Top 80%（預設）": 0.8, "Top 70%": 0.7}
             _shopslimsite_ratio_label = st.radio(
