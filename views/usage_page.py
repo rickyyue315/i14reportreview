@@ -178,6 +178,21 @@ MODES = [
 13. **說明工作表** — 匯出檔第一張工作表為「說明」，以店舖為讀者：先講店舖只需填「Shop 回覆新的NDRF」（RF／ND）與「如果RF的Safety Qty」（只限 RF）、SCT建議 怎樣看（參考，不是指令；留空由 Shop/OM 判斷，Discontinued 一律留空）、各值的意思，再列本次輸出概況（列數、店舖、Top 比例、金額視窗）、本檔判定組合（含各組合 SKU 數與實際寫入的建議）、Top N% 與對比欄口徑、顏色對照（含 Adj. SST 的 Private Label 橙色）、Summary 用途與回覆欄注意事項
      """),
 
+    ("🎯 公司級SKU理想數量分析",
+     """
+- 以全公司 SKU 層級（每 SKU 一列，已刪除重複店舖維度，不重複加總 D001 倉庫存貨）回答管理層兩大問題：哪類 SKU 應該保留、各 Cate（Adj. MCH1）與 MCH（MCH2）理想 SKU 數量區間為何
+- 優先聚焦 **Adj. SST（特設 Private Label vs 非 Private Label 對比）**，再按 **Cate（Adj. MCH1）** 與 **MCH（MCH2）** 呈現；MC 拆得過細，僅留於 SKU 明細作參考
+- 毋須外部成本表：直接由 `Shop Stock Value ÷ Shop Stock Qty` 反推每 SKU 單位成本，配合同期 `Net Sales` 與 `Sold Qty` 推算年化估算毛利（Est. GP），再除以「店舖＋D001 倉庫」三期平均庫存成本得出 **全線估算 GMROI（含 D001）**（主指標），同時附 **店舖估算 GMROI（對照）**
+- 可自訂新品保護天數（預設沿用 90 日）、新品預留額度（預設 12%）、Pareto 核心線（預設 80%）／拐點線（預設 95%）、店均月銷與 GMROI 門檻、Private Label 策略保護開關與折讓比例，並支援上載 Must Carry SKU List
+- 輸出 6 張工作表：`說明` → `Adj. SST 分析` → `Cate 理想數量 (Adj. MCH1)` → `MCH 理想數量 (MCH2)` → `MCH × Adj. SST 交叉` → `SKU 保留建議明細`
+     """,
+     """
+1. **單位成本與估算毛利（Est. GP）** — 每個 SKU 依 CM → LM → LLM 優先序由 `Shop Stock Value ÷ Shop Stock Qty` 反推移動平均單位成本（逐月對齊），配合同視窗（M-2＋M-1＋CM-MTD，共 D 日）計算 `期間估算 GP = 期間 Net Sales − 估算銷貨成本`，再以 `365 ÷ D` 年化；屬前台估算毛利，不含供應商後返（Back Margin／Rebate）
+2. **全線估算 GMROI（含 D001）與對照口徑** — `平均全線庫存成本`＝店舖平均庫存成本＋D001 倉庫平均庫存件數 × 單位成本（D001 按 SKU 取單一值，不隨店舖列重複加總）；`全線估算 GMROI`＝年化估算 GP ÷ 平均全線庫存成本，並附純店舖口徑對照。各彙總表（SST／Cate／MCH）一律採加權口徑（全組年化 GP 合計 ÷ 全組平均庫存成本合計）
+3. **SKU 保留分級（於每個 MCH2 內判定）** — `停售待清 (Discontinued)` → `必留 (Must Carry)` → `新品保護 (≤N日)` → `核心保留`（MCH2 內金額或毛利 Top 核心線且 GMROI 達標）→ `高毛利／PL策略保護`（Private Label 放寬門檻後達標，或毛利率高於同 MCH2 中位數且 GMROI ≥ 1.2× 門檻）→ `區域／Nature限定`（單一 Shop Nature 佔銷售 ≥ 80%）→ `觀察優化` → `長尾精簡候選`（落於最後 5% 或成熟零銷售）
+4. **理想 SKU 數量區間與加總一致性** — 每個 MCH2 的下限＝（必留＋核心保留＋高毛利／PL策略保護）× (1＋新品預留額度%)，上限再納入「區域／Nature限定」；Cate（Adj. MCH1）與全公司總計由下屬 MCH2 精確加總，確保各層級 100% 對齊
+     """),
+
     ("📊 NDRF 月份對比",
      """
 - 對比兩個月份（如 Mar2026 vs Jul2026）各店舖的 Carry SKU、RF SKU、ND With Stock SKU 數量
@@ -643,7 +658,7 @@ for _item in MODES:
 st.caption(f"目前顯示 **{len(_filtered_modes)} / {len(MODES)}** 個模式。")
 
 if not _filtered_modes:
-    st.info("找不到符合條件的模式，請清除關鍵字或改選「全部模式（22）」。")
+    st.info("找不到符合條件的模式，請清除關鍵字或改選「全部模式（23）」。")
 else:
     for _label, _desc, _rules, *_extra in _filtered_modes:
         _info = MODE_QUICK_INFO.get(_label, {})
@@ -726,6 +741,7 @@ with st.expander("ℹ️ 共用資料處理規則（Shop Blocked Qty 扣減、LL
         <li>✅ <b>Safety Stock 月度變化分析</b> <span style="color:#0369a1;font-size:0.84em">(MONTH／YEAR（尾部欄位，恆為必要）／Site Code／Adj. Safety Stock／RP Type／Sold Qty (CM - MTD)／Net Sales (CM - MTD)／Shop Stock Qty (CM))</span></li>
         <li>✅ <b>店舖精簡SKU模式</b> <span style="color:#0369a1;font-size:0.84em">(Sold Qty (P90D)／Shop Stock Qty (LLM)、(LM) 或 (CM) 至少一個；三者同時缺失才停止；金額口徑須 Net Sales (M-2)／(M-1)／(CM - MTD)，缺欄時只出件數判定並列 warning；Top 比例可選 70%／80%)</span></li>
         <li>✅ <b>店舖精簡SKU模式(指定店舖)</b> <span style="color:#0369a1;font-size:0.84em">(同上＋Site Code；Top 比例可選 70%／80%；金額口徑須 Net Sales (M-2)／(M-1)／(CM - MTD)，缺欄時只出件數兩欄並列 warning；Shop Nature 缺失時 Nature 判定欄留空，不停止；Top N% 分組可選 MCH2（預設）／MC／Adj. SST，所選欄缺失時按 MCH2 → MC → Adj. SST 退回（再缺則單一分組）並列 warning)</span></li>
+        <li>✅ <b>公司級SKU理想數量分析</b> <span style="color:#0369a1;font-size:0.84em">(建議上傳含 Value 欄位之完整全公司報表：`Shop Stock Value (CM)/(LM)/(LLM)`、`D001 Stock Qty`、`Net Sales (M-2)/(M-1)/(CM - MTD)`、`Adj. SST`、`Adj. MCH1`、`MCH2`、`Launch Date`；缺 Value 欄時不停止但無法反推估算 GP 與 GMROI)</span></li>
         <li>✅ <b>RAW 明細轉化</b>／<b>RAW 明細轉化 (不含 Value)</b> <span style="color:#0369a1;font-size:0.84em">(無額外必要欄位，沿用共用必要欄位；Item_Shop 缺欄時 SKU Desc／Shop Name 留空並列 warning；兩變體只差在是否刪除欄名含「Value」的欄位)</span></li>
     </ul>
     <p style="font-weight: 600; color: #1e293b; margin-top: 1rem; margin-bottom: 0.4rem;">OOS Review 額外建議欄位（非必要，缺少時將顯示提示）：</p>

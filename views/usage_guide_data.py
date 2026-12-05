@@ -11,7 +11,7 @@ CATEGORY_HEALTH = "📦 庫存健康與零銷售"
 CATEGORY_TOOLS = "📊 月份對比與 RAW 工具"
 
 CATEGORY_OPTIONS = [
-    "全部模式（22）",
+    "全部模式（23）",
     CATEGORY_TRANSFER,
     CATEGORY_SAFETY,
     CATEGORY_SIMPLIFY,
@@ -92,6 +92,18 @@ MODE_QUICK_INFO = {
         "input_tip": "須指定 Site Code（單店或多店群組），可選上傳 Must Carry SKU List（.xlsx）。",
         "first_sheet": "說明 → Summary → Export（預設只顯示回覆所需 30 欄）",
         "required_cols": "同「店舖精簡SKU模式」+ `Site Code`。\n`Shop Nature` 缺欄時 Nature 判定留空不停止；分組欄（MCH2／MC／Adj. SST）缺欄時自動按序退回。",
+    },
+    "🎯 公司級SKU理想數量分析": {
+        "mode_name": "公司級SKU理想數量分析",
+        "category": CATEGORY_SIMPLIFY,
+        "accent": "accent-violet",
+        "pill_class": "pill-violet",
+        "tag": "公司理想 SKU 數與估算 GMROI",
+        "when": "以全公司 SKU 層級回答管理層「哪類 SKU（先看 Adj. SST／Private Label，再看 Cate／MCH2）該保留」及「各 Cate／MCH 的理想 SKU 數量區間」。",
+        "diff": "按全公司每個 SKU 彙總（不重複計算 D001 倉庫存貨），並以 Shop Stock Value 反推單位成本與全線估算 GMROI；若要給店舖填寫單店 RF／ND 回覆表，請用「店舖精簡SKU模式」。",
+        "input_tip": "上傳含 Value 欄位的全公司 By SKUxShop 報表；可自訂新品保護天數（預設 90 日）、新品預留額度、GMROI 門檻、Private Label 保護與 Must Carry 清單。",
+        "first_sheet": "說明 → Adj. SST 分析 → Cate 理想數量 (Adj. MCH1) → MCH 理想數量 (MCH2)",
+        "required_cols": "共用必要欄位 + 建議含 `Shop Stock Value (CM)/(LM)/(LLM)`、`D001 Stock Qty`、`Net Sales (M-2)/(M-1)/(CM - MTD)`、`Adj. SST`、`Adj. MCH1`、`MCH2`、`Launch Date`（缺 Value 欄時仍可跑 Pareto，但無法反推估算 GP 與 GMROI）。",
     },
     "📊 NDRF 月份對比": {
         "mode_name": "NDRF 月份對比",
@@ -525,14 +537,15 @@ TASK_GROUPS = [
     },
     {
         "key": "✂️ 店舖精簡／ND 退倉",
-        "heading": "✂️ 我要做店舖精簡 SKU／ND 退倉（3 個模式）",
-        "subtitle": "要給店舖填寫精簡回覆表，選「店舖精簡SKU模式」或其「(指定店舖)」版；只需評估 ND 退倉則選「SKU 精簡 Review」。",
+        "heading": "✂️ 我要做公司／店舖精簡 SKU 或 ND 退倉（4 個模式）",
+        "subtitle": "評估全公司各 Cate／MCH 理想 SKU 數與 GMROI，選「公司級SKU理想數量分析」；要給店舖填寫精簡回覆表，選「店舖精簡SKU模式」或其「(指定店舖)」版；只需評估 ND 退倉則選「SKU 精簡 Review」。",
         "mode_labels": [
+            "🎯 公司級SKU理想數量分析",
             "✂️ 店舖精簡SKU模式",
             "🏪 店舖精簡SKU模式(指定店舖)",
             "✂️ SKU 精簡 Review",
         ],
-        "compare_title": "📊 一眼分清：3 個精簡模式怎樣選？",
+        "compare_title": "📊 一眼分清：精簡相關模式怎樣選？",
         "compare_html": _CMP_SIMPLIFY_3,
     },
     {

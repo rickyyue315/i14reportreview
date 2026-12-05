@@ -126,3 +126,9 @@ MODE_REGISTRY["RAW 明細轉化 (不含 Value)"] = {
     "transform": "transform_raw_convert",
     "generate_excel": "generate_excel_raw_convert",
 }
+
+MODE_REGISTRY["公司級SKU理想數量分析"] = {
+    "module": "modes.sku_assortment",
+    "transform": "transform_sku_assortment",
+    "generate_excel": "generate_excel_sku_assortment",
+}

@@ -560,3 +560,7 @@ from modes.raw_convert import *  # noqa: F401,F403
 
 # ─── 店舖精簡SKU模式：實作位於 modes/shop_simplify.py（墊片 re-export）───
 from modes.shop_simplify import *  # noqa: F401,F403
+
+
+# ─── 公司級SKU理想數量分析：實作位於 modes/sku_assortment.py（墊片 re-export）───
+from modes.sku_assortment import *  # noqa: F401,F403
