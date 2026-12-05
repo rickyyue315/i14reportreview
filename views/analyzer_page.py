@@ -1146,15 +1146,21 @@ if uploaded_file is not None:
         }
         _SS_SERVICE_LEVEL_Z = {90.0: 1.2816, 95.0: 1.6449, 97.5: 1.9600, 99.0: 2.3263}
 
-        _SS_SCENARIO_OPTIONS = ["自訂參數"] + [cfg["label"] for cfg in _SSR_SCENARIO_PRESETS.values()]
-        _SS_LABEL_TO_SCENARIO_KEY = {cfg["label"]: k for k, cfg in _SSR_SCENARIO_PRESETS.items()}
+        _SS_SCENARIO_UI_META = {
+            "normal": ("⚖️ 平季日常", "基準 · 10/9/7 日"),
+            "pre_promo": ("📣 推廣前（備貨）", "只加 · 14/12/10 日"),
+            "post_promo": ("📉 推廣後（回落）", "可加減 · 8/7/6 日"),
+            "pre_peak": ("🔥 旺季前（蓄水）", "服務水平 · 14/12/10 日"),
+            "post_peak": ("❄️ 旺季後（降倉）", "單向下修 · 9/8/6 日"),
+        }
 
-        def _apply_ssr_scenario():
-            sel_label = st.session_state.get("ss_scenario_preset", "自訂參數")
-            sc_key = _SS_LABEL_TO_SCENARIO_KEY.get(sel_label)
-            if not sc_key:
+        def _apply_ssr_scenario_key(sc_key):
+            if not sc_key or sc_key not in _SSR_SCENARIO_PRESETS:
+                st.session_state["ss_scenario_key"] = None
+                st.toast("已切換為自訂參數模式，可於下方自由微調。", icon="🛠️")
                 return
             cfg = _SSR_SCENARIO_PRESETS[sc_key]
+            st.session_state["ss_scenario_key"] = sc_key
             st.session_state["ss_safety_mode"] = (
                 "只可增加" if cfg["safety_mode"] == "increase_only" else "可加可減"
             )
@@ -1179,30 +1185,112 @@ if uploaded_file is not None:
             st.session_state["ss_deadband_units"] = max(1, int(cfg["deadband_units"])) if cfg["deadband_on"] else 1
             st.session_state["ss_max_drop_on"] = bool(cfg["max_drop_on"])
             st.session_state["ss_max_drop_pct"] = int(cfg["max_drop_pct"])
+            st.toast(f"已載入情景：{cfg['label']}", icon="✅")
 
-        # ── 主畫面：情景預設 + 日常必選項目（調整方向、計算方式、目標周轉天數、報表截止日期）──
-        st.info(
-            "**快速上手**：可直接於下方選擇**情景預設**（平季日常／推廣前／推廣後／旺季前／旺季後）一鍵載入建議參數，"
-            "或手動核對以下 **4 項** 後按「執行報表轉換與分析」。\n\n"
-            "1. 選擇 **只可增加**（只補不足，不減現有設定）或 **可加可減**（同時削減過高設定及標示無銷量退場）。\n"
-            "2. 選擇 **安全庫存計算方式**（預設 **周轉天數**，點選各模式即可即時查看說明與簡易例子）。\n"
-            "3. 設定三類店舖希望保留的 **目標周轉天數**（可調範圍 5–21 日；受貨倉 MOQ 2 件操作影響，有銷量或 90 日內新品最少保底 3 件）。\n"
-            "4. 核對 **報表截止日期**（預設昨日，一般無須更改）。"
-        )
+        # ── 置頂獨立情景卡片（5 個橫排一鍵高亮按鈕 ＋ 已套用參數摘要條）──
+        _sel_sc_key = st.session_state.get("ss_scenario_key")
+        if _sel_sc_key not in _SSR_SCENARIO_PRESETS:
+            _sel_sc_key = None
+        _ss_scenario_label = _SSR_SCENARIO_PRESETS[_sel_sc_key]["label"] if _sel_sc_key else "自訂參數"
 
-        _ss_scenario_label = st.selectbox(
-            "🎬 情景預設（一鍵載入建議參數，載入後仍可手動微調）",
-            options=_SS_SCENARIO_OPTIONS,
-            index=0,
-            key="ss_scenario_preset",
-            on_change=_apply_ssr_scenario,
-            help="選擇對應營運情景（平季日常、推廣前、推廣後、旺季前、旺季後），系統會自動填寫調整方向、計算方式、目標周轉天數、月銷倍率及緩衝開關；受貨倉補貨操作及 MOQ 2 件影響，所有情景的有銷量店舖保底均不少於 3 件。",
-        )
-        _sel_sc_key = _SS_LABEL_TO_SCENARIO_KEY.get(_ss_scenario_label)
-        if _sel_sc_key:
-            st.caption(f"**已套用「{_ss_scenario_label}」**：{_SSR_SCENARIO_PRESETS[_sel_sc_key]['desc']}")
-        else:
-            st.caption("目前為「自訂參數」：可於下方自由調整各項設定，或從上方下拉選單一鍵載入情景預設。")
+        with st.container(border=True):
+            _sc_hdr_l, _sc_hdr_r = st.columns([5, 1])
+            with _sc_hdr_l:
+                st.markdown(
+                    """
+                    <div style="border-left: 4px solid #FF4B4B; background: #FFF7ED; padding: 10px 14px; border-radius: 8px; margin-bottom: 8px;">
+                        <div style="font-size: 16px; font-weight: 700; color: #9A3412;">⚡ 步驟 0：選擇營運情景（一鍵載入建議參數）</div>
+                        <div style="font-size: 13px; color: #7C2D12; margin-top: 2px;">
+                            點選以下任一情景即自動填寫調整方向、周轉天數、月銷倍率及進階保護開關；受貨倉 MOQ 2 件操作影響，有銷量店舖保底一律不少於 3 件。
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with _sc_hdr_r:
+                st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+                st.button(
+                    "恢復自訂參數",
+                    key="ss_sc_btn_custom",
+                    type="secondary",
+                    width="stretch",
+                    disabled=(_sel_sc_key is None),
+                    on_click=_apply_ssr_scenario_key,
+                    args=(None,),
+                    help="保留目前數值並取消情景標籤，方便自由手動調整。",
+                )
+
+            _sc_cols = st.columns(len(_SSR_SCENARIO_PRESETS))
+            for _idx, (_sc_k, _sc_cfg) in enumerate(_SSR_SCENARIO_PRESETS.items()):
+                _btn_title, _btn_sub = _SS_SCENARIO_UI_META[_sc_k]
+                _is_active = (_sel_sc_key == _sc_k)
+                _btn_label = f"{_btn_title}（已套用）\n{_btn_sub}" if _is_active else f"{_btn_title}\n{_btn_sub}"
+                with _sc_cols[_idx]:
+                    st.button(
+                        _btn_label,
+                        key=f"ss_sc_btn_{_sc_k}",
+                        type="primary" if _is_active else "secondary",
+                        width="stretch",
+                        on_click=_apply_ssr_scenario_key,
+                        args=(_sc_k,),
+                        help=_sc_cfg["desc"],
+                    )
+
+            if _sel_sc_key:
+                _cfg = _SSR_SCENARIO_PRESETS[_sel_sc_key]
+                _mode_chip = "調整方向：只可增加" if _cfg["safety_mode"] == "increase_only" else "調整方向：可加可減"
+                _basis_chip = f"計算方式：{_SS_BASIS_TO_LABEL[_cfg['safety_basis']].split(' ')[0]}"
+                _days_chip = (
+                    f"目標天數：{_cfg['safety_days']['Tourist']} / "
+                    f"{_cfg['safety_days']['Mix']} / {_cfg['safety_days']['Non Tourist']} 日"
+                )
+                _floor_chip = (
+                    f"分級保底：{_cfg['band_floor']['高銷']} / {_cfg['band_floor']['中銷']} / {_cfg['band_floor']['低銷']} 件"
+                    if _cfg["band_floor_on"] else "最低保底：統一 3 件"
+                )
+                _mom_chip = (
+                    f"趨勢微調：{_cfg['momentum_bounds'][0]:g}–{_cfg['momentum_bounds'][1]:g}"
+                    if _cfg["demand_momentum"] else "趨勢微調：關閉"
+                )
+                _db_chip = f"變動緩衝帶：±{_cfg['deadband_units']} 件" if _cfg["deadband_on"] else "變動緩衝帶：關閉"
+                _drop_chip = (
+                    f"單次下調上限：{_cfg['max_drop_pct']}%（保留原建議）"
+                    if _cfg["max_drop_on"] else "單次下調上限：關閉"
+                )
+                _chip_items = [
+                    (_mode_chip, True),
+                    (_basis_chip, False),
+                    (_days_chip, False),
+                    (_floor_chip, False),
+                    (_mom_chip, bool(_cfg["demand_momentum"])),
+                    (_db_chip, bool(_cfg["deadband_on"])),
+                    (_drop_chip, bool(_cfg["max_drop_on"])),
+                ]
+                _chips_html = "".join(
+                    (
+                        f"<span style='display:inline-block; padding:4px 11px; margin:3px 6px 3px 0; border-radius:999px; font-size:12.5px; "
+                        + ("background:#EFF6FF; color:#1D4ED8; border:1px solid #BFDBFE; font-weight:600;'>"
+                           if _hi else "background:#FFFFFF; color:#334155; border:1px solid #E2E8F0;'>")
+                        + f"{_txt}</span>"
+                    )
+                    for _txt, _hi in _chip_items
+                )
+                st.markdown(
+                    f"""
+                    <div style="background:#FFF5F5; border:1px solid #FECACA; border-radius:10px; padding:12px 14px; margin-top:8px;">
+                        <div style="font-size:14px; font-weight:700; color:#991B1B; margin-bottom:4px;">
+                            目前套用：{_cfg['label']}
+                            <span style="font-weight:400; color:#7F1D1D; font-size:13px; margin-left:8px;">{_cfg['desc']}</span>
+                        </div>
+                        <div style="margin-top:6px;">{_chips_html}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.caption("目前為「**自訂參數**」：可點選上方任一營運情景一鍵載入建議設定，或直接於下方手動微調。")
+
+        st.caption("以下 4 項已按所選情景自動填入（如未選情景則為預設值），核對後即可按「執行報表轉換與分析」：")
 
         SAFETY_MODE_OPTIONS = ["只可增加", "可加可減"]
         safety_mode = st.radio(
@@ -1393,8 +1481,23 @@ if uploaded_file is not None:
 
         st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
-        # ── 進階設定（收折，日常無須展開）──
-        with st.expander("⚙️ 進階設定（選用，日常無須展開：趨勢微調、保底設定、篩選與報表分組）", expanded=False):
+        # ── 進階設定（收折，標題列同步顯示已啟用的進階開關）──
+        _adv_active_tags = []
+        if st.session_state.get("ss_momentum_on"):
+            _mb = st.session_state.get("ss_momentum_bounds", (0.7, 1.3))
+            _adv_active_tags.append(f"趨勢微調 {_mb[0]:g}–{_mb[1]:g}")
+        if st.session_state.get("ss_band_floor_on"):
+            _adv_active_tags.append("分級保底")
+        if st.session_state.get("ss_deadband_on"):
+            _adv_active_tags.append(f"變動緩衝帶 ±{int(st.session_state.get('ss_deadband_units', 1))} 件")
+        if st.session_state.get("ss_max_drop_on"):
+            _adv_active_tags.append(f"單次下調上限 {int(st.session_state.get('ss_max_drop_pct', 60))}%")
+        _adv_exp_label = (
+            f"⚙️ 進階設定（已啟用：{'、'.join(_adv_active_tags)}；點此展開微調）"
+            if _adv_active_tags
+            else "⚙️ 進階設定（選用，日常無須展開：趨勢微調、保底設定、緩衝帶、單次下調上限、篩選與分組）"
+        )
+        with st.expander(_adv_exp_label, expanded=False):
             st.caption("以下選項均有合理預設值；如無特別要求，無須更改。")
             st.markdown("**1. 趨勢微調與保底設定（預設關閉）**")
             _ss_momentum_on = st.checkbox(
