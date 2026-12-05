@@ -43,6 +43,9 @@ from transformer import (
     _STOCK_CHECKING_SHOP_ISSUE_COLUMNS, _COMBINED_SHOP_ISSUE_COLUMNS,
     _HYBRID_SHOP_ISSUE_COLUMNS,
     _HYBRID_SAFETY_DAYS_DEFAULT, _HYBRID_SAFETY_DAYS_MIN, _HYBRID_SAFETY_DAYS_MAX,
+    _SSR_SAFETY_DAYS_DEFAULT, _SSR_SAFETY_DAYS_MIN, _SSR_SAFETY_DAYS_MAX,
+    _SSR_RATES_OVERSTOCK_DEFAULT, _SSR_RATES_OOS_DEFAULT,
+    _SSR_SCENARIO_PRESETS, _SSR_BAND_FLOOR_MIN_ACTIVE,
     _hybrid_safety_days_label,
     _HYBRID_DIMENSION_LABELS,
     _hybrid_skew_hint_text,
@@ -1134,6 +1137,7 @@ if uploaded_file is not None:
             "雙基準包絡 (取較嚴)": "envelope",
             "服務水平 (統計)": "service",
         }
+        _SS_BASIS_TO_LABEL = {v: k for k, v in _SS_BASIS_OPTIONS.items()}
         _SS_SERVICE_LEVEL_OPTIONS = {
             90.0: "90%（基本保護，緩衝較少）",
             95.0: "95%（標準保護，建議）",
@@ -1142,15 +1146,63 @@ if uploaded_file is not None:
         }
         _SS_SERVICE_LEVEL_Z = {90.0: 1.2816, 95.0: 1.6449, 97.5: 1.9600, 99.0: 2.3263}
 
-        # ── 主畫面：保留日常必選項目（調整方向、計算方式、目標周轉天數、報表截止日期）──
+        _SS_SCENARIO_OPTIONS = ["自訂參數"] + [cfg["label"] for cfg in _SSR_SCENARIO_PRESETS.values()]
+        _SS_LABEL_TO_SCENARIO_KEY = {cfg["label"]: k for k, cfg in _SSR_SCENARIO_PRESETS.items()}
+
+        def _apply_ssr_scenario():
+            sel_label = st.session_state.get("ss_scenario_preset", "自訂參數")
+            sc_key = _SS_LABEL_TO_SCENARIO_KEY.get(sel_label)
+            if not sc_key:
+                return
+            cfg = _SSR_SCENARIO_PRESETS[sc_key]
+            st.session_state["ss_safety_mode"] = (
+                "只可增加" if cfg["safety_mode"] == "increase_only" else "可加可減"
+            )
+            st.session_state["ss_safety_basis"] = _SS_BASIS_TO_LABEL[cfg["safety_basis"]]
+            st.session_state["ss_sd_tourist"] = int(cfg["safety_days"]["Tourist"])
+            st.session_state["ss_sd_mix"] = int(cfg["safety_days"]["Mix"])
+            st.session_state["ss_sd_nt"] = int(cfg["safety_days"]["Non Tourist"])
+            st.session_state["os_tourist_cb"] = int(round(cfg["rates_overstock"]["tourist"] * 100))
+            st.session_state["os_mix_cb"] = int(round(cfg["rates_overstock"]["mix"] * 100))
+            st.session_state["os_non_tourist_cb"] = int(round(cfg["rates_overstock"]["default"] * 100))
+            st.session_state["oos_tourist_cb"] = int(round(cfg["rates_oos"]["tourist"] * 100))
+            st.session_state["oos_mix_cb"] = int(round(cfg["rates_oos"]["mix"] * 100))
+            st.session_state["oos_non_tourist_cb"] = int(round(cfg["rates_oos"]["default"] * 100))
+            st.session_state["ss_service_level"] = float(cfg["service_level"])
+            st.session_state["ss_momentum_on"] = bool(cfg["demand_momentum"])
+            st.session_state["ss_momentum_bounds"] = tuple(cfg["momentum_bounds"])
+            st.session_state["ss_band_floor_on"] = bool(cfg["band_floor_on"])
+            st.session_state["ss_bf_high"] = int(cfg["band_floor"]["高銷"])
+            st.session_state["ss_bf_mid"] = int(cfg["band_floor"]["中銷"])
+            st.session_state["ss_bf_low"] = int(cfg["band_floor"]["低銷"])
+            st.session_state["ss_deadband_on"] = bool(cfg["deadband_on"])
+            st.session_state["ss_deadband_units"] = max(1, int(cfg["deadband_units"])) if cfg["deadband_on"] else 1
+            st.session_state["ss_max_drop_on"] = bool(cfg["max_drop_on"])
+            st.session_state["ss_max_drop_pct"] = int(cfg["max_drop_pct"])
+
+        # ── 主畫面：情景預設 + 日常必選項目（調整方向、計算方式、目標周轉天數、報表截止日期）──
         st.info(
-            "**快速上手**：日常使用只需核對以下 **4 項** 即可按「執行報表轉換與分析」；"
-            "如需趨勢微調、分級保底或篩選店舖，才展開下方「進階設定」。\n\n"
+            "**快速上手**：可直接於下方選擇**情景預設**（平季日常／推廣前／推廣後／旺季前／旺季後）一鍵載入建議參數，"
+            "或手動核對以下 **4 項** 後按「執行報表轉換與分析」。\n\n"
             "1. 選擇 **只可增加**（只補不足，不減現有設定）或 **可加可減**（同時削減過高設定及標示無銷量退場）。\n"
             "2. 選擇 **安全庫存計算方式**（預設 **周轉天數**，點選各模式即可即時查看說明與簡易例子）。\n"
-            "3. 設定三類店舖希望保留的 **目標周轉天數**（有銷量或 90 日內新品最少保底 3 件）。\n"
+            "3. 設定三類店舖希望保留的 **目標周轉天數**（可調範圍 5–21 日；受貨倉 MOQ 2 件操作影響，有銷量或 90 日內新品最少保底 3 件）。\n"
             "4. 核對 **報表截止日期**（預設昨日，一般無須更改）。"
         )
+
+        _ss_scenario_label = st.selectbox(
+            "🎬 情景預設（一鍵載入建議參數，載入後仍可手動微調）",
+            options=_SS_SCENARIO_OPTIONS,
+            index=0,
+            key="ss_scenario_preset",
+            on_change=_apply_ssr_scenario,
+            help="選擇對應營運情景（平季日常、推廣前、推廣後、旺季前、旺季後），系統會自動填寫調整方向、計算方式、目標周轉天數、月銷倍率及緩衝開關；受貨倉補貨操作及 MOQ 2 件影響，所有情景的有銷量店舖保底均不少於 3 件。",
+        )
+        _sel_sc_key = _SS_LABEL_TO_SCENARIO_KEY.get(_ss_scenario_label)
+        if _sel_sc_key:
+            st.caption(f"**已套用「{_ss_scenario_label}」**：{_SSR_SCENARIO_PRESETS[_sel_sc_key]['desc']}")
+        else:
+            st.caption("目前為「自訂參數」：可於下方自由調整各項設定，或從上方下拉選單一鍵載入情景預設。")
 
         SAFETY_MODE_OPTIONS = ["只可增加", "可加可減"]
         safety_mode = st.radio(
@@ -1224,20 +1276,26 @@ if uploaded_file is not None:
             )
 
         if _ss_safety_basis in ("rate", "envelope"):
+            _os_def_t = int(round(_SSR_RATES_OVERSTOCK_DEFAULT["tourist"] * 100))
+            _os_def_m = int(round(_SSR_RATES_OVERSTOCK_DEFAULT["mix"] * 100))
+            _os_def_n = int(round(_SSR_RATES_OVERSTOCK_DEFAULT["default"] * 100))
+            _oos_def_t = int(round(_SSR_RATES_OOS_DEFAULT["tourist"] * 100))
+            _oos_def_m = int(round(_SSR_RATES_OOS_DEFAULT["mix"] * 100))
+            _oos_def_n = int(round(_SSR_RATES_OOS_DEFAULT["default"] * 100))
             col_os1, col_os2, col_os3 = st.columns(3)
             with col_os1:
-                os_rate_tourist = st.slider("Overstock 上限比率 - Tourist (%)", 0, 100, 30, 1, key="os_tourist_cb")
+                os_rate_tourist = st.slider("Overstock 上限比率 - Tourist (%)", 0, 100, _os_def_t, 1, key="os_tourist_cb")
             with col_os2:
-                os_rate_mix = st.slider("Overstock 上限比率 - Mix (%)", 0, 100, 40, 1, key="os_mix_cb")
+                os_rate_mix = st.slider("Overstock 上限比率 - Mix (%)", 0, 100, _os_def_m, 1, key="os_mix_cb")
             with col_os3:
-                os_rate_non_tourist = st.slider("Overstock 上限比率 - Non Tourist (%)", 0, 100, 50, 1, key="os_non_tourist_cb")
+                os_rate_non_tourist = st.slider("Overstock 上限比率 - Non Tourist (%)", 0, 100, _os_def_n, 1, key="os_non_tourist_cb")
             col_oos1, col_oos2, col_oos3 = st.columns(3)
             with col_oos1:
-                oos_rate_tourist = st.slider("OOS 底線比率 - Tourist (%)", 0, 100, 50, 1, key="oos_tourist_cb")
+                oos_rate_tourist = st.slider("OOS 底線比率 - Tourist (%)", 0, 100, _oos_def_t, 1, key="oos_tourist_cb")
             with col_oos2:
-                oos_rate_mix = st.slider("OOS 底線比率 - Mix (%)", 0, 100, 50, 1, key="oos_mix_cb")
+                oos_rate_mix = st.slider("OOS 底線比率 - Mix (%)", 0, 100, _oos_def_m, 1, key="oos_mix_cb")
             with col_oos3:
-                oos_rate_non_tourist = st.slider("OOS 底線比率 - Non Tourist (%)", 0, 100, 50, 1, key="oos_non_tourist_cb")
+                oos_rate_non_tourist = st.slider("OOS 底線比率 - Non Tourist (%)", 0, 100, _oos_def_n, 1, key="oos_non_tourist_cb")
 
             # 即時試算：移動任一比率滑桿或切換調整方向，即時反映對低庫存（5 件）及高庫存（25 件）的影響
             def _fmt_delta(rec_val: int, cur_val: int) -> str:
@@ -1283,40 +1341,40 @@ if uploaded_file is not None:
             with _ex_c3:
                 st.caption(_rate_preview_md("Non Tourist", os_rate_non_tourist, oos_rate_non_tourist, _ex_days_n))
         else:
-            os_rate_tourist = int(st.session_state.get("os_tourist_cb", 30))
-            os_rate_mix = int(st.session_state.get("os_mix_cb", 40))
-            os_rate_non_tourist = int(st.session_state.get("os_non_tourist_cb", 50))
-            oos_rate_tourist = int(st.session_state.get("oos_tourist_cb", 50))
-            oos_rate_mix = int(st.session_state.get("oos_mix_cb", 50))
-            oos_rate_non_tourist = int(st.session_state.get("oos_non_tourist_cb", 50))
+            os_rate_tourist = int(st.session_state.get("os_tourist_cb", int(round(_SSR_RATES_OVERSTOCK_DEFAULT["tourist"] * 100))))
+            os_rate_mix = int(st.session_state.get("os_mix_cb", int(round(_SSR_RATES_OVERSTOCK_DEFAULT["mix"] * 100))))
+            os_rate_non_tourist = int(st.session_state.get("os_non_tourist_cb", int(round(_SSR_RATES_OVERSTOCK_DEFAULT["default"] * 100))))
+            oos_rate_tourist = int(st.session_state.get("oos_tourist_cb", int(round(_SSR_RATES_OOS_DEFAULT["tourist"] * 100))))
+            oos_rate_mix = int(st.session_state.get("oos_mix_cb", int(round(_SSR_RATES_OOS_DEFAULT["mix"] * 100))))
+            oos_rate_non_tourist = int(st.session_state.get("oos_non_tourist_cb", int(round(_SSR_RATES_OOS_DEFAULT["default"] * 100))))
 
-        st.markdown("**🎯 3. 各類店舖目標周轉天數（希望安全庫存足以應付多少日銷售）**")
+        st.markdown("**🎯 3. 各類店舖目標周轉天數（希望安全庫存足以應付多少日銷售；可調範圍 5–21 日）**")
         if _ss_days_disabled:
             st.caption("現時選用了「月銷倍率 (X/Y)」，以下天數只作報表對照參考，不影響建議值。")
         else:
             st.caption(
-                "上市未滿 90 日的新品會按實際上架日數計算日均銷量，避免低估；有銷量或新品最少保底 3 件，舊品零銷量維持 0。"
+                "上市未滿 90 日的新品會按實際上架日數計算日均銷量，避免低估；受貨倉 MOQ 2 件操作影響，有銷量或新品最少保底 3 件，舊品零銷量維持 0。"
             )
         _ss_sd_cols = st.columns(3)
         with _ss_sd_cols[0]:
             _ss_sd_tourist = st.number_input(
-                "🧳 Tourist 店舖 (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
-                value=_HYBRID_SAFETY_DAYS_DEFAULT["Tourist"], step=1, key="ss_sd_tourist",
-                help="遊客區店舖希望保留的安全庫存日數，預設 10 日（與 Safety Stock x NetStock Review 一致）。",
+                "🧳 Tourist 店舖 (日)", min_value=_SSR_SAFETY_DAYS_MIN, max_value=_SSR_SAFETY_DAYS_MAX,
+                value=_SSR_SAFETY_DAYS_DEFAULT["Tourist"], step=1, key="ss_sd_tourist",
+                help="遊客區店舖希望保留的安全庫存日數，預設 10 日（可調範圍 5–21 日，推廣前／旺季前可酌量調高）。",
                 disabled=_ss_days_disabled,
             )
         with _ss_sd_cols[1]:
             _ss_sd_mix = st.number_input(
-                "🔀 Mix 店舖 (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
-                value=_HYBRID_SAFETY_DAYS_DEFAULT["Mix"], step=1, key="ss_sd_mix",
-                help="混合型店舖希望保留的安全庫存日數，預設 9 日（與 Safety Stock x NetStock Review 一致）。",
+                "🔀 Mix 店舖 (日)", min_value=_SSR_SAFETY_DAYS_MIN, max_value=_SSR_SAFETY_DAYS_MAX,
+                value=_SSR_SAFETY_DAYS_DEFAULT["Mix"], step=1, key="ss_sd_mix",
+                help="混合型店舖希望保留的安全庫存日數，預設 9 日（可調範圍 5–21 日）。",
                 disabled=_ss_days_disabled,
             )
         with _ss_sd_cols[2]:
             _ss_sd_nt = st.number_input(
-                "🏪 Non Tourist 店舖 (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
-                value=_HYBRID_SAFETY_DAYS_DEFAULT["Non Tourist"], step=1, key="ss_sd_nt",
-                help="本地／其他類型店舖希望保留的安全庫存日數，預設 7 日（與 Safety Stock x NetStock Review 一致）。",
+                "🏪 Non Tourist 店舖 (日)", min_value=_SSR_SAFETY_DAYS_MIN, max_value=_SSR_SAFETY_DAYS_MAX,
+                value=_SSR_SAFETY_DAYS_DEFAULT["Non Tourist"], step=1, key="ss_sd_nt",
+                help="本地／其他類型店舖希望保留的安全庫存日數，預設 7 日（可調範圍 5–21 日）。",
                 disabled=_ss_days_disabled,
             )
         _ss_safety_days = {
@@ -1354,26 +1412,59 @@ if uploaded_file is not None:
                     help="限制最大調整幅度，避免單月促銷或退貨造成過度波動。預設 0.7–1.3 代表最多下調 30% 或上調 30%。",
                 )
             _ss_band_floor_on = st.checkbox(
-                "按銷量高低分級設定保底件數（取代統一最少 3 件）",
+                "按銷量高低分級設定保底件數（受貨倉 MOQ 2 件操作影響，有銷量店舖最低保底 3 件）",
                 value=False,
                 key="ss_band_floor_on",
-                help="同一貨品按各店舖銷量高低分別設定最低保底件數（預設高銷 5 件、中銷 3 件、低銷 2 件、零銷 0 件），避免旺店保底過少或慢銷店過多。",
+                help="同一貨品按各店舖銷量高低分別設定最低保底件數（預設高銷 5 件、中銷 3 件、低銷 3 件、零銷 0 件）。受貨倉補貨操作及 MOQ 2 件影響，有銷量店舖保底不得少於 3 件，否則 SOH 跌至 0 件才會補貨。",
             )
             _ss_band_floor = {}
             if _ss_band_floor_on:
                 _bf1, _bf2, _bf3 = st.columns(3)
                 with _bf1:
-                    _bf_high = st.number_input("高銷店舖最低件數", 0, 20, 5, 1, key="ss_bf_high")
+                    _bf_high = st.number_input("高銷店舖最低件數", _SSR_BAND_FLOOR_MIN_ACTIVE, 20, 5, 1, key="ss_bf_high")
                 with _bf2:
-                    _bf_mid = st.number_input("中銷店舖最低件數", 0, 20, 3, 1, key="ss_bf_mid")
+                    _bf_mid = st.number_input("中銷店舖最低件數", _SSR_BAND_FLOOR_MIN_ACTIVE, 20, 3, 1, key="ss_bf_mid")
                 with _bf3:
-                    _bf_low = st.number_input("低銷店舖最低件數", 0, 20, 2, 1, key="ss_bf_low")
+                    _bf_low = st.number_input("低銷店舖最低件數", _SSR_BAND_FLOOR_MIN_ACTIVE, 20, 3, 1, key="ss_bf_low")
                 _ss_band_floor = {
                     "高銷": int(_bf_high), "中銷": int(_bf_mid), "低銷": int(_bf_low), "零銷": 0,
                 }
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
-            st.markdown("**2. 店舖範圍篩選與報表分組**")
+            st.markdown("**2. 變動緩衝帶與單次下調上限（選用，減少細碎調整及防止一次過削減過深）**")
+            _ss_deadband_on = st.checkbox(
+                "啟用變動緩衝帶（細微變動視為不變）",
+                value=False,
+                key="ss_deadband_on",
+                help="當 |建議值 − 現時值| ≤ 設定件數時維持現有安全庫存，減少店舖細碎調整。ND 歸零、零銷量退場及公司指定總量分配不受此限制。",
+            )
+            _ss_deadband_units = 0
+            if _ss_deadband_on:
+                _ss_deadband_units = int(st.number_input(
+                    "緩衝帶件數（±件內視為不變）",
+                    min_value=1, max_value=20, value=1, step=1,
+                    key="ss_deadband_units",
+                    help="例如設為 1 件時，原本需增加或減少 1 件的貨品將維持現時設定。",
+                ))
+
+            _ss_max_drop_on = st.checkbox(
+                "限制單次下調幅度上限（保留原公式建議件數，由用家決定最終數字）",
+                value=False,
+                key="ss_max_drop_on",
+                help="只適用於「可加可減」模式下的一般公式列：單次減幅不會超過所設百分比（預設 60%），並會於 RAW「原公式建議 Safety」「下調上限提示」及店舖問題 SKU 註明原本公式建議件數，供用家決定最終數字。ND 歸零、零銷量退場及指定總量分配不受此限制。",
+            )
+            _ss_max_drop_pct = None
+            if _ss_max_drop_on:
+                _ss_max_drop_pct_ui = st.slider(
+                    "單次最大下調幅度 (%)",
+                    min_value=10, max_value=90, value=60, step=5,
+                    key="ss_max_drop_pct",
+                    help="預設 60%：例如現時 Safety 為 10 件、原公式建議為 3 件（減幅 70%），系統會暫調至 4 件（減幅 60%），同時提示原本想改到 3 件。",
+                )
+                _ss_max_drop_pct = _ss_max_drop_pct_ui / 100.0
+
+            st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
+            st.markdown("**3. 店舖範圍篩選與報表分組**")
             selected_shop_natures = st.multiselect(
                 "🏷️ 只處理指定店舖性質（Shop Nature）",
                 options=SHOP_NATURE_OPTIONS,
@@ -1633,11 +1724,14 @@ if uploaded_file is not None:
                     demand_momentum=_ss_momentum_on,
                     momentum_bounds=_ss_momentum_bounds,
                     band_floor=_ss_band_floor or None,
+                    deadband_units=_ss_deadband_units,
+                    max_drop_pct=_ss_max_drop_pct,
                 )
                 buf = generate_excel_combined(
                     summary_df, raw_df, categories, progress_callback=_cb_excel,
                     dimension=_ss_dimension,
                     stats={
+                        "scenario_label": _ss_scenario_label,
                         "safety_mode": safety_mode_value,
                         "safety_basis": _ss_safety_basis,
                         "safety_days": _ss_safety_days,
@@ -1645,6 +1739,8 @@ if uploaded_file is not None:
                         "demand_momentum": _ss_momentum_on,
                         "momentum_bounds": _ss_momentum_bounds,
                         "band_floor": dict(_ss_band_floor),
+                        "deadband_units": _ss_deadband_units,
+                        "max_drop_pct": _ss_max_drop_pct,
                         "target_safety": dict(_ss_target_map),
                         "target_safety_source": _ss_target_file_src,
                         "rates_overstock": rates_overstock,

@@ -219,7 +219,10 @@ def test_momentum_changes_recommendation_and_writes_factor():
 
 def test_band_floor_normalize():
     assert _normalize_ssr_band_floor(None) == {}
-    assert _normalize_ssr_band_floor({"高銷": 6.4, "中銷": -3, "低銷": "2"}) == {"高銷": 6, "中銷": 0, "低銷": 2}
+    # 受貨倉 MOQ 2 件操作影響，有銷量帶（高／中／低銷）強制不少於 3 件，零銷可為 0
+    assert _normalize_ssr_band_floor({"高銷": 6.4, "中銷": -3, "低銷": "2", "零銷": 0}) == {
+        "高銷": 6, "中銷": 3, "低銷": 3, "零銷": 0,
+    }
     assert _normalize_ssr_band_floor({"未知": 9}) == {}
 
 
@@ -231,7 +234,7 @@ def test_band_floor_array_maps_bands():
         {"SKU": "1", "Site Code": "S04", "Sold Qty (P90D)": 1},
     ])
     sold = df["Sold Qty (P90D)"].to_numpy(dtype=float)
-    assert _ssr_band_floor_array(df, _SSR_BAND_FLOOR_DEFAULT, sold).tolist() == [5, 3, 3, 2]
+    assert _ssr_band_floor_array(df, _SSR_BAND_FLOOR_DEFAULT, sold).tolist() == [5, 3, 3, 3]
     # 未提供分級時一律 3 件（現行行為）
     assert _ssr_band_floor_array(df, {}, sold).tolist() == [3, 3, 3, 3]
 
@@ -246,10 +249,10 @@ def test_band_floor_changes_floor_only_for_low_band():
     df = _df(rows)
     base = _calc(df, safety_basis="turnday")
     banded = _calc(df, safety_basis="turnday", band_floor=_SSR_BAND_FLOOR_DEFAULT)
-    # 低銷店（S04，1 件）：周轉所需量 1 件 → 預設保底 3；分級保底 2
+    # 低銷店（S04，1 件）：受貨倉 MOQ 2 件影響，分級保底仍不少於 3 件
     assert int(base["Recommend Safety Stock"].iloc[3]) == 3
-    assert int(banded["Recommend Safety Stock"].iloc[3]) == 2
-    assert banded["_safety_floor_units"].tolist() == [5, 3, 3, 2]
+    assert int(banded["Recommend Safety Stock"].iloc[3]) == 3
+    assert banded["_safety_floor_units"].tolist() == [5, 3, 3, 3]
     # 高銷店（S01）周轉所需量遠高於保底 → 建議值不受保底影響
     assert int(base["Recommend Safety Stock"].iloc[0]) == int(banded["Recommend Safety Stock"].iloc[0])
 
@@ -279,8 +282,8 @@ def test_band_floor_note_uses_actual_units():
     )
     issues = t._build_combined_shop_issues(raw)
     notes = " ".join(str(v) for v in issues["建議方法"])
-    # 低銷店（保底 2 件）與中銷店（保底 3 件）各自註記實際件數
-    assert "最低建議設定為 2 件" in notes
+    # 受貨倉 MOQ 2 件操作影響，有銷量店舖保底不少於 3 件
+    assert "最低建議設定為 3 件" in notes
 
 
 # ── 預設不變（回歸）────────────────────────────────────────────────────────

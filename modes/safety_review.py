@@ -77,12 +77,26 @@ __all__ = [
     "_SSR_SAFETY_BASIS_ENVELOPE",
     "_SSR_SAFETY_BASIS_SERVICE",
     "_SSR_SAFETY_BASIS_LABELS",
+    "_SSR_SAFETY_DAYS_DEFAULT",
+    "_SSR_SAFETY_DAYS_MIN",
+    "_SSR_SAFETY_DAYS_MAX",
+    "_ssr_safety_days",
+    "_SSR_RATES_OVERSTOCK_DEFAULT",
+    "_SSR_RATES_OOS_DEFAULT",
+    "_SSR_SCENARIO_PRESETS",
     "_SSR_SERVICE_LEVEL_Z",
     "_SSR_SERVICE_LEVEL_DEFAULT",
+    "_SSR_BAND_FLOOR_MIN_ACTIVE",
     "_SSR_BAND_FLOOR_DEFAULT",
     "_SSR_MOMENTUM_BOUNDS_DEFAULT",
+    "_SSR_DEADBAND_UNITS_DEFAULT",
+    "_SSR_MAX_DROP_PCT_DEFAULT",
+    "_SSR_UNCAPPED_REC_COLUMN",
+    "_SSR_DROP_CAP_NOTE_COLUMN",
     "_normalize_ssr_band_floor",
     "_normalize_momentum_bounds",
+    "_normalize_ssr_deadband_units",
+    "_normalize_ssr_max_drop_pct",
     "_ssr_service_level",
     "_ssr_service_z",
     "_ssr_momentum_factor",
@@ -143,6 +157,8 @@ COMBINED_RAW_COLS = [
     "Adj. Safety Stock",  # 表頭顯示為 Safety Stock (現時)
     "Recommend Safety Stock",
     "Recommend Safety Stock Turnday",
+    "原公式建議 Safety",
+    "下調上限提示",
     "Target Safety (全線合計)",
     "Safety 分配佔比",
     "Target 分配提示",
@@ -201,6 +217,191 @@ _SSR_SAFETY_BASIS_LABELS = {
 #   （有效統計日數：取 min(90, max(上市至參考日天數, 3))，舊品為 90）
 _SSR_SAFETY_DAYS_COLUMN = "Safety 基準天數"
 _SSR_SAFETY_LINE_COLUMN = "Safety 周轉所需量"
+_SSR_UNCAPPED_REC_COLUMN = "原公式建議 Safety"
+_SSR_DROP_CAP_NOTE_COLUMN = "下調上限提示"
+
+# Safety Stock Review 專屬周轉天數範圍（與 Hybrid 7–10 日解耦，支援推廣前／旺季前備貨及推廣後／旺季後去庫）
+_SSR_SAFETY_DAYS_DEFAULT = {"Tourist": 10, "Mix": 9, "Non Tourist": 7}
+_SSR_SAFETY_DAYS_MIN = 5
+_SSR_SAFETY_DAYS_MAX = 21
+
+# 月銷倍率預設（修正過往 Tourist/Mix 底線高於上限的倒掛問題；預設 X ≥ Y，與平季 10/9/7 日對齊）
+_SSR_RATES_OVERSTOCK_DEFAULT = {"tourist": 0.35, "mix": 0.30, "default": 0.25}
+_SSR_RATES_OOS_DEFAULT = {"tourist": 0.30, "mix": 0.25, "default": 0.20}
+
+# 變動緩衝帶（Deadband）與單次下調上限預設（Python API 預設不啟用，保持向下相容；介面與情景可開關）
+_SSR_DEADBAND_UNITS_DEFAULT = 0
+_SSR_MAX_DROP_PCT_DEFAULT = 0.60
+
+# 情景預設（全線一鍵載入；受貨倉補貨操作及 MOQ 2 件影響，所有有銷量店舖保底一律 ≥ 3 件）
+_SSR_SCENARIO_PRESETS = {
+    "normal": {
+        "label": "平季日常（基準）",
+        "desc": "日常平穩期基準：可加可減，周轉 10／9／7 日，統一 3 件保底（配合貨倉 MOQ 2 件），設 ±1 件緩衝帶及單次下調上限 60%。",
+        "safety_mode": "allow_both",
+        "safety_basis": _SSR_SAFETY_BASIS_TURNDAY,
+        "safety_days": {"Tourist": 10, "Mix": 9, "Non Tourist": 7},
+        "rates_overstock": {"tourist": 0.35, "mix": 0.30, "default": 0.25},
+        "rates_oos": {"tourist": 0.30, "mix": 0.25, "default": 0.20},
+        "service_level": 95.0,
+        "demand_momentum": False,
+        "momentum_bounds": (0.85, 1.15),
+        "band_floor_on": False,
+        "band_floor": {"高銷": 5, "中銷": 3, "低銷": 3, "零銷": 0},
+        "deadband_on": True,
+        "deadband_units": 1,
+        "max_drop_on": True,
+        "max_drop_pct": 60,
+    },
+    "pre_promo": {
+        "label": "推廣前（備貨）",
+        "desc": "推廣前提前備貨：只可增加，周轉放寬至 14／12／10 日並開啟單向上升趨勢微調（1.0–1.3）；主打推廣貨品可另於「指定全線總量分配」輸入目標總量。",
+        "safety_mode": "increase_only",
+        "safety_basis": _SSR_SAFETY_BASIS_TURNDAY,
+        "safety_days": {"Tourist": 14, "Mix": 12, "Non Tourist": 10},
+        "rates_overstock": {"tourist": 0.60, "mix": 0.50, "default": 0.45},
+        "rates_oos": {"tourist": 0.50, "mix": 0.45, "default": 0.40},
+        "service_level": 95.0,
+        "demand_momentum": True,
+        "momentum_bounds": (1.0, 1.3),
+        "band_floor_on": True,
+        "band_floor": {"高銷": 6, "中銷": 4, "低銷": 3, "零銷": 0},
+        "deadband_on": False,
+        "deadband_units": 0,
+        "max_drop_on": False,
+        "max_drop_pct": 60,
+    },
+    "post_promo": {
+        "label": "推廣後（回落去庫）",
+        "desc": "推廣完結後有序回落：可加可減，周轉收緊至 8／7／6 日，關閉趨勢微調避免推廣銷量放大建議值，並以單次下調上限 60% 防止一次過削減過深（同時提醒移除推廣期 Target Safety）。",
+        "safety_mode": "allow_both",
+        "safety_basis": _SSR_SAFETY_BASIS_TURNDAY,
+        "safety_days": {"Tourist": 8, "Mix": 7, "Non Tourist": 6},
+        "rates_overstock": {"tourist": 0.30, "mix": 0.25, "default": 0.20},
+        "rates_oos": {"tourist": 0.25, "mix": 0.20, "default": 0.15},
+        "service_level": 95.0,
+        "demand_momentum": False,
+        "momentum_bounds": (0.7, 1.0),
+        "band_floor_on": False,
+        "band_floor": {"高銷": 4, "中銷": 3, "低銷": 3, "零銷": 0},
+        "deadband_on": True,
+        "deadband_units": 1,
+        "max_drop_on": True,
+        "max_drop_pct": 60,
+    },
+    "pre_peak": {
+        "label": "旺季前（提早蓄水）",
+        "desc": "旺季前蓄水防斷貨：只可增加，採用「服務水平 (95%)」配合 14／12／10 日及趨勢微調（0.9–1.35），針對波動大的暢銷品加設統計緩衝，高銷店保底提高至 6 件。",
+        "safety_mode": "increase_only",
+        "safety_basis": _SSR_SAFETY_BASIS_SERVICE,
+        "safety_days": {"Tourist": 14, "Mix": 12, "Non Tourist": 10},
+        "rates_overstock": {"tourist": 0.65, "mix": 0.55, "default": 0.50},
+        "rates_oos": {"tourist": 0.55, "mix": 0.50, "default": 0.45},
+        "service_level": 95.0,
+        "demand_momentum": True,
+        "momentum_bounds": (0.9, 1.35),
+        "band_floor_on": True,
+        "band_floor": {"高銷": 6, "中銷": 4, "低銷": 3, "零銷": 0},
+        "deadband_on": False,
+        "deadband_units": 0,
+        "max_drop_on": False,
+        "max_drop_pct": 60,
+    },
+    "post_peak": {
+        "label": "旺季後（收水降倉）",
+        "desc": "旺季完結後加快回落：可加可減，周轉 9／8／6 日，開啟單向下修趨勢微調（0.7–1.0）抵銷旺季 P90D 高基數滯後，並以單次下調上限 60% 保留用家最終決定權。",
+        "safety_mode": "allow_both",
+        "safety_basis": _SSR_SAFETY_BASIS_TURNDAY,
+        "safety_days": {"Tourist": 9, "Mix": 8, "Non Tourist": 6},
+        "rates_overstock": {"tourist": 0.30, "mix": 0.25, "default": 0.20},
+        "rates_oos": {"tourist": 0.25, "mix": 0.20, "default": 0.15},
+        "service_level": 95.0,
+        "demand_momentum": True,
+        "momentum_bounds": (0.7, 1.0),
+        "band_floor_on": False,
+        "band_floor": {"高銷": 4, "中銷": 3, "低銷": 3, "零銷": 0},
+        "deadband_on": True,
+        "deadband_units": 1,
+        "max_drop_on": True,
+        "max_drop_pct": 60,
+    },
+}
+
+
+def _ssr_safety_days(safety_days: dict | None = None) -> tuple[dict[str, int], list[str]]:
+    """正規化 Safety Stock Review 各店舖性質的基準天數（範圍 5–21 日）。
+
+    與 Hybrid 模式（7–10 日）分開管理，以支援推廣前／旺季前備貨及推廣後／旺季後去庫。
+    """
+    days = dict(_SSR_SAFETY_DAYS_DEFAULT)
+    warnings: list[str] = []
+    if not safety_days:
+        return days, warnings
+    for raw_k, raw_v in safety_days.items():
+        if raw_v is None:
+            continue
+        k_norm = str(raw_k).strip().lower()
+        canonical = {"tourist": "Tourist", "mix": "Mix", "non tourist": "Non Tourist"}.get(k_norm)
+        if canonical is None:
+            continue
+        if isinstance(raw_v, bool):
+            raise ValueError(f"Safety 基準天數（{canonical}）必須為整數，收到：{raw_v!r}")
+        if isinstance(raw_v, (int, np.integer)):
+            n = int(raw_v)
+        elif isinstance(raw_v, float):
+            if not np.isfinite(raw_v) or not raw_v.is_integer():
+                raise ValueError(f"Safety 基準天數（{canonical}）必須為整數，收到：{raw_v!r}")
+            n = int(raw_v)
+        else:
+            s = str(raw_v).strip()
+            if not s:
+                continue
+            try:
+                f = float(s)
+            except ValueError:
+                continue
+            if not np.isfinite(f) or not f.is_integer():
+                raise ValueError(f"Safety 基準天數（{canonical}）必須為整數，收到：{raw_v!r}")
+            n = int(f)
+        if n <= 0:
+            continue
+        if n < _SSR_SAFETY_DAYS_MIN or n > _SSR_SAFETY_DAYS_MAX:
+            clamped = min(max(n, _SSR_SAFETY_DAYS_MIN), _SSR_SAFETY_DAYS_MAX)
+            warnings.append(
+                f"{canonical} Safety 基準天數 {n} 日超出範圍（{_SSR_SAFETY_DAYS_MIN}–{_SSR_SAFETY_DAYS_MAX} 日），"
+                f"已自動箝制為 {clamped} 日。"
+            )
+            n = clamped
+        days[canonical] = n
+    return days, warnings
+
+
+def _normalize_ssr_deadband_units(deadband_units) -> int:
+    """變動緩衝帶（件數）正規化：負數或無效值退回 0（關閉），上限 99 件。"""
+    if deadband_units is None or isinstance(deadband_units, bool):
+        return 0
+    try:
+        val = int(round(float(deadband_units)))
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(99, val))
+
+
+def _normalize_ssr_max_drop_pct(max_drop_pct) -> float | None:
+    """單次下調上限正規化：接受小數（如 0.60）或百分比（如 60）；<= 0、>= 100% 或 None 視為關閉。"""
+    if max_drop_pct is None or isinstance(max_drop_pct, bool):
+        return None
+    try:
+        v = float(max_drop_pct)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(v) or v <= 0:
+        return None
+    if v >= 1.0:
+        v = v / 100.0
+    if v <= 0 or v >= 1.0:
+        return None
+    return float(v)
 
 
 def _normalize_ssr_safety_basis(safety_basis) -> str:
@@ -290,13 +491,15 @@ def _ssr_service_z(level) -> float:
 
 
 # ── 銷量帶分級保底（取代一刀切 3 件）──
-# 高銷店 3 件可能不足一日銷售，低銷店 3 件可能過多；分級後保底按同 SKU 銷量帶決定。
+# 高銷店 3 件可能不足一日銷售，但受貨倉補貨操作及 MOQ 2 件影響，所有有銷量店舖的
+# 最低保底件數不得少於 3 件（否則 SOH 跌至 0 件才會觸發補貨）。
 # 只在「有銷量或 90 天內新品」的列生效（舊品零銷量維持 0，與現行準則一致）。
-_SSR_BAND_FLOOR_DEFAULT = {"高銷": 5, "中銷": 3, "低銷": 2, "零銷": 0}
+_SSR_BAND_FLOOR_MIN_ACTIVE = 3
+_SSR_BAND_FLOOR_DEFAULT = {"高銷": 5, "中銷": 3, "低銷": 3, "零銷": 0}
 
 
 def _normalize_ssr_band_floor(band_floor) -> dict:
-    """分級保底輸入正規化：接受 {銷量帶: 件數}；缺帶沿用預設，數值夾 0–99 整數。"""
+    """分級保底輸入正規化：接受 {銷量帶: 件數}；有銷量帶（高／中／低銷）強制不少於 3 件（配合貨倉 MOQ 2 件操作），零銷夾 0–99。"""
     if not band_floor:
         return {}
     out = {}
@@ -306,7 +509,8 @@ def _normalize_ssr_band_floor(band_floor) -> dict:
                 val = int(round(float(band_floor[key])))
             except (TypeError, ValueError):
                 continue
-            out[key] = max(0, min(99, val))
+            min_v = _SSR_BAND_FLOOR_MIN_ACTIVE if key != "零銷" else 0
+            out[key] = max(min_v, min(99, val))
     return out
 
 
@@ -959,13 +1163,16 @@ def _add_combined_recommendation_columns(
     ref_date=None, safety_basis="rate", safety_days=None, sold_days_floor=None,
     target_safety=None, service_level=None, demand_momentum=False,
     momentum_bounds=None, band_floor=None,
+    deadband_units=0, max_drop_pct=None,
 ):
     df = df.copy()
     safety_basis = _normalize_ssr_safety_basis(safety_basis)
-    _ssr_days, _ = _hybrid_safety_days(safety_days)
-    rates_overstock = rates_overstock or {"default": 0.50, "tourist": 0.30, "mix": 0.40}
-    rates_oos = rates_oos or {"default": 0.50, "tourist": 0.50, "mix": 0.50}
+    _ssr_days, _ = _ssr_safety_days(safety_days)
+    rates_overstock = rates_overstock or dict(_SSR_RATES_OVERSTOCK_DEFAULT)
+    rates_oos = rates_oos or dict(_SSR_RATES_OOS_DEFAULT)
     _service_z = _ssr_service_z(service_level)
+    _deadband = _normalize_ssr_deadband_units(deadband_units)
+    _max_drop = _normalize_ssr_max_drop_pct(max_drop_pct)
 
     # Shop Stock Status／Shop Nature 先去前後空格（與 overstock_p90d／清理層同一準則），
     # 帶空格的狀態值／Nature 不會漏觸發歸零 override 或誤套 default 倍率
@@ -1184,6 +1391,36 @@ def _add_combined_recommendation_columns(
         recommend_safety[is_nd.values] = z_values[is_nd.values]
         delta[is_nd.values] = 0
 
+    # ── 單次下調上限與變動緩衝帶（選用；只適用於一般公式列，不影響 ND／零銷量退場及 Target Safety）──
+    _exit_override_mask = (
+        (is_nd.to_numpy(dtype=bool) | is_p90d_0_override.to_numpy(dtype=bool))
+        if safety_mode != "increase_only" else is_nd.to_numpy(dtype=bool)
+    )
+    _uncapped_rec = np.array(recommend_safety, dtype=int, copy=True)
+    _drop_capped_mask = np.zeros(_n_rows, dtype=bool)
+    _deadband_held_mask = np.zeros(_n_rows, dtype=bool)
+
+    if _max_drop is not None and safety_mode != "increase_only" and _n_rows > 0:
+        _min_after_drop = np.ceil(z_values * (1.0 - _max_drop) - 1e-9).astype(int)
+        _drop_capped_mask = (~_exit_override_mask) & (z_values > 0) & (recommend_safety < _min_after_drop)
+        if _drop_capped_mask.any():
+            recommend_safety = np.array(recommend_safety, dtype=int, copy=True)
+            recommend_safety[_drop_capped_mask] = _min_after_drop[_drop_capped_mask]
+            delta = recommend_safety - z_values
+
+    if _deadband > 0 and _n_rows > 0:
+        _deadband_held_mask = (
+            (~_exit_override_mask)
+            & (~_drop_capped_mask)
+            & (delta != 0)
+            & (np.abs(delta) <= _deadband)
+        )
+        if _deadband_held_mask.any():
+            recommend_safety = np.array(recommend_safety, dtype=int, copy=True)
+            delta = np.array(delta, dtype=int, copy=True)
+            recommend_safety[_deadband_held_mask] = z_values[_deadband_held_mask]
+            delta[_deadband_held_mask] = 0
+
     df["Recommend Safety Stock"] = recommend_safety
     df["Safety Qty Change"] = delta
 
@@ -1205,12 +1442,30 @@ def _add_combined_recommendation_columns(
             df["Recommend Safety Stock"] = recommend_safety
             df["Safety Qty Change"] = delta
             _target_mask = (~pd.isna(pd.Series(_target_col, index=df.index))).to_numpy()
-            # 一個 SKU 都對不上時不加空欄（避免 RAW 出現三欄全空）
             if _target_mask.any():
+                _drop_capped_mask[_target_mask] = False
+                _deadband_held_mask[_target_mask] = False
                 df[_SSR_TARGET_TOTAL_COLUMN] = _target_col
                 df[_SSR_TARGET_SHARE_COLUMN] = _share_col
                 df[_SSR_TARGET_NOTE_COLUMN] = _note_col
             df.attrs["ssr_target_info"] = _target_info
+
+    # 單次下調上限稽核欄（只於啟用單次下調上限時輸出，方便用家對照原本公式建議件數並作最終決定）
+    if _max_drop is not None:
+        _max_drop_pct_txt = f"{_max_drop * 100:g}%"
+        _drop_notes = np.full(_n_rows, "", dtype=object)
+        for _di in np.flatnonzero(_drop_capped_mask):
+            _drop_notes[_di] = (
+                f"受單次下調上限 {_max_drop_pct_txt} 限制：原公式建議 {int(_uncapped_rec[_di])} 件"
+                f"（已暫調至 {int(recommend_safety[_di])} 件），請由用家決定最終數字"
+            )
+        df[_SSR_UNCAPPED_REC_COLUMN] = _uncapped_rec
+        df[_SSR_DROP_CAP_NOTE_COLUMN] = _drop_notes
+    df["_safety_drop_capped"] = _drop_capped_mask
+    df["_safety_uncapped_rec"] = _uncapped_rec
+    df["_safety_max_drop_pct"] = float(_max_drop) if _max_drop is not None else np.nan
+    df.attrs["ssr_drop_capped_count"] = int(_drop_capped_mask.sum())
+    df.attrs["ssr_deadband_held_count"] = int(_deadband_held_mask.sum())
 
     # ── 變更原因（供店舖問題 SKU 問題說明）：逐列寫明建議值如何得出 ──
     # 純顯示文字，不參與任何計算；只讀取上方已算好的 X／Y／Z／周轉所需量等中間值。
@@ -1262,11 +1517,9 @@ def _add_combined_recommendation_columns(
         else:
             _parts.append(_rate_txt)
             if _delta_arr[i] > 0 and z_values[i] <= x_values[i]:
-                _parts.append("現時 Safety 低於缺貨底線 Y，故提升至 Y")
+                _parts.append("現時 Safety 低於缺貨底線 Y")
             elif _delta_arr[i] < 0 and z_values[i] > x_values[i]:
-                _parts.append("現時 Safety 高於庫存上限 X，故下調至 X（不低於 Y）")
-        if _floor_pre_arr[i] < _floor_arr[i] <= _rec_arr[i]:
-            _parts.append(f"按公式僅約 {_floor_pre_arr[i]:g} 件，但套用最低 {int(_floor_arr[i])} 件保底")
+                _parts.append("現時 Safety 高於庫存上限 X")
         _reasons[i] = "；".join(_parts)
     df["_safety_reason"] = _reasons
 
@@ -1920,6 +2173,8 @@ def transform_combined(
     demand_momentum: bool = False,
     momentum_bounds=None,
     band_floor=None,
+    deadband_units: int = 0,
+    max_drop_pct: float | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[str], list[str]]:
     missing = validate_input(df_input)
     if missing:
@@ -1927,11 +2182,13 @@ def transform_combined(
 
     warnings = []
     safety_basis = _normalize_ssr_safety_basis(safety_basis)
-    _ssr_days, _ssr_day_warnings = _hybrid_safety_days(safety_days)
+    _ssr_days, _ssr_day_warnings = _ssr_safety_days(safety_days)
     warnings.extend(_ssr_day_warnings)
     _target_map = _ssr_normalize_target_map(target_safety)
     _band_floor_map = _normalize_ssr_band_floor(band_floor)
     _momentum_lo, _momentum_hi = _normalize_momentum_bounds(momentum_bounds)
+    _deadband = _normalize_ssr_deadband_units(deadband_units)
+    _max_drop = _normalize_ssr_max_drop_pct(max_drop_pct)
 
     # 新增基準／開關的資料前置檢核（缺欄時自動退回可行口徑並列 warning，不靜默）
     if safety_basis == _SSR_SAFETY_BASIS_SERVICE and not (
@@ -1979,8 +2236,20 @@ def transform_combined(
         sold_days_floor=sold_days_floor, target_safety=_target_map or None,
         service_level=service_level, demand_momentum=demand_momentum,
         momentum_bounds=(_momentum_lo, _momentum_hi), band_floor=_band_floor_map or None,
+        deadband_units=_deadband, max_drop_pct=_max_drop,
     )
     _target_info = dict(raw.attrs.get("ssr_target_info") or {})
+    _drop_capped_cnt = int(raw.attrs.get("ssr_drop_capped_count", 0))
+    _deadband_held_cnt = int(raw.attrs.get("ssr_deadband_held_count", 0))
+    if _max_drop is not None and _drop_capped_cnt > 0:
+        warnings.append(
+            f"已套用單次下調上限 {_max_drop * 100:g}%：共有 {_drop_capped_cnt:,} 列受限"
+            f"（原公式建議件數已列於 RAW「{_SSR_UNCAPPED_REC_COLUMN}」及「{_SSR_DROP_CAP_NOTE_COLUMN}」欄，請由用家決定最終數字）。"
+        )
+    if _deadband > 0 and _deadband_held_cnt > 0:
+        warnings.append(
+            f"已套用變動緩衝帶（±{_deadband} 件內視為不變）：共有 {_deadband_held_cnt:,} 列維持現有 Safety 設定。"
+        )
 
     if _target_map:
         _matched = _target_info.get("matched") or []
@@ -2551,12 +2820,12 @@ def _write_combined_guide_sheet(ws, stats, dimension):
     dim = _hybrid_dimension(dimension)
     _os = st_.get("rates_overstock") or {}
     _oos = st_.get("rates_oos") or {}
-    os_t = int(round(float(_os.get("tourist", 0.30)) * 100))
-    os_m = int(round(float(_os.get("mix", 0.40)) * 100))
-    os_n = int(round(float(_os.get("default", 0.50)) * 100))
-    oos_t = int(round(float(_oos.get("tourist", 0.50)) * 100))
-    oos_m = int(round(float(_oos.get("mix", 0.50)) * 100))
-    oos_n = int(round(float(_oos.get("default", 0.50)) * 100))
+    os_t = int(round(float(_os.get("tourist", _SSR_RATES_OVERSTOCK_DEFAULT["tourist"])) * 100))
+    os_m = int(round(float(_os.get("mix", _SSR_RATES_OVERSTOCK_DEFAULT["mix"])) * 100))
+    os_n = int(round(float(_os.get("default", _SSR_RATES_OVERSTOCK_DEFAULT["default"])) * 100))
+    oos_t = int(round(float(_oos.get("tourist", _SSR_RATES_OOS_DEFAULT["tourist"])) * 100))
+    oos_m = int(round(float(_oos.get("mix", _SSR_RATES_OOS_DEFAULT["mix"])) * 100))
+    oos_n = int(round(float(_oos.get("default", _SSR_RATES_OOS_DEFAULT["default"])) * 100))
     mode_txt = ("可加可減（允許減少並套用退場建議）" if st_.get("safety_mode") == "allow_both"
                 else "只可增加（Safety 只增不減，ND 列不作上調、P90D 0 Sales 退場建議不套用）")
     _basis = _normalize_ssr_safety_basis(st_.get("safety_basis", "rate"))
@@ -2600,11 +2869,24 @@ def _write_combined_guide_sheet(ws, stats, dimension):
     else:
         _tgt_txt = "未啟用（全部 SKU 按上方基準計算）"
 
+    _scenario_txt = str(st_.get("scenario_label") or "自訂參數")
+    _deadband_val = _normalize_ssr_deadband_units(st_.get("deadband_units", 0))
+    _max_drop_val = _normalize_ssr_max_drop_pct(st_.get("max_drop_pct"))
+    _deadband_txt = (
+        f"已啟用（±{_deadband_val} 件內視為不變；ND／零銷量退場及 Target Safety 不受限制）"
+        if _deadband_val > 0 else "未啟用（按公式原值調整）"
+    )
+    _max_drop_txt = (
+        f"已啟用（單次下調上限 {_max_drop_val * 100:g}%；受限列保留「{_SSR_UNCAPPED_REC_COLUMN}」與「{_SSR_DROP_CAP_NOTE_COLUMN}」由用家決定最終數字；ND／零銷量退場及 Target Safety 不受限制）"
+        if _max_drop_val is not None else "未啟用（不設單次下調幅度上限）"
+    )
+
     params = [
+        ("套用情景預設", _scenario_txt),
         ("分類維度",
          f"{_HYBRID_DIMENSION_LABELS[dim]}（只影響 SUMMARY 區塊 ③ 的分組，不影響 Safety 建議計算）"),
         ("Safety Qty 計算模式", mode_txt),
-        ("Safety 計算基準", f"{basis_txt}；基準天數：{_sd_label}"),
+        ("Safety 計算基準", f"{basis_txt}；基準天數：{_sd_label}（可調範圍 {_SSR_SAFETY_DAYS_MIN}–{_SSR_SAFETY_DAYS_MAX} 日）"),
         ("服務水平（統計基準用）",
          f"{_svc_level:g}%（缺貨風險約 {100 - _svc_level:g}%）"
          + ("——本次已套用" if _svc_in_use else "——本次未套用（其他基準不受此數值影響）")
@@ -2621,8 +2903,10 @@ def _write_combined_guide_sheet(ws, stats, dimension):
           "（近兩個月 M-1＋CM-MTD 折月 ÷ 前兩個月 M-2＋M-1，只乘需求基準，不改歷史欄位）")
          if st_.get("demand_momentum") else "未啟用（月銷基準照 P90D 原值）"),
         ("銷量帶分級保底",
-         ("；".join(f"{k} {v} 件" for k, v in _band_floor_txt.items()) + "（按同 SKU 銷量帶，準則與 RAW「銷量帶」相同）")
-         if _band_floor_txt else "未啟用（一律 3 件；有銷量或 90 天內新品適用，舊品零銷量維持 0）"),
+         ("；".join(f"{k} {v} 件" for k, v in _band_floor_txt.items()) + "（按同 SKU 銷量帶，準則與 RAW「銷量帶」相同；受貨倉 MOQ 2 件操作影響，有銷量店舖保底不少於 3 件）")
+         if _band_floor_txt else "未啟用（一律 3 件；受貨倉 MOQ 2 件操作影響，有銷量或 90 天內新品適用，舊品零銷量維持 0）"),
+        ("變動緩衝帶（Deadband）", _deadband_txt),
+        ("單次下調上限", _max_drop_txt),
         ("指定總量分配 (Target Safety)", _tgt_txt),
         ("Overstock Rate",
          f"Tourist {os_t}%／Mix {os_m}%／Non Tourist {os_n}%（庫存上限 X = floor(月均銷售 × Rate)，有銷量或新品時按保底件數（預設最低 3 件，可切換銷量帶分級）；上限不超過現有 Safety）"),
@@ -2672,8 +2956,11 @@ def _write_combined_guide_sheet(ws, stats, dimension):
         "m = clip(近兩個月（M-1＋CM-MTD 折月）÷ 前兩個月（M-2＋M-1）, 下限, 上限)，"
         "修正 P90D 三個月平均的滯後；係數逐列寫入 RAW「月銷動能係數」，"
         "未啟用時不輸出該欄、計算與現行完全相同。",
-        "銷量帶分級保底（選用開關）：保底件數按同 SKU 銷量帶取值（預設 高銷 5／中銷 3／低銷 2／零銷 0），"
-        "取代一刀切 3 件；只影響原本撞保底的列，受影響的店舖問題列按實際件數註記。",
+        "銷量帶分級保底（選用開關）：保底件數按同 SKU 銷量帶取值（預設 高銷 5／中銷 3／低銷 3／零銷 0；受貨倉補貨操作及 MOQ 2 件影響，有銷量店舖最低保底不得少於 3 件，否則 SOH 跌至 0 件才會補貨），"
+        "只影響原本撞保底的列，受影響的店舖問題列按實際件數註記。",
+        "變動緩衝帶與單次下調上限（選用開關）：啟用變動緩衝帶後，|建議值 − 現時值| ≤ 設定件數（預設 1 件）視為不變，減少細碎調整；"
+        "啟用單次下調上限（預設 60%）後，可加可減模式下一般公式列的單次減幅不會超過上限，並於 RAW「原公式建議 Safety」「下調上限提示」及店舖問題 SKU 註明原本公式建議件數，由用家決定最終數字。"
+        "兩項緩衝均不影響 ND 歸零、零銷量退場及公司指定總量分配（Target Safety）。",
         "指定總量分配（Target Safety，選用）：只覆寫被指定的 SKU。各店權重 = 0.5 ×（該店 Sold Qty (P90D) ÷ 同 SKU 合計）"
         "+ 0.5 ×（該店現有 Safety ÷ 同 SKU 合計），再按指定全線合計以最大餘數法分配整數件，"
         "分配總和恆等於指定值；某一半合計為 0 時該半不參與，兩半皆為 0 時退回均分。"

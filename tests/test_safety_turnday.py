@@ -306,13 +306,21 @@ def test_transform_combined_backward_compat_and_clamp_warning():
     assert "Safety 周轉所需量" in raw.columns
     assert raw["Safety 周轉所需量"].tolist() == [10]  # 未傳 safety_days → 預設 Tourist 10 日
 
-    # 超出範圍的基準天數箝制進 7–10 並列 warning
+    # 放寬後的範圍（5–21 日）：20 日直接接受，超出 21 日才箝制進 5–21 並列 warning
+    _, raw_ok, _, warnings_ok = transform_combined(
+        df, rates_overstock=_RATES_O, rates_oos=_RATES_P,
+        mtd_days=15, month_total_days=30, safety_mode="allow_both",
+        safety_basis="turnday", safety_days={"Tourist": 20, "Mix": 9, "Non Tourist": 5},
+    )
+    assert raw_ok["Safety 基準天數"].tolist() == [20]
+    assert not any("箝制" in str(w) for w in warnings_ok)
+
     _, raw2, _, warnings2 = transform_combined(
         df, rates_overstock=_RATES_O, rates_oos=_RATES_P,
         mtd_days=15, month_total_days=30, safety_mode="allow_both",
-        safety_basis="turnday", safety_days={"Tourist": 20, "Mix": 9, "Non Tourist": 10},
+        safety_basis="turnday", safety_days={"Tourist": 25, "Mix": 9, "Non Tourist": 10},
     )
-    assert raw2["Safety 基準天數"].tolist() == [10]
+    assert raw2["Safety 基準天數"].tolist() == [21]
     assert any("箝制" in str(w) for w in warnings2)
 
 

@@ -433,43 +433,59 @@ def _build_combined_shop_issues(raw: pd.DataFrame) -> pd.DataFrame:
     ).fillna(3)
     status_w = work.get("Shop Stock Status", _safe_default_series("", work.index)).fillna("").astype(str).str.strip()
     reason_w = work.get("_safety_reason", _safe_default_series("", work.index)).fillna("").astype(str).str.strip()
+    drop_cap_w = (
+        work.get("_safety_drop_capped", _safe_default_series(False, work.index))
+        .fillna(False)
+        .astype(bool)
+    )
+    uncapped_w = pd.to_numeric(
+        work.get("_safety_uncapped_rec", _safe_default_series(np.nan, work.index)), errors="coerce"
+    )
+    max_drop_w = pd.to_numeric(
+        work.get("_safety_max_drop_pct", _safe_default_series(np.nan, work.index)), errors="coerce"
+    )
 
     issue, desc, advice, sev = [], [], [], []
     for i in range(len(work)):
         delta = float(chg_w.iloc[i])
-        reason_txt = f"。變更原因：{reason_w.iloc[i]}" if reason_w.iloc[i] else ""
+        reason_txt = f"；變更原因：{reason_w.iloc[i]}" if reason_w.iloc[i] else ""
         rec_txt = nd_w.iloc[i]
         adj_txt = f"{float(adj_w.iloc[i]):g}" if pd.notna(adj_w.iloc[i]) else "未能確認"
         rec_val_txt = f"{float(rec_w.iloc[i]):g}" if pd.notna(rec_w.iloc[i]) else "未能確認"
         td_clause = _suggest_turnday_clause(rec_td_w.iloc[i])
         floor_note = _safety_floor_ssr_note(floor_units_w.iloc[i]) if bool(floor_w.iloc[i]) else ""
+        drop_cap_note = ""
+        if bool(drop_cap_w.iloc[i]) and pd.notna(uncapped_w.iloc[i]):
+            _pct_txt = f" {float(max_drop_w.iloc[i]) * 100:g}%" if pd.notna(max_drop_w.iloc[i]) else ""
+            drop_cap_note = (
+                f"；※ 受單次下調上限{_pct_txt}限制，原公式建議為 {int(uncapped_w.iloc[i])} 件，"
+                "最終數字請由用家決定"
+            )
         status_txt = str(status_w.iloc[i]).strip()
-        status_suffix = f"，狀態為{status_txt}" if status_txt else ""
+        status_tag = f"（狀態：{status_txt}）" if status_txt else ""
         if delta > 0:
             issue.append("Safety 設定不足")
-            desc.append(f"現時 Safety {adj_txt} 件低於建議 {rec_val_txt} 件（需增加 {delta:g} 件）{status_suffix}{reason_txt}")
+            desc.append(f"現時 Safety {adj_txt} 件不足{status_tag}{reason_txt}")
             advice.append(
-                f"建議將 Safety 由 {adj_txt} 件調整為 {rec_val_txt} 件（{_safety_delta_text(delta)}{td_clause}），"
-                f"請按建議值補足安全庫存{floor_note}"
+                f"建議調高至 {rec_val_txt} 件（{_safety_delta_text(delta)}{td_clause}）{floor_note}"
             )
             sev.append(_SHOP_ISSUE_SEVERITY["Safety 設定不足"])
         elif delta < 0:
             issue.append("Safety 設定過高")
-            desc.append(f"現時 Safety {adj_txt} 件高於建議 {rec_val_txt} 件（可減少 {abs(delta):g} 件）{status_suffix}{reason_txt}")
+            desc.append(f"現時 Safety {adj_txt} 件偏高{status_tag}{reason_txt}")
             advice.append(
-                f"建議將 Safety 由 {adj_txt} 件調整為 {rec_val_txt} 件（{_safety_delta_text(delta)}{td_clause}），"
-                f"請按建議值調低安全庫存{floor_note}"
+                f"建議調低至 {rec_val_txt} 件（{_safety_delta_text(delta)}{td_clause}）{floor_note}{drop_cap_note}"
             )
             sev.append(_SHOP_ISSUE_SEVERITY["Safety 設定過高"])
         elif rec_txt.startswith("ND"):
             issue.append("ND 退場")
-            desc.append(f"過去 90 日零銷售，建議轉為 ND 停補貨{status_suffix}（建議：{rec_txt}）")
-            advice.append(f"建議轉為 {rec_txt}，現有庫存全數轉出或退倉（現時 Safety {adj_txt} 件）")
+            desc.append(f"過去 90 日零銷售，現時 Safety {adj_txt} 件{status_tag}")
+            advice.append(f"建議轉為 {rec_txt} 停補貨，現有庫存全數轉出或退倉")
             sev.append(_SHOP_ISSUE_SEVERITY["ND 退場"])
         else:
             issue.append("ND 退場")
-            desc.append(f"RP Type 已是 ND，建議 Safety 維持 0 件{status_suffix}")
-            advice.append("已是 ND，無須補貨；現有庫存請按退倉建議處理")
+            desc.append(f"RP Type 已是 ND，現時 Safety {adj_txt} 件{status_tag}")
+            advice.append("維持 Safety 0 件（無須補貨）；現有庫存請按退倉建議處理")
             sev.append(_SHOP_ISSUE_SEVERITY["ND 退場"])
     work["問題類型"] = issue
     work["問題說明"] = desc

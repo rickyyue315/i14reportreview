@@ -1258,7 +1258,8 @@ def test_combined_guide_sheet_defaults_without_stats():
     pairs = {ws.cell(row=i, column=1).value: ws.cell(row=i, column=2).value
              for i in range(1, ws.max_row + 1)}
     assert pairs["Safety Qty 計算模式"].startswith("只可增加")
-    assert pairs["Overstock Rate"].startswith("Tourist 30%／Mix 40%／Non Tourist 50%")
+    assert pairs["Overstock Rate"].startswith("Tourist 35%／Mix 30%／Non Tourist 25%")
+    assert pairs["OOS Rate"].startswith("Tourist 30%／Mix 25%／Non Tourist 20%")
     assert pairs["分類維度"].startswith("Shop Nature（")
 
 
