@@ -114,6 +114,12 @@ from views.analyzer_helpers import (
     read_source_excel,
 )
 
+def _ensure_widget_defaults(defaults: dict) -> None:
+    """為受情景按鈕控制的 widget 初始化 session_state 預設值，避免與 widget default value 衝突。"""
+    for _k, _v in defaults.items():
+        st.session_state.setdefault(_k, _v)
+
+
 def _process_rss_mb():
     """讀取目前行程的實體記憶體用量 (MB)。僅 Linux（如 Docker 容器）有效，其他平台回傳 None。"""
     try:
@@ -1161,6 +1167,31 @@ if uploaded_file is not None:
             "post_peak": ("❄️ 旺季後（降倉）", "單向下修 · 9/8/6 日"),
         }
 
+        _ensure_widget_defaults({
+            "ss_safety_mode": "只可增加",
+            "ss_safety_basis": "周轉天數 (按 Nature)",
+            "ss_sd_tourist": int(_SSR_SAFETY_DAYS_DEFAULT["Tourist"]),
+            "ss_sd_mix": int(_SSR_SAFETY_DAYS_DEFAULT["Mix"]),
+            "ss_sd_nt": int(_SSR_SAFETY_DAYS_DEFAULT["Non Tourist"]),
+            "os_tourist_cb": int(round(_SSR_RATES_OVERSTOCK_DEFAULT["tourist"] * 100)),
+            "os_mix_cb": int(round(_SSR_RATES_OVERSTOCK_DEFAULT["mix"] * 100)),
+            "os_non_tourist_cb": int(round(_SSR_RATES_OVERSTOCK_DEFAULT["default"] * 100)),
+            "oos_tourist_cb": int(round(_SSR_RATES_OOS_DEFAULT["tourist"] * 100)),
+            "oos_mix_cb": int(round(_SSR_RATES_OOS_DEFAULT["mix"] * 100)),
+            "oos_non_tourist_cb": int(round(_SSR_RATES_OOS_DEFAULT["default"] * 100)),
+            "ss_service_level": 95.0,
+            "ss_momentum_on": False,
+            "ss_momentum_bounds": (0.7, 1.3),
+            "ss_band_floor_on": False,
+            "ss_bf_high": 5,
+            "ss_bf_mid": 3,
+            "ss_bf_low": 3,
+            "ss_deadband_on": False,
+            "ss_deadband_units": 1,
+            "ss_max_drop_on": False,
+            "ss_max_drop_pct": 60,
+        })
+
         def _apply_ssr_scenario_key(sc_key):
             if not sc_key or sc_key not in _SSR_SCENARIO_PRESETS:
                 st.session_state["ss_scenario_key"] = None
@@ -1303,7 +1334,6 @@ if uploaded_file is not None:
         safety_mode = st.radio(
             "🔒 1. 安全庫存調整方向",
             options=SAFETY_MODE_OPTIONS,
-            index=0,
             horizontal=True,
             key="ss_safety_mode",
             help="只可增加：只調高安全庫存不足的貨品，不會削減任何現有設定（ND 店舖亦不會被調高）。"
@@ -1318,7 +1348,6 @@ if uploaded_file is not None:
         _ss_basis_label = st.radio(
             "📐 2. 安全庫存計算方式",
             options=list(_SS_BASIS_OPTIONS),
-            index=0,
             horizontal=True,
             key="ss_safety_basis",
             help="• 周轉天數（預設）：按「日均銷量 × 目標天數」計算，最簡單直觀。\n"
@@ -1364,33 +1393,26 @@ if uploaded_file is not None:
             _ss_service_key = st.selectbox(
                 "🎯 目標不缺貨比率（服務水平）",
                 options=list(_SS_SERVICE_LEVEL_OPTIONS),
-                index=1,
                 format_func=lambda v: _SS_SERVICE_LEVEL_OPTIONS[v],
                 key="ss_service_level",
                 help="比率越高，系統額外預留的緩衝件數越多，越不易缺貨但佔用庫存亦較高；建議由 90% 或 95% 開始試用。",
             )
 
         if _ss_safety_basis in ("rate", "envelope"):
-            _os_def_t = int(round(_SSR_RATES_OVERSTOCK_DEFAULT["tourist"] * 100))
-            _os_def_m = int(round(_SSR_RATES_OVERSTOCK_DEFAULT["mix"] * 100))
-            _os_def_n = int(round(_SSR_RATES_OVERSTOCK_DEFAULT["default"] * 100))
-            _oos_def_t = int(round(_SSR_RATES_OOS_DEFAULT["tourist"] * 100))
-            _oos_def_m = int(round(_SSR_RATES_OOS_DEFAULT["mix"] * 100))
-            _oos_def_n = int(round(_SSR_RATES_OOS_DEFAULT["default"] * 100))
             col_os1, col_os2, col_os3 = st.columns(3)
             with col_os1:
-                os_rate_tourist = st.slider("Overstock 上限比率 - Tourist (%)", 0, 100, _os_def_t, 1, key="os_tourist_cb")
+                os_rate_tourist = st.slider("Overstock 上限比率 - Tourist (%)", 0, 100, step=1, key="os_tourist_cb")
             with col_os2:
-                os_rate_mix = st.slider("Overstock 上限比率 - Mix (%)", 0, 100, _os_def_m, 1, key="os_mix_cb")
+                os_rate_mix = st.slider("Overstock 上限比率 - Mix (%)", 0, 100, step=1, key="os_mix_cb")
             with col_os3:
-                os_rate_non_tourist = st.slider("Overstock 上限比率 - Non Tourist (%)", 0, 100, _os_def_n, 1, key="os_non_tourist_cb")
+                os_rate_non_tourist = st.slider("Overstock 上限比率 - Non Tourist (%)", 0, 100, step=1, key="os_non_tourist_cb")
             col_oos1, col_oos2, col_oos3 = st.columns(3)
             with col_oos1:
-                oos_rate_tourist = st.slider("OOS 底線比率 - Tourist (%)", 0, 100, _oos_def_t, 1, key="oos_tourist_cb")
+                oos_rate_tourist = st.slider("OOS 底線比率 - Tourist (%)", 0, 100, step=1, key="oos_tourist_cb")
             with col_oos2:
-                oos_rate_mix = st.slider("OOS 底線比率 - Mix (%)", 0, 100, _oos_def_m, 1, key="oos_mix_cb")
+                oos_rate_mix = st.slider("OOS 底線比率 - Mix (%)", 0, 100, step=1, key="oos_mix_cb")
             with col_oos3:
-                oos_rate_non_tourist = st.slider("OOS 底線比率 - Non Tourist (%)", 0, 100, _oos_def_n, 1, key="oos_non_tourist_cb")
+                oos_rate_non_tourist = st.slider("OOS 底線比率 - Non Tourist (%)", 0, 100, step=1, key="oos_non_tourist_cb")
 
             # 即時試算：移動任一比率滑桿或切換調整方向，即時反映對低庫存（5 件）及高庫存（25 件）的影響
             def _fmt_delta(rec_val: int, cur_val: int) -> str:
@@ -1454,21 +1476,21 @@ if uploaded_file is not None:
         with _ss_sd_cols[0]:
             _ss_sd_tourist = st.number_input(
                 "🧳 Tourist 店舖 (日)", min_value=_SSR_SAFETY_DAYS_MIN, max_value=_SSR_SAFETY_DAYS_MAX,
-                value=_SSR_SAFETY_DAYS_DEFAULT["Tourist"], step=1, key="ss_sd_tourist",
+                step=1, key="ss_sd_tourist",
                 help="遊客區店舖希望保留的安全庫存日數，預設 10 日（可調範圍 5–21 日，推廣前／旺季前可酌量調高）。",
                 disabled=_ss_days_disabled,
             )
         with _ss_sd_cols[1]:
             _ss_sd_mix = st.number_input(
                 "🔀 Mix 店舖 (日)", min_value=_SSR_SAFETY_DAYS_MIN, max_value=_SSR_SAFETY_DAYS_MAX,
-                value=_SSR_SAFETY_DAYS_DEFAULT["Mix"], step=1, key="ss_sd_mix",
+                step=1, key="ss_sd_mix",
                 help="混合型店舖希望保留的安全庫存日數，預設 9 日（可調範圍 5–21 日）。",
                 disabled=_ss_days_disabled,
             )
         with _ss_sd_cols[2]:
             _ss_sd_nt = st.number_input(
                 "🏪 Non Tourist 店舖 (日)", min_value=_SSR_SAFETY_DAYS_MIN, max_value=_SSR_SAFETY_DAYS_MAX,
-                value=_SSR_SAFETY_DAYS_DEFAULT["Non Tourist"], step=1, key="ss_sd_nt",
+                step=1, key="ss_sd_nt",
                 help="本地／其他類型店舖希望保留的安全庫存日數，預設 7 日（可調範圍 5–21 日）。",
                 disabled=_ss_days_disabled,
             )
@@ -1509,7 +1531,6 @@ if uploaded_file is not None:
             st.markdown("**1. 趨勢微調與保底設定（預設關閉）**")
             _ss_momentum_on = st.checkbox(
                 "啟用近期銷量趨勢微調（反映升跌勢）",
-                value=False,
                 key="ss_momentum_on",
                 help="比較最近兩個月與前兩個月的銷量變化：銷量正在上升的貨品會適度調高建議量，下滑的會適度調低，避免 90 日平均反應過慢。",
             )
@@ -1517,13 +1538,12 @@ if uploaded_file is not None:
             if _ss_momentum_on:
                 _ss_momentum_bounds = st.slider(
                     "趨勢微調上下限（倍數）",
-                    min_value=0.5, max_value=1.5, value=(0.7, 1.3), step=0.05,
+                    min_value=0.5, max_value=1.5, step=0.05,
                     key="ss_momentum_bounds",
                     help="限制最大調整幅度，避免單月促銷或退貨造成過度波動。預設 0.7–1.3 代表最多下調 30% 或上調 30%。",
                 )
             _ss_band_floor_on = st.checkbox(
                 "按銷量高低分級設定保底件數（受貨倉 MOQ 2 件操作影響，有銷量店舖最低保底 3 件）",
-                value=False,
                 key="ss_band_floor_on",
                 help="同一貨品按各店舖銷量高低分別設定最低保底件數（預設高銷 5 件、中銷 3 件、低銷 3 件、零銷 0 件）。受貨倉補貨操作及 MOQ 2 件影響，有銷量店舖保底不得少於 3 件，否則 SOH 跌至 0 件才會補貨。",
             )
@@ -1531,11 +1551,11 @@ if uploaded_file is not None:
             if _ss_band_floor_on:
                 _bf1, _bf2, _bf3 = st.columns(3)
                 with _bf1:
-                    _bf_high = st.number_input("高銷店舖最低件數", _SSR_BAND_FLOOR_MIN_ACTIVE, 20, 5, 1, key="ss_bf_high")
+                    _bf_high = st.number_input("高銷店舖最低件數", _SSR_BAND_FLOOR_MIN_ACTIVE, 20, step=1, key="ss_bf_high")
                 with _bf2:
-                    _bf_mid = st.number_input("中銷店舖最低件數", _SSR_BAND_FLOOR_MIN_ACTIVE, 20, 3, 1, key="ss_bf_mid")
+                    _bf_mid = st.number_input("中銷店舖最低件數", _SSR_BAND_FLOOR_MIN_ACTIVE, 20, step=1, key="ss_bf_mid")
                 with _bf3:
-                    _bf_low = st.number_input("低銷店舖最低件數", _SSR_BAND_FLOOR_MIN_ACTIVE, 20, 3, 1, key="ss_bf_low")
+                    _bf_low = st.number_input("低銷店舖最低件數", _SSR_BAND_FLOOR_MIN_ACTIVE, 20, step=1, key="ss_bf_low")
                 _ss_band_floor = {
                     "高銷": int(_bf_high), "中銷": int(_bf_mid), "低銷": int(_bf_low), "零銷": 0,
                 }
@@ -1544,7 +1564,6 @@ if uploaded_file is not None:
             st.markdown("**2. 變動緩衝帶與單次下調上限（選用，減少細碎調整及防止一次過削減過深）**")
             _ss_deadband_on = st.checkbox(
                 "啟用變動緩衝帶（細微變動視為不變）",
-                value=False,
                 key="ss_deadband_on",
                 help="當 |建議值 − 現時值| ≤ 設定件數時維持現有安全庫存，減少店舖細碎調整。ND 歸零、零銷量退場及公司指定總量分配不受此限制。",
             )
@@ -1552,14 +1571,13 @@ if uploaded_file is not None:
             if _ss_deadband_on:
                 _ss_deadband_units = int(st.number_input(
                     "緩衝帶件數（±件內視為不變）",
-                    min_value=1, max_value=20, value=1, step=1,
+                    min_value=1, max_value=20, step=1,
                     key="ss_deadband_units",
                     help="例如設為 1 件時，原本需增加或減少 1 件的貨品將維持現時設定。",
                 ))
 
             _ss_max_drop_on = st.checkbox(
                 "限制單次下調幅度上限（保留原公式建議件數，由用家決定最終數字）",
-                value=False,
                 key="ss_max_drop_on",
                 help="只適用於「可加可減」模式下的一般公式列：單次減幅不會超過所設百分比（預設 60%），並會於 RAW「原公式建議 Safety」「下調上限提示」及店舖問題 SKU 註明原本公式建議件數，供用家決定最終數字。ND 歸零、零銷量退場及指定總量分配不受此限制。",
             )
@@ -1567,7 +1585,7 @@ if uploaded_file is not None:
             if _ss_max_drop_on:
                 _ss_max_drop_pct_ui = st.slider(
                     "單次最大下調幅度 (%)",
-                    min_value=10, max_value=90, value=60, step=5,
+                    min_value=10, max_value=90, step=5,
                     key="ss_max_drop_pct",
                     help="預設 60%：例如現時 Safety 為 10 件、原公式建議為 3 件（減幅 70%），系統會暫調至 4 件（減幅 60%），同時提示原本想改到 3 件。",
                 )
@@ -2153,6 +2171,25 @@ if uploaded_file is not None:
                 width='stretch',
             )
     elif mode == "Safety Stock x NetStock Review":
+        _ensure_widget_defaults({
+            "hy_ttd": 14,
+            "hy_d001": 100,
+            "hy_sd_tourist": int(_HYBRID_SAFETY_DAYS_DEFAULT["Tourist"]),
+            "hy_sd_mix": int(_HYBRID_SAFETY_DAYS_DEFAULT["Mix"]),
+            "hy_sd_nt": int(_HYBRID_SAFETY_DAYS_DEFAULT["Non Tourist"]),
+            "hy_bidir": False,
+            "hy_nd_priority": False,
+            "hy_sales_reb": False,
+            "hy_urgent_first": False,
+            "hy_pool_nd_ex": False,
+            "hy_real_supply": False,
+            "hy_return_d001": False,
+            "hy_donor_sort": False,
+            "hy_min_qty": 1,
+            "hy_rf_min_keep": 0,
+            "hy_same_om_first": False,
+            "hy_transfer_days": 14,
+        })
         _HY_SCENARIO_PRESETS = {
             "standard": {
                 "label": "標準單向補貨",
@@ -2311,14 +2348,14 @@ if uploaded_file is not None:
         with sc_top[0]:
             turnday_threshold = st.number_input(
                 "🔁 Tourist 加總 TurnDay 門檻 (日)",
-                min_value=1, max_value=365, value=14, step=1, key="hy_ttd",
+                min_value=1, max_value=365, step=1, key="hy_ttd",
                 help="該 SKU 的 Tourist 加總 TurnDay（庫存加總 ÷ 月銷加總 × 30.5）低於此值時才列入調貨候選；"
                      "勾選雙向調貨後，此門檻同樣套用於各 Nature 的加總 TurnDay 判定。Safety Review 基準另行設定（見下方）。"
             )
         with sc_top[1]:
             d001_threshold = st.number_input(
                 "🏭 D001 庫存門檻 (件)",
-                min_value=0, max_value=1000000, value=100, step=10, key="hy_d001",
+                min_value=0, max_value=1000000, step=10, key="hy_d001",
                 help="當 D001 Net Stock Qty (CM) 低於此值且需求 Nature 加總 TurnDay 低於門檻時，才標示需要調貨。"
             )
         _hybrid_dim_options = _DIMENSION_OPTIONS
@@ -2352,19 +2389,19 @@ if uploaded_file is not None:
         with _sd_cols[0]:
             sd_tourist = st.number_input(
                 "🧳 Tourist (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
-                value=_HYBRID_SAFETY_DAYS_DEFAULT["Tourist"], step=1, key="hy_sd_tourist",
+                step=1, key="hy_sd_tourist",
                 help=_sd_help + " 預設 10 日。",
             )
         with _sd_cols[1]:
             sd_mix = st.number_input(
                 "🔀 Mix (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
-                value=_HYBRID_SAFETY_DAYS_DEFAULT["Mix"], step=1, key="hy_sd_mix",
+                step=1, key="hy_sd_mix",
                 help=_sd_help + " 預設 9 日。",
             )
         with _sd_cols[2]:
             sd_nt = st.number_input(
                 "🏪 Non Tourist (日)", min_value=_HYBRID_SAFETY_DAYS_MIN, max_value=_HYBRID_SAFETY_DAYS_MAX,
-                value=_HYBRID_SAFETY_DAYS_DEFAULT["Non Tourist"], step=1, key="hy_sd_nt",
+                step=1, key="hy_sd_nt",
                 help=_sd_help + " 預設 7 日。",
             )
         _safety_days = {
@@ -2411,7 +2448,7 @@ if uploaded_file is not None:
         with st.expander(_hy_adv_label, expanded=False):
             bidirectional = st.checkbox(
                 "🔁 允許雙向調貨（任何 Nature 缺貨皆可調入，遊客區店舖亦可轉出）",
-                value=False, key="hy_bidir",
+                key="hy_bidir",
                 help="預設關閉：維持現行規則（只向遊客區調入，來源 Mix / Non Tourist）。"
                      "開啟後任何 Nature 加總 TurnDay 低於門檻且其他任一 Nature 有貨即標示需要調貨；"
                      "新增「可轉出貨量 (Tourist)」與 Summary「由Tourist 店舖預計調出數量」欄位，"
@@ -2419,7 +2456,7 @@ if uploaded_file is not None:
             )
             nd_priority = st.checkbox(
                 "🥇 ND 優先轉出（同一 Shop Nature 池內，RP Type＝ND 的店舖先於 RF 轉出）",
-                value=False, key="hy_nd_priority",
+                key="hy_nd_priority",
                 help="預設關閉：池內按來源檔列序取用（現行規則）。"
                      "開啟後「同一 Shop Nature 池內」RP Type＝ND 的來源列先於 RF 列被取用，"
                      "池間順序仍為 Non Tourist → Mix → Tourist（雙向時才含 Tourist），"
@@ -2439,7 +2476,7 @@ if uploaded_file is not None:
             )
             sales_rebalance = st.checkbox(
                 "⚖️ 啟用銷量再平衡（高銷缺貨店舖可調入＋低銷／零銷積壓列可轉出）",
-                value=False, key="hy_sales_reb",
+                key="hy_sales_reb",
                 help="預設關閉：調貨需求判定維持現行規則（按 Nature 池加總 TurnDay）。"
                      "開啟後，同 SKU 內銷量屬高銷帶且店舖周轉日數低於缺貨線的店舖×SKU 列，"
                      "即使所屬 Nature 池整體不缺貨，也可加入調貨需求方（仍須 RP Type＝RF、"
@@ -2477,7 +2514,7 @@ if uploaded_file is not None:
             st.markdown("**🚚 調貨分配順序與池健康度口徑**")
             urgent_first = st.checkbox(
                 "🆘 缺貨深度優先（供給不足時先補周轉日數最淺的店舖）",
-                value=False, key="hy_urgent_first",
+                key="hy_urgent_first",
                 help="預設關閉：同一 SKU 內需求列按需求量由大→小分配（現行規則）。"
                      "開啟後改為按**店舖周轉日數由淺至深**分配——周轉日數＝該列調貨前 "
                      "Shop Stock Qty (CM) ÷ 生效月銷 × 30.5，數值越低＝缺貨越深。\n"
@@ -2489,7 +2526,7 @@ if uploaded_file is not None:
             )
             pool_nd_exclude = st.checkbox(
                 "🎯 池健康度排除 ND 死庫存（ND 店舖不會再補貨，其庫存不計入需求側門檻）",
-                value=False, key="hy_pool_nd_ex",
+                key="hy_pool_nd_ex",
                 help="預設關閉：該 Nature 的 SKU 級加總 TurnDay 計全部列（含 ND）。\n"
                      "問題：ND 店舖永不補貨，其庫存不會再進來，卻會灌高加總 TurnDay，"
                      "令該池真實缺貨的 RF 店舖因「池看來健康」而不被標示需要調貨"
@@ -2505,7 +2542,7 @@ if uploaded_file is not None:
             )
             real_supply_gate = st.checkbox(
                 "📦 有貨可調改用實際可轉出量（消除「標示需要調貨但一件都調不到」的假陽性列）",
-                value=False, key="hy_real_supply",
+                key="hy_real_supply",
                 help="預設關閉：該 Nature 池加總 TurnDay 達門檻即視為有貨可調。\n"
                      "問題：池內可能沒有任何一列有 14 日超額；且某 Nature 完全沒有列時其加總 TurnDay "
                      "為無窮大而令門檻**空過**。兩者都會產生「標示需要調貨、實際調入量 0、"
@@ -2525,7 +2562,7 @@ if uploaded_file is not None:
             )
             return_to_d001 = st.checkbox(
                 "📤 建議退D001（中銷／低銷／零銷退回超出 Safety 的庫存；高銷須庫存高於 Safety 200%）",
-                value=False, key="hy_return_d001",
+                key="hy_return_d001",
                 help="預設關閉：只輸出店舖間調貨建議。"
                      "開啟後新增 RAW 欄「建議退D001 量」與「退D001 建議」工作表："
                      "接收目標為 D001（Warehouse，可無限接收貨量），故不跑分配。"
@@ -2541,31 +2578,31 @@ if uploaded_file is not None:
             st.markdown("**✨ 調貨執貨與物流優化（減少拆單、防碎單、保護 RF 來源店與同 OM 優先）**")
             donor_sort_by_excess = st.checkbox(
                 "🏆 來源店大額／積壓優先（先抽可轉出最多、周轉最長的店舖，減少拆單）",
-                value=False, key="hy_donor_sort",
+                key="hy_donor_sort",
                 help="預設關閉：同一池內按來源檔列序抽貨。開啟後按「可轉出貨量由大至小 → 周轉日數由長至短」排序（維持 ND 先於 RF），優先清理嚴重積壓店並減少把一張單拆給多間來源店。",
             )
             same_om_first = st.checkbox(
                 "🤝 同 OM 優先，不足才跨 OM 補足（不限OM 分配先由同 OM 店舖消化）",
-                value=False, key="hy_same_om_first",
+                key="hy_same_om_first",
                 help="預設關閉：不限OM 分配直接跨區按 Nature 池順序取貨。開啟後先在全部來源池內抽取同 OM 店舖，不足才由跨 OM 店舖補足，一張單同時減少跨區協調又不浪費貨源。",
             )
             _hy_opt_cols = st.columns(3)
             with _hy_opt_cols[0]:
                 min_transfer_qty = st.number_input(
                     "📦 單筆最低調貨件數 (件)",
-                    min_value=1, max_value=10, value=1, step=1, key="hy_min_qty",
+                    min_value=1, max_value=10, step=1, key="hy_min_qty",
                     help="預設 1 件（不限）；設為 2 件可略過 RF 來源店的 1 件碎單以減省物流與執貨成本（ND 及真坐貨零銷清貨不受限制，仍可清走最後 1 件）。",
                 )
             with _hy_opt_cols[1]:
                 rf_donor_min_keep = st.number_input(
                     "🛡️ RF 來源店最低保留件數 (件)",
-                    min_value=0, max_value=10, value=0, step=1, key="hy_rf_min_keep",
+                    min_value=0, max_value=10, step=1, key="hy_rf_min_keep",
                     help="預設 0 件（只扣留目標周轉日數）。設為 3 件可配合貨倉 MOQ 2 件操作，避免有銷量的 RF 來源店被抽剩 1–2 件影響陳列或觸發補貨；ND 及真坐貨零銷店維持保留 0 件。",
                 )
             with _hy_opt_cols[2]:
                 transfer_target_days = st.number_input(
                     "📅 調貨目標周轉天數 (日)",
-                    min_value=7, max_value=30, value=14, step=1, key="hy_transfer_days",
+                    min_value=7, max_value=30, step=1, key="hy_transfer_days",
                     help="預設 14 日（與現行契約一致）；旺季前或推廣期可酌量調高至 18–21 日，同時影響調入補貨目標及來源店保留基準。",
                 )
         _current_hybrid_params = build_hybrid_params(
@@ -3888,6 +3925,11 @@ if uploaded_file is not None:
             "Adj. SST（陳列分類）": "Adj. SST",
         }
         if mode == _SHOP_SIMPLIFY_MODE:
+            _ensure_widget_defaults({
+                "shopslim_top_ratio": "Top 80%（預設）",
+                "shopslim_group": "MCH2（中類，預設）",
+                "shopslim_sct_on": True,
+            })
             _SS_SLIM_PRESETS = {
                 "standard": {
                     "label": "標準精簡",
@@ -4007,7 +4049,6 @@ if uploaded_file is not None:
             _shopslim_ratio_label = st.radio(
                 "🎯 Top 比例",
                 options=list(_SHOPSLIM_RATIO_OPTIONS),
-                index=0,
                 horizontal=True,
                 key="shopslim_top_ratio",
                 help="決定每間店兩條判定線的累計門檻：Top 80% 為預設；Top 70% 門檻更緊、"
@@ -4019,7 +4060,6 @@ if uploaded_file is not None:
             _shopslim_group_label = st.selectbox(
                 "🏷️ Top N% 分組",
                 options=list(_SHOPSLIM_GROUP_OPTIONS),
-                index=0,
                 key="shopslim_group",
                 help="決定每店每組 N% 線的分組欄：MCH2 為中類（如 0101 - FACE & NECK）、"
                      "MC 為小類（如 0101004 - AMPOULES & SERUM）、Adj. SST 為陳列分類（舊口徑）。"
@@ -4054,7 +4094,6 @@ if uploaded_file is not None:
                 )
                 _shopslim_sct_on = st.checkbox(
                     "依 Top 判定自動填寫 SCT建議",
-                    value=True,
                     key="shopslim_sct_on",
                     help="預設開啟。取消勾選後 SCT建議 一律留空（原本行為）。",
                 )
@@ -4122,6 +4161,13 @@ if uploaded_file is not None:
         _shopslimsite_window = None
         _shopslimsite_sct_rules = None
         if mode == _SHOP_SIMPLIFY_SITE_MODE:
+            _ensure_widget_defaults({
+                "shopslimsite_top_ratio": "Top 80%（預設）",
+                "shopslimsite_group": "MCH2（中類，預設）",
+                "shopslimsite_scope": _SHOP_SIMPLIFY_SITE_SINGLE,
+                "shopslimsite_consolidate": True,
+                "shopslimsite_sct_on": True,
+            })
             _SS_SITE_PRESETS = {
                 "standard": {
                     "label": "標準精簡",
@@ -4263,7 +4309,6 @@ if uploaded_file is not None:
             _shopslimsite_ratio_label = st.radio(
                 "🎯 Top 比例",
                 options=list(_SHOPSLIM_RATIO_OPTIONS),
-                index=0,
                 horizontal=True,
                 key="shopslimsite_top_ratio",
                 help="決定四條判定欄的累計門檻：Top 80% 為預設；Top 70% 門檻更緊、保留的 SKU 更少，"
@@ -4275,7 +4320,6 @@ if uploaded_file is not None:
             _shopslimsite_group_label = st.selectbox(
                 "🏷️ Top N% 分組",
                 options=list(_SHOPSLIM_GROUP_OPTIONS),
-                index=0,
                 key="shopslimsite_group",
                 help="決定店舖與同 Nature 兩條 N% 線的分組欄：MCH2 為中類（如 0101 - FACE & NECK）、"
                      "MC 為小類（如 0101004 - AMPOULES & SERUM）、Adj. SST 為陳列分類（舊口徑）。"
@@ -4307,7 +4351,6 @@ if uploaded_file is not None:
             _site_scope = st.radio(
                 "🏪 指定方式",
                 options=[_SHOP_SIMPLIFY_SITE_SINGLE, _SHOP_SIMPLIFY_SITE_GROUP],
-                index=0,
                 horizontal=True,
                 key="shopslimsite_scope",
                 help="「單一店舖」＝原本做法，只輸出一間店，Top N% 以該店為分母。"
@@ -4370,7 +4413,6 @@ if uploaded_file is not None:
                             _shopslimsite_nature_basis = _nature_pick
                     _shopslimsite_consolidate = st.checkbox(
                         "整合為每個 SKU 一列（同一 SKU 只回覆一次）",
-                        value=True,
                         key="shopslimsite_consolidate",
                         help="把所選店舖的同一 SKU 合併為一列：除新增的「資料來源店舖」「混合店舖數」"
                              "「混合店舖」外，其餘欄位（銷量／金額／Shop Stock／Adj. Safety Stock／"
@@ -4465,7 +4507,6 @@ if uploaded_file is not None:
                         )
                 _shopslimsite_sct_on = st.checkbox(
                     "依 Top 判定自動填寫 SCT建議",
-                    value=True,
                     key="shopslimsite_sct_on",
                     help="預設開啟。取消勾選後，除 Must Carry SKU List 內的 SKU 外，SCT建議 一律留空（原本行為）。",
                 )
