@@ -8,7 +8,7 @@
 |------|------|
 | 檔案上傳與驗證 | 上傳 By SKUxShop Excel (.xlsx)，自動檢核必要欄位 |
 | 資料清理 | 全部模式共用：剔除表格尾部的 `Total` 合計列與 `Applied filters` 註腳（以 Column A 判定，不依賴第一欄標題）、`117 - Marketing` 列與 Buyer 空白列；首屏「有效資料行數」顯示剔除後行數及剔除數量，Total 列不參與任何統計與分配 |
-| 模式選擇 | Overstock Review / OOS Review / Carry SKU Review / SKU 精簡 Review / 店舖精簡SKU模式 / 店舖精簡SKU模式（指定店舖） / 公司級SKU理想數量分析 / NDRF 月份對比 / Safety Stock Review / Stock Impact Analysis / Stock Impact Analysis（簡化）/ Past 90 Days 0 Sales / P90D 0 Sales Review(Shop回覆) / P90D 0 Sales Review(個別店舖) / P90D 0 Sales Review（轉貨模式） / ND SKU with Stock Review（轉貨模式） / ND 清貨轉貨（同 OM）（轉貨模式） / 強制清貨（全 SKU）（轉貨模式） / Stock Checking / Safety Stock x NetStock Review / Safety Stock 月度變化分析 / RAW 明細轉化 / RAW 明細轉化 (不含 Value) |
+| 模式選擇 | Overstock Review / OOS Review / Carry SKU Review / SKU 精簡 Review / 店舖精簡SKU模式 / 店舖精簡SKU模式（指定店舖） / Shop Nature SKU結構分析 / NDRF 月份對比 / Safety Stock Review / Stock Impact Analysis / Stock Impact Analysis（簡化）/ Past 90 Days 0 Sales / P90D 0 Sales Review(Shop回覆) / P90D 0 Sales Review(個別店舖) / P90D 0 Sales Review（轉貨模式） / ND SKU with Stock Review（轉貨模式） / ND 清貨轉貨（同 OM）（轉貨模式） / 強制清貨（全 SKU）（轉貨模式） / Stock Checking / Safety Stock x NetStock Review / Safety Stock 月度變化分析 / RAW 明細轉化 / RAW 明細轉化 (不含 Value) |
 | Overstock 分析 | 篩選 P90D 零銷售及超過月均兩倍之庫存過賸品項 |
 | OOS 分析 | 篩選缺貨（0 Stock）、潛在缺貨（Turnday < 7）及 Safety Qty 不足 |
 | SKU 精簡分析 | 針對 RP Type = ND 的 SKU 建議退倉（Warehouse 可退倉、Vendor 另有安排），依 Supply Source × Shop Stock Status 雙層分類 |
@@ -181,15 +181,15 @@ Safety Stock 月度變化分析額外必要欄位（缺少時停止並提示）�
 14. **說明工作表（v1.113.0）** — 匯出檔第一張工作表為 `說明`，以店舖為讀者：先講店舖只需填 `Shop 回覆新的NDRF`（RF／ND）與 `如果RF的Safety Qty`（只限 RF）、`SCT建議` 怎樣看（參考，不是指令；留空由 Shop/OM 判斷，`Discontinued` 一律留空）、各值的意思；再列本次輸出概況（列數、店舖數目、Top 比例、金額視窗）、本檔判定組合（16 種，含每個組合的 SKU 數與實際寫入的建議）、Top N% 判定與對比欄的口徑、顏色對照（含 `Adj. SST` 的 Private Label 橙色）、`Summary` 用途與回覆欄注意事項；數值按每次輸出的資料重新計算，換比例或改規則後說明同步更新
 15. **多店舖群組（v1.112.0）** — 「🏪 指定方式」選 **多店舖群組（視為同一區域）** 後可勾選 2 間或以上店舖（例如新舖＋同區老舖），所選店舖的銷量／金額**先合併成一個池**，再按所選分組累計 Top N%：同一 SKU 在多間所選店舖的數字會先加總，四條判定欄都用同一個池的結果，故新舖不會因銷量太少而把全部 SKU 判成 Top。輸出包含所選店舖的全部 SKU 列（以 `Site Code` 區分），判定欄名預設以「+」串接店碼（`是否HA21+HA47的Top 80%（件數）`、`HA21+HA47 vs 同Nature Top 80%`），亦可在「🏷️ 群組名稱」輸入自訂名稱（如「柴灣區」，欄名即用該名稱）。同 Shop Nature 判定預設仍按**每列店舖自己的 Nature** 計算（群組跨 Tourist／Non Tourist 亦不會混淆）；若所選店舖跨多於一個 Nature，側欄會出現「🧭 同 Shop Nature 判定以哪一類計」，可改選某一類（如 Non Tourist）統一計算——全部列的「是否同Shop Nature的Top N%」與「vs 同Nature」對比都與來源檔內該 Nature 的全部店舖比較，判定欄名不變，`Summary` A2、`說明` 與下載檔名（`…_同Non Tourist_…`）會標示所用的基準；單選一間時自訂名稱不生效，欄名與行為與舊版完全相同。`Summary` A2 與 `說明` 概況會列出「指定店舖 N 間（店碼…）」；下載檔名多店時為 `I14 店舖精簡SKU模式_{群組名}_Top{N}_…_多店群組_{YYYYMMDD_HHMM}.xlsx`。側欄另可勾選 **整合為每個 SKU 一列（預設開啟；v1.117.0，v1.118.0 起店舖資料取主打店舖）**：同一 SKU 在多間所選店舖只輸出一列；除新增的 `資料來源店舖`／`混合店舖數`／`混合店舖` 外，其餘欄位（Site Code／Shop Name／OM／Shop Nature／Item Status／`Sold Qty (P90D)`／`Shop Stock Qty (CM)`／`Adj. Safety Stock`／`過去90日有無賣過`／`過去90日有無存貨` 等）**一律取「主打店舖」的資料，不取平均**；`Summary` A2 與 `說明` 標示整合與主打店舖，`Summary` 另加「× 混合店舖數」區塊；主打店舖沒有某 SKU 時，該列改用首間有資料的店舖，並以 `資料來源店舖` 標示及列 warning；關閉則維持每間店一列（原本行為），下載檔名多 `_整合`
 
-### 公司級SKU理想數量分析
+### Shop Nature SKU結構分析
 
-以全公司 SKU 層級（將 By SKUxShop 明細按 SKU 彙總，不重複計算 D001 倉庫存貨）回答管理層兩大問題：哪類型的 SKU 應該保留、各 Cate（`Adj. MCH1`）與各 MCH（`MCH2`）的理想 SKU 數量區間為何：
+內部管理層專用（含反推成本與估算毛利，切勿轉發前線店舖），與 By SKU 公司總盤工具互補，專門善用 `By SKUxShop` 逐店明細拆解跨 `Shop Nature` 結構：
 
-1. **無須外部成本表估算 GMROI** — 按每個 SKU 由 `Shop Stock Value ÷ Shop Stock Qty`（CM → LM → LLM 優先，逐月對齊）反推移動平均單位成本，配合同期（M-2＋M-1＋CM-MTD，依數據截止日算出日數 D）`Net Sales` 與 `Sold Qty` 推算年化估算毛利（Est. GP）；以店舖＋D001 倉庫三期平均庫存成本得出 **全線估算 GMROI（含 D001）** 為主指標，另附 **店舖估算 GMROI（對照）**（屬前台估算毛利，不含供應商後返）。
-2. **維度優先序** — 首看 **`Adj. SST`（特設 Private Label vs 非 Private Label 兩大類對比，橙底標示 Private Label）**，再按 **`Cate (Adj. MCH1)`** 與 **`MCH (MCH2)`** 呈現，附 **`MCH × Adj. SST` 交叉矩陣** 與 **`SKU 保留建議明細`**（保留 `MC` 欄作細項參考，不以 `MC` 作主彙總）。
-3. **可自訂參數** — 新品保護天數（沿用系統預設 **90 日**，可自訂 0–365 日）、新品預留額度（預設 12%，可調 0%–30%）、Pareto 核心線（預設 80%）／拐點線（預設 95%）、店均月銷量與全線估算 GMROI 門檻、Private Label 策略保護開關與折讓比例，並支援上載 Must Carry SKU List（.xlsx）。
-4. **加總一致性** — SKU 保留分級（必留／新品保護／核心保留／高毛利或 PL 策略保護／區域或 Nature 限定／觀察優化／長尾精簡候選／停售待清）於每個 `MCH2` 內判定，理想 SKU 上下限於 `MCH2` 計算後向上精確加總至 `Cate (Adj. MCH1)` 與全公司總計，確保各表 100% 對齊；分組 GMROI 一律採加權口徑（全組年化估算 GP 合計 ÷ 全組平均庫存成本合計）。
-5. **匯出工作表（6 張）** — `說明`、`Adj. SST 分析`、`Cate 理想數量 (Adj. MCH1)`、`MCH 理想數量 (MCH2)`、`MCH × Adj. SST 交叉`、`SKU 保留建議明細`。
+1. **支援按 Cate／MCH 分批上傳（約 10 萬行）** — 支援一次上傳全線 80 萬行，亦**推薦按 Cate／MCH 分批上傳全線約 90 間店舖（約 10 萬行）**；所有核心判定、Pareto 與 Shop Nature 分析均在各 `MCH2` 內獨立計算，分批結果與 80 萬行 100% 一致，且速度更快、記憶體用量更低。
+2. **Shop Nature 寬度與區域限定錯配庫存** — 拆解 **Tourist／Mix／Non Tourist** 三類店舖各自的理想 SKU 寬度、店均 Carry SKU 數與店舖估算 GMROI；自動抓出單一 Nature 佔銷售 ≥ 80% 的 SKU，並量化「其他 Nature 現有庫存成本 (CM)」，協助收縮鋪貨而非全線淘汰。
+3. **三期平均庫存反推估算 GMROI** — 按每個 SKU 由 `Shop Stock Value ÷ Shop Stock Qty` 反推移動平均單位成本，以 LLM／LM／CM 三期平均庫存計算 **全線估算 GMROI（含 D001）** 與 **店舖估算 GMROI（對照）**（屬前台估算毛利，不含供應商後返）。
+4. **維度與可自訂參數** — 優先檢視 **Shop Nature** 與 **`Adj. SST`（Private Label 優先）**，再按 **`Cate (Adj. MCH1)`** 與 **`MCH (MCH2)`** 呈現（`MCH2` 理想區間向上精確加總至 `Cate`）；可自訂新品保護天數（預設 90 日）、新品預留額度（預設 12%）、核心線／效率分界線、店均月銷與 GMROI 門檻、Private Label 策略保護與 Must Carry 清單。
+5. **匯出工作表（10 張）** — `說明`、`GMROI 說明與範例`（含圖解與 4 款虛擬產品範例）、`Shop Nature 總覽`、`Shop Nature × MCH2`、`區域／Nature限定 SKU`、`Adj. SST 分析`、`Cate 理想數量 (Adj. MCH1)`、`MCH 理想數量 (MCH2)`、`MCH × Adj. SST 交叉`、`SKU 保留建議明細`。
 
 ### Safety Stock Review
 

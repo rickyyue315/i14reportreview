@@ -93,17 +93,17 @@ MODE_QUICK_INFO = {
         "first_sheet": "說明 → Summary → Export（預設只顯示回覆所需 30 欄）",
         "required_cols": "同「店舖精簡SKU模式」+ `Site Code`。\n`Shop Nature` 缺欄時 Nature 判定留空不停止；分組欄（MCH2／MC／Adj. SST）缺欄時自動按序退回。",
     },
-    "🎯 公司級SKU理想數量分析": {
-        "mode_name": "公司級SKU理想數量分析",
+    "🏬 Shop Nature SKU結構分析": {
+        "mode_name": "Shop Nature SKU結構分析",
         "category": CATEGORY_SIMPLIFY,
         "accent": "accent-violet",
         "pill_class": "pill-violet",
-        "tag": "公司理想 SKU 數與估算 GMROI",
-        "when": "以全公司 SKU 層級回答管理層「哪類 SKU（先看 Adj. SST／Private Label，再看 Cate／MCH2）該保留」及「各 Cate／MCH 的理想 SKU 數量區間」。",
-        "diff": "按全公司每個 SKU 彙總（不重複計算 D001 倉庫存貨），並以 Shop Stock Value 反推單位成本與全線估算 GMROI；若要給店舖填寫單店 RF／ND 回覆表，請用「店舖精簡SKU模式」。",
-        "input_tip": "上傳含 Value 欄位的全公司 By SKUxShop 報表；可自訂新品保護天數（預設 90 日）、新品預留額度、GMROI 門檻、Private Label 保護與 Must Carry 清單。",
-        "first_sheet": "說明 → Adj. SST 分析 → Cate 理想數量 (Adj. MCH1) → MCH 理想數量 (MCH2)",
-        "required_cols": "共用必要欄位 + 建議含 `Shop Stock Value (CM)/(LM)/(LLM)`、`D001 Stock Qty`、`Net Sales (M-2)/(M-1)/(CM - MTD)`、`Adj. SST`、`Adj. MCH1`、`MCH2`、`Launch Date`（缺 Value 欄時仍可跑 Pareto，但無法反推估算 GP 與 GMROI）。",
+        "tag": "Tourist／Mix／Non Tourist 寬度與區域限定",
+        "when": "內部管理層專用：拆解 Tourist／Mix／Non Tourist 三類店舖理想 SKU 寬度、找出單一 Nature 集中 SKU 及其他 Nature 錯配庫存，並附 Adj. SST（Private Label 優先）、Cate／MCH2 與三期平均庫存估算 GMROI。",
+        "diff": "善用 By SKUxShop 逐店明細做跨 Shop Nature 結構分析（全公司總盤與真實 GP$ 請用 By SKU 專案；發給前線店舖填表請用不含成本毛利的「店舖精簡SKU模式」）。",
+        "input_tip": "支援一次上傳全線 80 萬行，亦推薦按 Cate／MCH 分批上傳全線約 90 間店舖（約 10 萬行，含 Value 欄，結果 100% 一致且更快）。",
+        "first_sheet": "說明 → Shop Nature 總覽 → Shop Nature × MCH2 → 區域／Nature限定 SKU",
+        "required_cols": "共用必要欄位 + 建議含 `Shop Nature`、`Shop Stock Value (CM)/(LM)/(LLM)`、`D001 Stock Qty`、`Net Sales (M-2)/(M-1)/(CM - MTD)`、`Adj. SST`、`Adj. MCH1`、`MCH2`、`Launch Date`。",
     },
     "📊 NDRF 月份對比": {
         "mode_name": "NDRF 月份對比",
@@ -538,9 +538,9 @@ TASK_GROUPS = [
     {
         "key": "✂️ 店舖精簡／ND 退倉",
         "heading": "✂️ 我要做公司／店舖精簡 SKU 或 ND 退倉（4 個模式）",
-        "subtitle": "評估全公司各 Cate／MCH 理想 SKU 數與 GMROI，選「公司級SKU理想數量分析」；要給店舖填寫精簡回覆表，選「店舖精簡SKU模式」或其「(指定店舖)」版；只需評估 ND 退倉則選「SKU 精簡 Review」。",
+        "subtitle": "拆解 Tourist／Mix／Non Tourist 理想 SKU 寬度與區域限定錯配庫存，選「Shop Nature SKU結構分析」；要給店舖填寫精簡回覆表，選「店舖精簡SKU模式」或其「(指定店舖)」版；只需評估 ND 退倉則選「SKU 精簡 Review」。",
         "mode_labels": [
-            "🎯 公司級SKU理想數量分析",
+            "🏬 Shop Nature SKU結構分析",
             "✂️ 店舖精簡SKU模式",
             "🏪 店舖精簡SKU模式(指定店舖)",
             "✂️ SKU 精簡 Review",

@@ -1,19 +1,13 @@
 # -*- coding: utf-8 -*-
-"""公司級 SKU 理想數量與保留分析（By Adj. SST / Adj. MCH1 / MCH2）。
+"""Shop Nature SKU 結構與理想數量分析（By Shop Nature / Adj. SST / Adj. MCH1 / MCH2）。
 
-以全公司 SKU 層級（將 By SKUxShop 明細按 SKU 彙總，不重複計算 D001 倉庫庫存）回答兩個核心管理問題：
-1. 哪一類型的 SKU（優先看 Adj. SST 是否 Private Label，再看 Adj. MCH1 大類與 MCH2 中類）應該保留？
-2. 公司在各 Cate（Adj. MCH1）與各 MCH（MCH2）的理想 SKU 數量區間與可精簡幅度為何？
-
-核心設計：
-- **無須外部成本表即可估算 GMROI**：由各月 Shop Stock Value ÷ Shop Stock Qty 反推每 SKU 的移動平均單位成本，
-  配合同期（M-2＋M-1＋CM-MTD，依數據截止日算出實際日數 D）Net Sales 與 Sold Qty 推算估算毛利（Est. GP）並年化；
-  同時把 D001 倉庫存貨（各 SKU 取單一值，不隨店舖列重複加總）乘以單位成本，計算「全線估算 GMROI（含 D001）」
-  作為主指標，並附「店舖估算 GMROI（不含 D001）」供對照。
-- **分組優先序**：① Adj. SST（特設 Private Label vs 非 Private Label 對比）→ ② Cate（Adj. MCH1）→
-  ③ MCH（MCH2）→ ④ MCH2 × Adj. SST 交叉矩陣 → ⑤ 全公司 SKU 保留建議明細（保留 MC 欄作細項參考，不以 MC 做主彙總）。
-- **加總一致性**：SKU 保留分級於每個 MCH2 內判定，理想 SKU 上下限於 MCH2 計算後向上精確加總至
-  Adj. MCH1（Cate）與全公司總計，確保「各 MCH2 合計＝各 Cate 合計＝全公司總計」。
+專為 By SKUxShop 報表設計（與 By SKU 公司總盤工具互補）：
+- **支援分批上傳**：支援一次上傳全線 80 萬行，亦**推薦按 Cate／MCH 上傳全線約 90 間店舖（約 10 萬行）**——
+  因所有核心判定與 Pareto 皆在各 MCH2 內獨立計算，分批上傳的 MCH2 與 Shop Nature 結果與 80 萬行 100% 一致，且速度大幅提升。
+- **核心獨家價值（By SKU 報表無法提供）**：
+  1. **Shop Nature 總覽與 Shop Nature × MCH2**：拆解 Tourist／Mix／Non Tourist 三類店舖各自的理想 SKU 寬度、店均 Carry SKU 數與店舖估算 GMROI。
+  2. **區域／Nature限定 SKU 與錯配庫存清單**：找出銷售 ≥80% 集中在單一 Shop Nature 的 SKU，量化「其他 Nature 店舖」佔壓的現有庫存成本，協助收縮鋪貨而非誤砍。
+  3. **三期平均庫存（LLM／LM／CM）反推估算 GP 與全線／店舖估算 GMROI**（含 D001 倉庫，不隨店舖列重複加總）。
 """
 from __future__ import annotations
 
@@ -40,6 +34,15 @@ from modes.common import (
     _write_guide_sheet,
 )
 from modes.shop_simplify import _shop_simplify_net_sales_window
+from modes.gmroi_guide import (
+    GMROI_IMAGE_CONCEPT,
+    GMROI_IMAGE_EXAMPLES,
+    GMROI_IMAGE_IMPACT,
+    GMROI_IMAGE_PARAMS,
+    get_params_guide_df,
+    get_virtual_gmroi_examples_df,
+    render_gmroi_guide_streamlit,
+)
 
 __all__ = [
     "SKU_ASSORTMENT_MODE_NAME",
@@ -54,9 +57,10 @@ __all__ = [
     "_ASSORT_TIER_ORDER",
     "transform_sku_assortment",
     "generate_excel_sku_assortment",
+    "render_gmroi_guide_streamlit",
 ]
 
-SKU_ASSORTMENT_MODE_NAME = "公司級SKU理想數量分析"
+SKU_ASSORTMENT_MODE_NAME = "Shop Nature SKU結構分析"
 
 _ASSORT_TIER_MUST_CARRY = "必留 (Must Carry)"
 _ASSORT_TIER_CORE = "核心保留"
@@ -342,7 +346,7 @@ def _build_group_summary(
 
         row[f"Top {core_pct_int}% 金額 SKU 數"] = top_core_sales
         row[f"Top {core_pct_int}% 毛利 SKU 數"] = top_core_gp
-        row[f"Top {knee_pct_int}% 拐點 SKU 數"] = top_knee_cnt
+        row[f"Top {knee_pct_int}% 效率分界 SKU 數"] = top_knee_cnt
         row[f"長尾 SKU 數 (最後{tail_pct_int}%)"] = tail_pareto_cnt
         row["長尾佔活躍 %"] = _safe_ratio(tail_pareto_cnt, active_cnt)
         row["長尾現有庫存成本 (CM)"] = round(tail_pareto_stock, 2)
@@ -387,7 +391,7 @@ def _build_group_summary(
             "現有總 SKU 數", "停售 SKU 數", "現有活躍 SKU 數", "RF 活躍 SKU 數",
             "Private Label 活躍數",
             f"Top {core_pct_int}% 金額 SKU 數", f"Top {core_pct_int}% 毛利 SKU 數",
-            f"Top {knee_pct_int}% 拐點 SKU 數", f"長尾 SKU 數 (最後{tail_pct_int}%)",
+            f"Top {knee_pct_int}% 效率分界 SKU 數", f"長尾 SKU 數 (最後{tail_pct_int}%)",
             _ASSORT_TIER_MUST_CARRY, _ASSORT_TIER_CORE, _ASSORT_TIER_PL_HIGH_GP,
             _ASSORT_TIER_REGIONAL, _ASSORT_TIER_NEW, _ASSORT_TIER_WATCH, _ASSORT_TIER_TAIL,
             "建議理想 SKU 下限", "建議理想 SKU 上限",
@@ -905,7 +909,7 @@ def transform_sku_assortment(
     })
 
     # 6) 於每個 MCH2 內對活躍 SKU 計算 Pareto（銷售額 & 估算毛利）及各 MCH2 的 GP% 中位數
-    _prog(0.62, "於各 MCH2 計算 Pareto 拐點與 SKU 保留分級...")
+    _prog(0.62, "於各 MCH2 計算 Pareto 效率分界與 SKU 保留分級...")
     active_idx = sku_df.index[~is_disc]
     active_view = sku_df.loc[active_idx]
 
@@ -1038,7 +1042,7 @@ def transform_sku_assortment(
     sku_df.insert(13, "保留／精簡原因", reasons)
     sku_df[f"MCH2 金額 Top {core_pct_int}%"] = np.where(cs_arr, "是", "否")
     sku_df[f"MCH2 毛利 Top {core_pct_int}%"] = np.where(cg_arr, "是", "否")
-    sku_df[f"MCH2 拐點 Top {knee_pct_int}%"] = np.where(in_knee, "是", "否")
+    sku_df[f"MCH2 效率分界 Top {knee_pct_int}%"] = np.where(in_knee, "是", "否")
 
     # 按保留分級優先順序＋年化 Net Sales 降序排列
     tier_rank = {t: idx for idx, t in enumerate(_ASSORT_TIER_ORDER)}
@@ -1126,6 +1130,248 @@ def transform_sku_assortment(
         include_action_col="cross",
     )
 
+    # 8) Shop Nature 結構分析（Tourist / Mix / Non Tourist 總覽、Nature × MCH2、區域／Nature限定錯配庫存清單）
+    _prog(0.88, "計算 Shop Nature 總覽、Nature × MCH2 寬度與區域限定錯配庫存...")
+    nature_order = {"Tourist": 0, "Mix": 1, "Non Tourist": 2}
+    if nature_col is not None:
+        nat_s = work[nature_col].fillna("").astype(str).str.strip()
+        nat_s = nat_s.where(nat_s != "", "(空白)")
+        work["__nat__"] = nat_s.values
+
+        # 各 Shop Nature 的店舖數
+        nat_site_cnts = (
+            work.groupby("__nat__", sort=False)[site_col].nunique().to_dict()
+            if site_col is not None
+            else {n: 1 for n in work["__nat__"].unique()}
+        )
+
+        # (Shop Nature, SKU) 層級聚合
+        nat_sku_agg = work.groupby(["__nat__", "__sku__"], sort=False).agg(
+            ns_period=("__ns_period__", "sum"),
+            sq_period=("__sq_period__", "sum"),
+            sh_v_llm=("__sh_v_llm__", "sum"),
+            sh_v_lm=("__sh_v_lm__", "sum"),
+            sh_v_cm=("__sh_v_cm__", "sum"),
+            carry_shops=("__has_stock_90d__", "sum"),
+            cm_shops=("__has_stock_cm__", "sum"),
+            sell_shops=("__has_sold__", "sum"),
+            rf_shops=("__is_rf__", "sum"),
+        ).reset_index()
+
+        # 帶入 SKU 層級屬性與單位成本
+        sku_meta = sku_df[[
+            "SKU", "Brand", "SKU Desc", "Buyer", "Adj. SST", "是否 Private Label",
+            "Adj. MCH1", "MCH2", "保留分級", "反推單位成本", "主力 Shop Nature",
+            "主力 Nature 銷售佔比", "全線估算 GMROI (含D001)",
+        ]].copy()
+        nat_sku = nat_sku_agg.merge(sku_meta, left_on="__sku__", right_on="SKU", how="left")
+
+        nat_sku["ns_period"] = nat_sku["ns_period"].clip(lower=0.0)
+        nat_sku["sq_period"] = nat_sku["sq_period"].clip(lower=0.0)
+        nat_sku["ann_sales"] = nat_sku["ns_period"] * ann_factor
+
+        uc_arr = pd.to_numeric(nat_sku["反推單位成本"], errors="coerce").to_numpy(dtype="float64")
+        if has_any_stock_value and has_net_sales_any:
+            nat_gp_period = np.where(
+                np.isfinite(uc_arr),
+                nat_sku["ns_period"].to_numpy(dtype="float64") - nat_sku["sq_period"].to_numpy(dtype="float64") * uc_arr,
+                np.nan,
+            )
+            nat_sku["gp_period"] = nat_gp_period
+            nat_sku["ann_gp"] = nat_gp_period * ann_factor
+        else:
+            nat_sku["gp_period"] = np.nan
+            nat_sku["ann_gp"] = np.nan
+
+        # 該 Nature 平均店舖庫存成本
+        snap_cols = []
+        if sh_v_llm_col is not None:
+            snap_cols.append("sh_v_llm")
+        if sh_v_lm_col is not None:
+            snap_cols.append("sh_v_lm")
+        if sh_v_cm_col is not None:
+            snap_cols.append("sh_v_cm")
+        nat_sku["avg_shop_val"] = nat_sku[snap_cols].mean(axis=1) if snap_cols else 0.0
+        nat_sku["is_active"] = (
+            (nat_sku["保留分級"] != _ASSORT_TIER_DISCONTINUED)
+            & ((nat_sku["carry_shops"] > 0) | (nat_sku["ns_period"] > 0) | (nat_sku["sq_period"] > 0))
+        )
+
+        # (A) Shop Nature × MCH2 明細表
+        nm_rows: list[dict[str, Any]] = []
+        nat_ideal_totals: dict[str, int] = {}
+        buf_mult = 1.0 + float(new_sku_buffer_pct)
+        gp_col_nat = "gp_period" if nat_sku["gp_period"].notna().any() else "sq_period"
+
+        for (nat_name, mch1_v, mch2_v), g in nat_sku.groupby(["__nat__", "Adj. MCH1", "MCH2"], sort=False):
+            act_g = g[g["is_active"]]
+            act_cnt = int(len(act_g))
+            if act_cnt == 0 and float(g["ann_sales"].sum()) == 0.0:
+                continue
+            n_sites = max(int(nat_site_cnts.get(nat_name, 1)), 1)
+            avg_carry_per_shop = float(act_g["carry_shops"].sum()) / n_sites
+            top_core_s = _agg_pareto_count(act_g, "ns_period", core_pct)
+            f_cs = _compute_pareto_flags(act_g, None, "ns_period", core_pct)
+            f_cg = _compute_pareto_flags(act_g, None, gp_col_nat, core_pct)
+            core_union_cnt = int((f_cs | f_cg).sum())
+            f_ks = _compute_pareto_flags(act_g, None, "ns_period", knee_pct)
+            f_kg = _compute_pareto_flags(act_g, None, gp_col_nat, knee_pct)
+            top_knee_cnt = int((f_ks | f_kg).sum())
+
+            ideal_nat = int(math.ceil(core_union_cnt * buf_mult)) if core_union_cnt > 0 else 0
+            cut_nat = max(0, act_cnt - ideal_nat)
+            nat_ideal_totals[nat_name] = nat_ideal_totals.get(nat_name, 0) + ideal_nat
+
+            ann_s = float(g["ann_sales"].sum())
+            has_g = g["ann_gp"].notna().any()
+            ann_g = float(g["ann_gp"].fillna(0.0).sum()) if has_g else np.nan
+            avg_sv = float(g["avg_shop_val"].sum())
+            dom_cnt = int(((act_g["主力 Shop Nature"] == nat_name) & (act_g["主力 Nature 銷售佔比"] >= 0.80)).sum())
+
+            nm_rows.append({
+                "Shop Nature": nat_name,
+                "Adj. MCH1": mch1_v,
+                "MCH2": mch2_v,
+                "店舖數": n_sites,
+                "該區活躍 SKU 數": act_cnt,
+                "店均 Carry SKU 數": round(avg_carry_per_shop, 1),
+                f"Top {core_pct_int}% 金額 SKU 數": top_core_s,
+                f"Top {knee_pct_int}% 效率分界 SKU 數": top_knee_cnt,
+                "該區建議理想 SKU 數": ideal_nat,
+                "建議精簡 SKU 數": cut_nat,
+                "建議精簡幅度 %": _safe_ratio(cut_nat, act_cnt),
+                "主力限定本區 SKU 數": dom_cnt,
+                "年化 Net Sales": round(ann_s, 2),
+                "年化估算 GP": round(ann_g, 2) if pd.notna(ann_g) else np.nan,
+                "估算 GP%": _safe_ratio(ann_g, ann_s) if has_g else np.nan,
+                "平均店舖庫存成本": round(avg_sv, 2),
+                "店舖估算 GMROI": round(_safe_ratio(ann_g, avg_sv), 2) if has_g and avg_sv > 0 else np.nan,
+            })
+
+        nature_mch2_df = pd.DataFrame(nm_rows)
+        if not nature_mch2_df.empty:
+            nature_mch2_df["__no__"] = nature_mch2_df["Shop Nature"].map(lambda x: nature_order.get(x, 99))
+            nature_mch2_df = nature_mch2_df.sort_values(
+                ["__no__", "年化 Net Sales"], ascending=[True, False], kind="mergesort"
+            ).drop(columns=["__no__"]).reset_index(drop=True)
+
+        # (B) Shop Nature 總覽表
+        tot_nat_sales = float(nat_sku["ann_sales"].sum())
+        tot_nat_gp = float(nat_sku["ann_gp"].fillna(0.0).sum()) if nat_sku["ann_gp"].notna().any() else np.nan
+        tot_nat_stock = float(nat_sku["avg_shop_val"].sum())
+
+        ns_rows: list[dict[str, Any]] = []
+        for nat_name, g in nat_sku.groupby("__nat__", sort=False):
+            act_g = g[g["is_active"]]
+            act_cnt = int(len(act_g))
+            n_sites = max(int(nat_site_cnts.get(nat_name, 1)), 1)
+            avg_carry_per_shop = float(act_g["carry_shops"].sum()) / n_sites
+            pl_act = int((act_g["是否 Private Label"] == "是").sum())
+            top_core_s = _agg_pareto_count(act_g, "ns_period", core_pct)
+            f_ks = _compute_pareto_flags(act_g, None, "ns_period", knee_pct)
+            f_kg = _compute_pareto_flags(act_g, None, gp_col_nat, knee_pct)
+            top_knee_cnt = int((f_ks | f_kg).sum())
+            ideal_n = int(nat_ideal_totals.get(nat_name, 0))
+            cut_n = max(0, act_cnt - ideal_n)
+            dom_cnt = int(((act_g["主力 Shop Nature"] == nat_name) & (act_g["主力 Nature 銷售佔比"] >= 0.80)).sum())
+
+            ann_s = float(g["ann_sales"].sum())
+            has_g = g["ann_gp"].notna().any()
+            ann_g = float(g["ann_gp"].fillna(0.0).sum()) if has_g else np.nan
+            avg_sv = float(g["avg_shop_val"].sum())
+
+            ns_rows.append({
+                "Shop Nature": nat_name,
+                "店舖數": n_sites,
+                "該區活躍 SKU 數": act_cnt,
+                "店均 Carry SKU 數": round(avg_carry_per_shop, 1),
+                "Private Label 活躍數": pl_act,
+                f"Top {core_pct_int}% 金額 SKU 數": top_core_s,
+                f"Top {knee_pct_int}% 效率分界 SKU 數": top_knee_cnt,
+                "該區建議理想 SKU 數": ideal_n,
+                "建議精簡 SKU 數": cut_n,
+                "建議精簡幅度 %": _safe_ratio(cut_n, act_cnt),
+                "主力限定本區 SKU 數": dom_cnt,
+                "年化 Net Sales": round(ann_s, 2),
+                "年化估算 GP": round(ann_g, 2) if pd.notna(ann_g) else np.nan,
+                "估算 GP%": _safe_ratio(ann_g, ann_s) if has_g else np.nan,
+                "平均店舖庫存成本": round(avg_sv, 2),
+                "店舖估算 GMROI": round(_safe_ratio(ann_g, avg_sv), 2) if has_g and avg_sv > 0 else np.nan,
+                "銷售佔比 %": _safe_ratio(ann_s, tot_nat_sales),
+                "估算 GP 佔比 %": _safe_ratio(ann_g, tot_nat_gp) if has_g and pd.notna(tot_nat_gp) and tot_nat_gp > 0 else np.nan,
+                "店舖庫存佔比 %": _safe_ratio(avg_sv, tot_nat_stock),
+            })
+
+        nature_summary_df = pd.DataFrame(ns_rows)
+        if not nature_summary_df.empty:
+            nature_summary_df["__no__"] = nature_summary_df["Shop Nature"].map(lambda x: nature_order.get(x, 99))
+            nature_summary_df = nature_summary_df.sort_values("__no__", kind="mergesort").drop(columns=["__no__"]).reset_index(drop=True)
+
+        # (C) 區域／Nature限定 SKU 與錯配庫存清單（主力 Nature 佔銷售 >= 80% 的活躍 SKU）
+        dom_skus = sku_df[
+            (sku_df["保留分級"] != _ASSORT_TIER_DISCONTINUED)
+            & sku_df["主力 Nature 銷售佔比"].notna()
+            & (sku_df["主力 Nature 銷售佔比"] >= 0.80)
+            & (sku_df["主力 Shop Nature"] != "")
+        ].copy()
+
+        if not dom_skus.empty:
+            dom_set = set(dom_skus["SKU"].values)
+            sub_ns = nat_sku[nat_sku["SKU"].isin(dom_set)]
+            # 各 Nature 銷售額透視
+            piv_sales = sub_ns.pivot_table(index="SKU", columns="__nat__", values="ns_period", aggfunc="sum", fill_value=0.0)
+            is_main = sub_ns["__nat__"] == sub_ns["主力 Shop Nature"]
+            main_shops_s = sub_ns[is_main].groupby("SKU")["cm_shops"].sum()
+            other_shops_s = sub_ns[~is_main].groupby("SKU")["cm_shops"].sum()
+            other_val_cm_s = sub_ns[~is_main].groupby("SKU")["sh_v_cm"].sum()
+
+            reg_rows: list[dict[str, Any]] = []
+            for _, sr in dom_skus.iterrows():
+                sk = sr["SKU"]
+                main_n = sr["主力 Shop Nature"]
+                m_sh = int(main_shops_s.get(sk, 0))
+                o_sh = int(other_shops_s.get(sk, 0))
+                o_val = round(float(other_val_cm_s.get(sk, 0.0)), 2)
+                t_s = round(float(piv_sales.loc[sk, "Tourist"]), 2) if (sk in piv_sales.index and "Tourist" in piv_sales.columns) else 0.0
+                mx_s = round(float(piv_sales.loc[sk, "Mix"]), 2) if (sk in piv_sales.index and "Mix" in piv_sales.columns) else 0.0
+                nt_s = round(float(piv_sales.loc[sk, "Non Tourist"]), 2) if (sk in piv_sales.index and "Non Tourist" in piv_sales.columns) else 0.0
+                if o_sh > 0:
+                    action_txt = f"集中保留於 {main_n}，逐步退出其他 Nature {o_sh} 間店舖（可釋放庫存 ${o_val:,.0f}）"
+                else:
+                    action_txt = f"已集中於 {main_n} 鋪貨，維持區域限定"
+                reg_rows.append({
+                    "SKU": sk,
+                    "Brand": sr["Brand"],
+                    "SKU Desc": sr["SKU Desc"],
+                    "Buyer": sr["Buyer"],
+                    "Adj. SST": sr["Adj. SST"],
+                    "是否 Private Label": sr["是否 Private Label"],
+                    "Adj. MCH1": sr["Adj. MCH1"],
+                    "MCH2": sr["MCH2"],
+                    "保留分級": sr["保留分級"],
+                    "主力 Shop Nature": main_n,
+                    "主力 Nature 銷售佔比": sr["主力 Nature 銷售佔比"],
+                    "Tourist 期間銷售": t_s,
+                    "Mix 期間銷售": mx_s,
+                    "Non Tourist 期間銷售": nt_s,
+                    "主力 Nature 現有貨店數": m_sh,
+                    "其他 Nature 現有貨店數": o_sh,
+                    "其他 Nature 現有庫存成本 (CM)": o_val,
+                    "全線估算 GMROI (含D001)": sr["全線估算 GMROI (含D001)"],
+                    "建議鋪貨行動": action_txt,
+                })
+            regional_sku_df = pd.DataFrame(reg_rows).sort_values(
+                ["其他 Nature 現有庫存成本 (CM)", "主力 Nature 銷售佔比"],
+                ascending=[False, False],
+                kind="mergesort",
+            ).reset_index(drop=True)
+        else:
+            regional_sku_df = pd.DataFrame()
+    else:
+        nature_summary_df = pd.DataFrame()
+        nature_mch2_df = pd.DataFrame()
+        regional_sku_df = pd.DataFrame()
+
     # 全公司關鍵統計 KPI（直接取 Cate 總計列以保證 100% 一致）
     cate_tot = cate_df.iloc[-1] if not cate_df.empty else {}
     active_total = int(cate_tot.get("現有活躍 SKU 數", 0)) if len(cate_tot) else 0
@@ -1135,6 +1381,8 @@ def transform_sku_assortment(
     tail_cnt_total = int((sku_df["保留分級"] == _ASSORT_TIER_TAIL).sum())
     tail_stock_total = float(sku_df.loc[sku_df["保留分級"] == _ASSORT_TIER_TAIL, "現有全線庫存成本 (CM)"].fillna(0.0).sum())
     pl_active_total = int(((sku_df["是否 Private Label"] == "是") & (sku_df["保留分級"] != _ASSORT_TIER_DISCONTINUED)).sum())
+    regional_cnt_total = int(len(regional_sku_df))
+    regional_misalloc_stock = float(regional_sku_df["其他 Nature 現有庫存成本 (CM)"].fillna(0.0).sum()) if not regional_sku_df.empty else 0.0
 
     # Private Label 與非 PL 的毛利率／GMROI 速覽
     pl_row = pl_compare_df[pl_compare_df["Private Label 分類"].str.startswith("Private Label")]
@@ -1151,6 +1399,8 @@ def transform_sku_assortment(
         "cut_pct_hi": _safe_ratio(cut_hi_total, active_total),
         "tail_skus": tail_cnt_total,
         "tail_stock_cm": round(tail_stock_total, 2),
+        "regional_skus": regional_cnt_total,
+        "regional_misalloc_stock_cm": round(regional_misalloc_stock, 2),
         "ann_net_sales": float(cate_tot.get("年化 Net Sales", 0.0)) if len(cate_tot) else 0.0,
         "ann_est_gp": float(cate_tot.get("年化估算 GP", np.nan)) if len(cate_tot) and pd.notna(cate_tot.get("年化估算 GP")) else np.nan,
         "est_gp_pct": float(cate_tot.get("估算 GP%", np.nan)) if len(cate_tot) and pd.notna(cate_tot.get("估算 GP%")) else np.nan,
@@ -1183,8 +1433,11 @@ def transform_sku_assortment(
         "n_mch2": int(len(mch2_df) - 1) if len(mch2_df) > 1 else 0,
     }
 
-    _prog(1.0, "公司級 SKU 理想數量分析完成！")
+    _prog(1.0, "Shop Nature SKU 結構分析完成！")
     return {
+        "nature_summary_df": nature_summary_df,
+        "nature_mch2_df": nature_mch2_df,
+        "regional_sku_df": regional_sku_df,
         "sku_df": sku_df,
         "pl_compare_df": pl_compare_df,
         "sst_df": sst_df,
@@ -1232,11 +1485,11 @@ def _col_num_fmt(col_name: str) -> str | None:
         return "0.0%"
     if "GMROI" in col_name or col_name in ("店均月銷量", "反推單位成本"):
         return "#,##0.00"
-    if "周轉天數" in col_name:
+    if "周轉天數" in col_name or col_name == "店均 Carry SKU 數":
         return "#,##0.0"
-    if any(k in col_name for k in ("Net Sales", "估算 GP", "庫存成本")):
+    if any(k in col_name for k in ("Net Sales", "估算 GP", "庫存成本", "期間銷售")):
         return "#,##0"
-    if any(k in col_name for k in ("SKU 數", "活躍數", "店舖數", "銷量", "件數", "Sold Qty", "下限", "上限", "動銷數")) or col_name in _ASSORT_TIER_ORDER:
+    if any(k in col_name for k in ("SKU 數", "活躍數", "店舖數", "店數", "銷量", "件數", "Sold Qty", "下限", "上限", "動銷數")) or col_name in _ASSORT_TIER_ORDER:
         return "#,##0"
     return None
 
@@ -1329,6 +1582,158 @@ def _write_styled_table(
     return r + 1
 
 
+def _write_gmroi_guide_sheet(ws, stats: dict[str, Any] | None = None, min_gmroi: float = 1.0) -> None:
+    """建立「GMROI 說明與範例」工作表，含文字摘要、虛擬 SKU 範例表、四大參數設定影響與嵌入式圖解。"""
+    stats = stats or {}
+    core_int = int(round(float(stats.get("core_pct", 0.80)) * 100))
+    knee_int = int(round(float(stats.get("knee_pct", 0.95)) * 100))
+    tail_int = max(1, 100 - knee_int)
+    min_qty = float(stats.get("min_monthly_qty_per_shop", 1.0))
+
+    col_widths = {
+        "A": 18, "B": 28, "C": 22, "D": 15, "E": 12, "F": 15,
+        "G": 14, "H": 14, "I": 14, "J": 15, "K": 15, "L": 44,
+    }
+    for col_letter, w in col_widths.items():
+        ws.column_dimensions[col_letter].width = w
+
+    r = 1
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+    c = ws.cell(row=r, column=1, value="GMROI 是什麼？四大核心參數與 Shop Nature 設定影響說明（附圖解與虛擬產品範例）")
+    c.font = Font(name="Calibri", size=15, bold=True, color="1A1A2E")
+    ws.row_dimensions[r].height = 28
+    r += 1
+
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+    c = ws.cell(row=r, column=1, value="⚠️ 本頁所有產品與數字均為 100% 虛擬教學範例，不涉及任何真實 SKU 或公司機密數據。")
+    c.font = Font(name="Calibri", size=10, italic=True, color="B3541E")
+    ws.row_dimensions[r].height = 20
+    r += 2
+
+    def _sec(title: str):
+        nonlocal r
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+        cell = ws.cell(row=r, column=1, value=title)
+        cell.fill = _SUB_FILL
+        cell.font = _SUB_FONT
+        cell.alignment = Alignment(vertical="center", horizontal="left")
+        ws.row_dimensions[r].height = 24
+        r += 1
+
+    _sec("① 什麼是估算 GMROI？（毛利投資回報率）")
+    intro_lines = [
+        "• 核心意義：每投入 HK$1 庫存成本（置於店舖及 D001 倉庫的存貨），一年可為公司賺取多少 HK$ 毛利。數值愈高代表資金回報愈強；低於 1.0 代表一年未能收回本金。",
+        "• 本報表公式：全線估算 GMROI（含 D001，主指標）＝ 年化估算 GP ÷ 三期平均全線庫存成本；對照：店舖估算 GMROI ＝ 年化估算 GP ÷ 三期平均店舖庫存成本。",
+        "• 底層驅動：GMROI ≈ 毛利率 (GP%) × 庫存周轉效率 —— 同時檢視「盈利能力」與「周轉速度」，避免單憑營業額或毛利率判斷的盲點。",
+    ]
+    for line in intro_lines:
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+        cell = ws.cell(row=r, column=1, value=line)
+        cell.font = _BODY_FONT
+        cell.alignment = Alignment(wrap_text=True, vertical="center")
+        ws.row_dimensions[r].height = 24
+        r += 1
+    r += 1
+
+    _sec("② GMROI 與 Shop Nature 分析對公司的 4 大直接影響")
+    impact_lines = [
+        "1. 現金流與資金效率：同樣 HK$1,000,000 庫存預算，投在 GMROI 0.80 產品一年只賺 $80 萬毛利；投在 GMROI 3.50 主力一年賺 $350 萬（相差 4.4 倍）。",
+        "2. 揭露 D001 倉庫隱性積壓：對比「全線估算 GMROI」vs「店舖估算 GMROI」，可即時找出店舖表現尚可但 D001 囤貨過重的品項（如虛擬 SKU-C）。",
+        "3. 拆解 Shop Nature 寬度與錯配庫存：找出單一 Nature 佔銷 ≥80% 的 SKU，把貨源集中於主力 Nature 並收回其他 Nature 錯配庫存，避免誤砍或浪費貨架。",
+        f"4. 優化品牌組合（Private Label vs 代理）：高毛利自家品牌資金回報遠勝薄利品；本次分析最低全線估算 GMROI 門檻為 {min_gmroi:.2f}。",
+    ]
+    for line in impact_lines:
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+        cell = ws.cell(row=r, column=1, value=line)
+        cell.font = _BODY_FONT
+        cell.alignment = Alignment(wrap_text=True, vertical="center")
+        ws.row_dimensions[r].height = 24
+        r += 1
+    r += 1
+
+    examples_df = get_virtual_gmroi_examples_df()
+    r = _write_styled_table(
+        ws,
+        examples_df,
+        start_row=r,
+        section_title="③ 4 款虛擬美妝 SKU 實戰對比（100% 虛擬產品，僅作教學示範）",
+        highlight_pl_row=False,
+        highlight_gmroi=True,
+        min_gmroi=min_gmroi,
+    )
+
+    _sec(
+        f"④ 四大核心參數說明與設定影響（本次設定：核心線 Top {core_int}%｜效率分界線 Top {knee_int}%（長尾 {tail_int}%）｜"
+        f"店均月銷 ≥ {min_qty:.1f} 件／店／月｜最低全線估算 GMROI ≥ {min_gmroi:.2f}）"
+    )
+    params_df = get_params_guide_df()
+    col_spans = [(1, 2), (3, 3), (4, 6), (7, 8), (9, 10), (11, 12)]
+    p_cols = list(params_df.columns)
+    for (c_start, c_end), h_txt in zip(col_spans, p_cols):
+        if c_end > c_start:
+            ws.merge_cells(start_row=r, start_column=c_start, end_row=r, end_column=c_end)
+        hc = ws.cell(row=r, column=c_start, value=h_txt)
+        hc.fill = _HDR_FILL
+        hc.font = _HDR_FONT
+        hc.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        for ci in range(c_start, c_end + 1):
+            ws.cell(row=r, column=ci).border = _THIN_BORDER
+    ws.row_dimensions[r].height = 26
+    r += 1
+
+    for row_vals in params_df.itertuples(index=False, name=None):
+        for idx_c, ((c_start, c_end), val) in enumerate(zip(col_spans, row_vals)):
+            if c_end > c_start:
+                ws.merge_cells(start_row=r, start_column=c_start, end_row=r, end_column=c_end)
+            sc = ws.cell(row=r, column=c_start, value=val)
+            sc.font = _BOLD_FONT if idx_c == 0 else _BODY_FONT
+            sc.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            if idx_c == 0:
+                sc.fill = PatternFill("solid", start_color="E4EEF5")
+            for ci in range(c_start, c_end + 1):
+                ws.cell(row=r, column=ci).border = _THIN_BORDER
+        ws.row_dimensions[r].height = 54
+        r += 1
+    r += 1
+
+    imgs = [
+        ("圖 1：什麼是 GMROI？公式與健康區間圖解", GMROI_IMAGE_CONCEPT),
+        ("圖 2：4 款虛擬美妝 SKU 全線 GMROI 實戰對比", GMROI_IMAGE_EXAMPLES),
+        ("圖 3：GMROI 決策四象限、四大營運影響與 HK$100 萬資金效率對比", GMROI_IMAGE_IMPACT),
+        ("圖 4：Pareto 累計貢獻曲線示意圖與四大核心參數調高／調低設定影響", GMROI_IMAGE_PARAMS),
+    ]
+    try:
+        from openpyxl.drawing.image import Image as XLImage
+        from PIL import Image as PILImage
+
+        _sec("⑤ 視覺圖解（GMROI 概念 × 虛擬產品範例 × 營運影響 × 四大核心參數與 Pareto 曲線）")
+        target_w_px = 920
+        for cap, img_path in imgs:
+            if not img_path.exists():
+                continue
+            ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+            cc = ws.cell(row=r, column=1, value=cap)
+            cc.font = _BOLD_FONT
+            ws.row_dimensions[r].height = 22
+            r += 1
+
+            with PILImage.open(img_path) as im:
+                orig_w, orig_h = im.size
+            scale = target_w_px / float(orig_w)
+            disp_w = int(round(orig_w * scale))
+            disp_h = int(round(orig_h * scale))
+
+            xl_img = XLImage(str(img_path))
+            xl_img.width = disp_w
+            xl_img.height = disp_h
+            ws.add_image(xl_img, f"A{r}")
+
+            rows_needed = max(1, int(math.ceil(disp_h / 20.0)) + 2)
+            r += rows_needed
+    except Exception:
+        pass
+
+
 def generate_excel_sku_assortment(
     bundle: dict[str, Any],
     *,
@@ -1340,6 +1745,9 @@ def generate_excel_sku_assortment(
             progress_callback(p, msg)
 
     stats = bundle.get("stats") or {}
+    nature_summary_df = bundle.get("nature_summary_df", pd.DataFrame())
+    nature_mch2_df = bundle.get("nature_mch2_df", pd.DataFrame())
+    regional_sku_df = bundle.get("regional_sku_df", pd.DataFrame())
     pl_compare_df = bundle.get("pl_compare_df", pd.DataFrame())
     sst_df = bundle.get("sst_df", pd.DataFrame())
     cate_df = bundle.get("cate_df", pd.DataFrame())
@@ -1360,50 +1768,102 @@ def generate_excel_sku_assortment(
     wb = Workbook()
 
     # 1) 說明頁
-    _prog(0.10, "建立「說明」管理層導讀工作表...")
+    _prog(0.08, "建立「說明」管理層導讀工作表...")
     ws_guide = wb.active
     ws_guide.title = "說明"
     params_rows = [
+        ("建議上傳方式", "支援一次上傳全線 80 萬行，亦推薦按 Cate／MCH 分批上傳全線約 90 間店舖（約 10 萬行，各 MCH2 獨立計算，結果 100% 一致且更快）"),
         ("數據截止日與金額視窗", f"{stats.get('ref_date', '')}（視窗 {stats.get('window_label', '')}，共 {stats.get('window_days', 0)} 日，年化係數 365 ÷ {stats.get('window_days', 1)}）"),
         ("Shop Nature 統計範圍", "全部" if not stats.get("shop_natures") else "、".join(stats["shop_natures"])),
-        ("GMROI 主指標口徑", "全線估算 GMROI（含 D001 倉庫＋店舖 3 期平均庫存成本），另附純店舖口徑對照"),
+        ("GMROI 主指標口徑", "全線估算 GMROI（含 D001 倉庫＋店舖 3 期平均庫存成本），另附純店舖口徑及各 Shop Nature 店舖估算 GMROI"),
         ("新品保護期與新品預留額度", f"上市 ≤ {new_days} 日納入新品保護；理想 SKU 數量預留 +{buf_pct_int}% 新品滾動空間（配合一進一出）"),
-        ("Pareto 核心線／拐點線", f"核心線 Top {core_pct_int}%（銷售額／估算毛利）；效率拐點 Top {knee_pct_int}%（最後 {tail_pct_int}% 為長尾）"),
+        ("Pareto 核心線／效率分界線", f"核心線 Top {core_pct_int}%（銷售額／估算毛利）；效率分界線 Top {knee_pct_int}%（最後 {tail_pct_int}% 為長尾）"),
         ("單品最低產出門檻", f"店均月銷量 ≥ {min_qty:.1f} 件／店／月；全線估算 GMROI ≥ {min_gmroi:.2f}"),
         ("Private Label 策略保護", f"{'開啟' if pl_on else '關閉'}" + (f"（Adj. SST 含 Private Label 者門檻放寬為 {int(round(pl_relax * 100))}%）" if pl_on else "")),
-        ("Must Carry 必留清單", f"{int(stats.get('must_carry_count', 0)):,} 個 SKU" if stats.get("must_carry_count") else "未上載"),
-        ("本次全公司總覽", f"活躍 SKU {int(stats.get('active_skus', 0)):,} 個（Private Label {int(stats.get('pl_active_skus', 0)):,} 個）→ 建議理想區間 {int(stats.get('ideal_lo', 0)):,}–{int(stats.get('ideal_hi', 0)):,} 個（按上限可精簡 {int(stats.get('cut_by_hi', 0)):,} 個）"),
+        ("本次分析總覽", f"活躍 SKU {int(stats.get('active_skus', 0)):,} 個（PL {int(stats.get('pl_active_skus', 0)):,} 個）→ 理想區間 {int(stats.get('ideal_lo', 0)):,}–{int(stats.get('ideal_hi', 0)):,} 個；單一 Nature 集中 SKU {int(stats.get('regional_skus', 0)):,} 個（其他 Nature 錯配庫存 ${float(stats.get('regional_misalloc_stock_cm', 0.0)):,.0f}）"),
     ]
     logic_lines = [
-        "【1. 無須外部成本表反推估算 GP 與估算 GMROI】以每個 SKU 全線 Shop Stock Value ÷ Shop Stock Qty 反推移動平均單位成本（CM → LM → LLM 優先，逐月對齊），結合同期 Net Sales 與 Sold Qty 推算估算毛利（Est. GP）並年化至 365 日；同時以 D001 倉庫存貨件數（按 SKU 取單一值，不隨店舖列重複加總）乘單位成本，得出全線平均庫存成本與「全線估算 GMROI（含 D001）」。",
-        "【2. 先看 Adj. SST（Private Label 優先），再看 Cate（Adj. MCH1）與 MCH（MCH2）】Private Label 通常具備較高毛利與差異化價值，報表首表即對比 Private Label 與非 Private Label 的毛利率、GMROI 與長尾結構；其後再按 Cate 與 MCH2 評估理想寬度（MC 過細，僅留於 SKU 明細參考，不作主彙總）。",
-        f"【3. 五大活躍保留分級（於各 MCH2 內判定）】必留 (Must Carry) → 新品保護 (≤{new_days}日) → 核心保留（MCH2 內金額或毛利 Top {core_pct_int}% 且 GMROI 達標）→ 高毛利／PL策略保護 → 區域／Nature限定（單一 Shop Nature 佔銷售 ≥80%）→ 觀察優化（Top {core_pct_int}%–{knee_pct_int}% 過渡區）→ 長尾精簡候選（最後 {tail_pct_int}% 或成熟零銷售）；Discontinued 單獨歸為停售待清。",
-        f"【4. 理想 SKU 數量計算與加總一致性】每個 MCH2 的「建議理想 SKU 下限」＝（必留＋核心保留＋高毛利／PL策略保護）× (1＋{buf_pct_int}%)；「建議理想 SKU 上限」再納入區域／Nature限定品項。Cate（Adj. MCH1）與全公司總計的理想 SKU 數由下屬 MCH2 精確加總，確保各表數字 100% 對齊。",
+        "【1. 本模式定位（與 By SKU 公司總盤工具互補）】By SKU 工具用於全公司總盤與真實 GP$ 決策；本模式善用 By SKUxShop 的逐店明細，專門拆解 Tourist／Mix／Non Tourist 三類店舖的理想 SKU 寬度、辨識「區域／Nature限定」SKU 並量化其他 Nature 的錯配庫存。",
+        "【2. 支援按 Cate／MCH 分批上傳（約 10 萬行）】每個 MCH2 內的 Pareto、毛利率中位數、Shop Nature 80% 集中度與理想 SKU 數均獨立計算，不同 MCH 互不影響；只需確保該 MCH 包含全線店舖（約 90 間），分批上傳結果與全線 80 萬行 100% 一致。",
+        "【3. 無須外部成本表反推估算 GP 與 3 期平均庫存 GMROI】以 Shop Stock Value ÷ Qty 反推移動平均單位成本，結合同期 Net Sales 與 Sold Qty 推算估算毛利（Est. GP）並年化；以 LLM／LM／CM 三期平均庫存成本計算全線估算 GMROI（含 D001）與各 Shop Nature 店舖估算 GMROI。",
+        f"【4. 區域／Nature限定與理想寬度】當活躍 SKU 有 ≥80% 銷售集中於單一 Shop Nature 時，自動列入「區域／Nature限定 SKU」表並計算其於其他 Nature 店舖仍佔壓的現有庫存成本，協助收縮鋪貨而非全線淘汰。各 Cate（Adj. MCH1）理想區間由下屬 MCH2 精確加總，保證三層對齊。",
     ]
     sheet_guide = [
-        ("Adj. SST 分析", "首看 Private Label vs 非 Private Label 兩大類對比，再列各 Adj. SST 的毛利率、全線／店舖 GMROI、長尾佔比與理想 SKU 數。", "先核對 Private Label 的 GP% 與 GMROI 是否顯著領先，決定各 SST 策略門檻。"),
-        ("Cate 理想數量 (Adj. MCH1)", "按大類（Cate）呈現活躍 SKU、GMROI、Top 80%/95% 拐點、長尾庫存成本與建議理想 SKU 區間。", "適合直接向管理層匯報「公司理想 SKU 總量（By Cate）」與庫存釋放空間。"),
-        ("MCH 理想數量 (MCH2)", "按中類（MCH2）拆解每個品類的集中度、GMROI、各分級 SKU 數、理想區間與管理行動建議。", "配合採購部訂立各 MCH2 的 SKU 上限（Cap）與「一進一出」上新配額。"),
-        ("MCH × Adj. SST 交叉", "以 MCH2 × Adj. SST 雙軸呈現每格的 SKU 數、估算 GP%、全線 GMROI 與保留評估建議。", "直接回答「哪類 MCH × SST 應該保留、哪類應該精簡」。"),
-        ("SKU 保留建議明細", "全公司每個 SKU 一列（已刪除重複店舖維度），含單位成本、估算 GP%、全線／店舖 GMROI、動銷率、主力 Nature 與保留／精簡原因。", "可按 Buyer／MCH2／保留分級篩選，交予採購與營運逐批落實精簡或改區域限定。"),
+        ("GMROI 說明與範例", "圖解什麼是估算 GMROI、四大營運影響、4 款虛擬美妝 SKU 對比，以及核心線／效率分界線／店均月銷／最低 GMROI 設定影響。", "會議簡報或同事初次閱讀報表時，可先參閱此頁以掌握核心概念與參數邏輯。"),
+        ("Shop Nature 總覽", "Tourist／Mix／Non Tourist 三類店舖的活躍 SKU 數、店均 Carry SKU 數、理想寬度、估算 GP% 與店舖估算 GMROI。", "首看三類店舖的理想 SKU 寬度差異與資金效率。"),
+        ("Shop Nature × MCH2", "拆解每類 Shop Nature 在各 MCH2 的活躍數、Top 80%/95% 效率分界、理想 SKU 數與精簡空間。", "決定遊客區 vs 民生區店舖在各中類應保留的寬度。"),
+        ("區域／Nature限定 SKU", "列出銷售 ≥80% 集中於單一 Nature 的活躍 SKU，並量化「其他 Nature 現有庫存成本 (CM)」。", "按錯配庫存金額由高至低排序，優先退出非主力 Nature 店舖。"),
+        ("Adj. SST 分析", "Private Label vs 非 Private Label 總覽對比與各 Adj. SST 明細（橙底標示 Private Label）。", "確認 Private Label 的高毛利與 GMROI 表現。"),
+        ("Cate 理想數量 (Adj. MCH1)", "按大類（Cate）彙總理想 SKU 區間與全線估算 GMROI（由下屬 MCH2 精確加總）。", "檢視本次上傳大類的總體精簡幅度與長尾庫存。"),
+        ("MCH 理想數量 (MCH2)", "按中類（MCH2）拆解集中度、GMROI、各分級 SKU 數與管理行動建議。", "配合採購部訂立各 MCH2 的 SKU 上限（Cap）。"),
+        ("MCH × Adj. SST 交叉", "MCH2 × Adj. SST 雙軸矩陣，標示哪類商品結構與定位應保留／精簡。", "定位高毛利保護與低效長尾重災區。"),
+        ("SKU 保留建議明細", "每個 SKU 一列（已刪除重複店舖維度），含 8 類保留分級、全線／店舖 GMROI、主力 Nature 與原因。", "保留 MC 欄作細項參考，供內部團隊逐批檢討。"),
     ]
     tips_lines = [
-        "【口徑提醒 1 — 前台估算毛利】估算 GP 由系統移動平均成本反推，未計入供應商後返（Back Margin／Rebate）、推廣贊助費或寄售扣點；實際檢討高後返品牌時請結合財務條款判斷。",
-        "【口徑提醒 2 — 分組 GMROI 一律加權計算】各彙總表的 GMROI 皆以「全組年化估算 GP 合計 ÷ 全組平均庫存成本合計」計算，避免個別極低庫存單品拉歪平均值；單品明細亦應將 GMROI 與估算 GP 金額並列審視。",
-        "【落地建議 — 配合貨架容量校準】本報表已由「需求拐點」與「單品產出／GMROI」夾出理想 SKU 區間；落實前建議再與各店型貨架陳列容量核對上限，並建立新品「一進一出」機制防止總數反彈。",
+        "【內部管理層專用】本報表含反推成本與估算毛利（Est. GP），切勿直接轉發前線店舖；發給店舖填寫 RF／ND 請使用「店舖精簡SKU模式」（已刪除全部 Value 欄）。",
+        "【口徑提醒】估算 GP 屬前台毛利（不含供應商後返 Back Margin／Rebate）；各彙總表 GMROI 一律採加權計算（全組年化估算 GP 合計 ÷ 全組平均庫存成本合計）。",
     ]
     _write_guide_sheet(
         ws_guide,
-        title="公司級 SKU 理想數量與保留分析（管理層報表）",
-        subtitle="先看 Adj. SST（Private Label 優先），再按 Cate（Adj. MCH1）與 MCH（MCH2）計算理想 SKU 區間與估算 GMROI",
+        title="Shop Nature SKU 結構與理想數量分析（內部管理層報表）",
+        subtitle="拆解 Tourist／Mix／Non Tourist 理想 SKU 寬度、區域限定錯配庫存，以及 Adj. SST／Cate／MCH 估算 GMROI（支援按 MCH 約 10 萬行分批上傳）",
         params=params_rows,
         logic=logic_lines,
         sheet_rows=sheet_guide,
         tips=tips_lines,
     )
 
-    # 2) Adj. SST 分析（先放 Private Label 對比，再放完整 Adj. SST 明細）
-    _prog(0.25, "建立「Adj. SST 分析」工作表...")
+    # 2) GMROI 說明與範例（含文字摘要、4 款虛擬 SKU 對比、四大參數設定影響與嵌入式圖解）
+    _prog(0.14, "建立「GMROI 說明與範例」工作表...")
+    ws_gmroi = wb.create_sheet("GMROI 說明與範例")
+    _write_gmroi_guide_sheet(ws_gmroi, stats=stats, min_gmroi=min_gmroi)
+
+    # 3) Shop Nature 總覽
+    _prog(0.18, "建立「Shop Nature 總覽」工作表...")
+    ws_nat = wb.create_sheet("Shop Nature 總覽")
+    _write_styled_table(
+        ws_nat,
+        nature_summary_df,
+        start_row=1,
+        section_title="各 Shop Nature（Tourist／Mix／Non Tourist）理想 SKU 寬度與店舖估算 GMROI",
+        highlight_gmroi=True,
+        min_gmroi=min_gmroi,
+        freeze_cell="B3",
+    )
+    _auto_width(ws_nat, max_width=28)
+
+    # 3) Shop Nature × MCH2
+    _prog(0.28, "建立「Shop Nature × MCH2」工作表...")
+    ws_nm = wb.create_sheet("Shop Nature × MCH2")
+    _write_styled_table(
+        ws_nm,
+        nature_mch2_df,
+        start_row=1,
+        section_title="Shop Nature × MCH2 寬度對比（各類店舖在每個 MCH2 的理想 SKU 數與精簡空間）",
+        highlight_gmroi=True,
+        min_gmroi=min_gmroi,
+        freeze_cell="D3",
+    )
+    _auto_width(ws_nm, max_width=32)
+
+    # 4) 區域／Nature限定 SKU
+    _prog(0.38, "建立「區域／Nature限定 SKU」工作表...")
+    ws_reg = wb.create_sheet("區域／Nature限定 SKU")
+    _write_styled_table(
+        ws_reg,
+        regional_sku_df,
+        start_row=1,
+        section_title="區域／Nature限定 SKU（單一 Nature 銷售佔比 ≥ 80%；依「其他 Nature 錯配庫存成本」由高至低排序）",
+        highlight_pl_row=True,
+        highlight_gmroi=True,
+        highlight_tier_col=True,
+        min_gmroi=min_gmroi,
+        freeze_cell="E3",
+    )
+    _auto_width(ws_reg, max_width=38)
+
+    # 5) Adj. SST 分析（先放 Private Label 對比，再放完整 Adj. SST 明細）
+    _prog(0.50, "建立「Adj. SST 分析」工作表...")
     ws_sst = wb.create_sheet("Adj. SST 分析")
     next_r = _write_styled_table(
         ws_sst,
@@ -1426,8 +1886,8 @@ def generate_excel_sku_assortment(
     )
     _auto_width(ws_sst, max_width=28)
 
-    # 3) Cate 理想數量 (Adj. MCH1)
-    _prog(0.42, "建立「Cate 理想數量 (Adj. MCH1)」工作表...")
+    # 6) Cate 理想數量 (Adj. MCH1)
+    _prog(0.62, "建立「Cate 理想數量 (Adj. MCH1)」工作表...")
     ws_cate = wb.create_sheet("Cate 理想數量 (Adj. MCH1)")
     _write_styled_table(
         ws_cate,
@@ -1440,22 +1900,22 @@ def generate_excel_sku_assortment(
     )
     _auto_width(ws_cate, max_width=32)
 
-    # 4) MCH 理想數量 (MCH2)
-    _prog(0.58, "建立「MCH 理想數量 (MCH2)」工作表...")
+    # 7) MCH 理想數量 (MCH2)
+    _prog(0.72, "建立「MCH 理想數量 (MCH2)」工作表...")
     ws_mch2 = wb.create_sheet("MCH 理想數量 (MCH2)")
     _write_styled_table(
         ws_mch2,
         mch2_df,
         start_row=1,
-        section_title="各 MCH（MCH2）理想 SKU 數量、Pareto 拐點與管理行動建議",
+        section_title="各 MCH（MCH2）理想 SKU 數量、Pareto 分界與管理行動建議",
         highlight_gmroi=True,
         min_gmroi=min_gmroi,
         freeze_cell="C3",
     )
     _auto_width(ws_mch2, max_width=34)
 
-    # 5) MCH × Adj. SST 交叉
-    _prog(0.72, "建立「MCH × Adj. SST 交叉」工作表...")
+    # 8) MCH × Adj. SST 交叉
+    _prog(0.80, "建立「MCH × Adj. SST 交叉」工作表...")
     ws_cross = wb.create_sheet("MCH × Adj. SST 交叉")
     _write_styled_table(
         ws_cross,
@@ -1469,14 +1929,14 @@ def generate_excel_sku_assortment(
     )
     _auto_width(ws_cross, max_width=32)
 
-    # 6) SKU 保留建議明細
-    _prog(0.85, "建立「SKU 保留建議明細」工作表...")
+    # 9) SKU 保留建議明細
+    _prog(0.90, "建立「SKU 保留建議明細」工作表...")
     ws_sku = wb.create_sheet("SKU 保留建議明細")
     _write_styled_table(
         ws_sku,
         sku_df,
         start_row=1,
-        section_title="全公司 SKU 保留建議明細（每 SKU 一列；保留 MC 欄作細項參考）",
+        section_title="全線 SKU 保留建議明細（每 SKU 一列；保留 MC 欄作細項參考）",
         highlight_pl_row=True,
         highlight_gmroi=True,
         highlight_tier_col=True,

@@ -257,6 +257,10 @@ def test_excel_workbook_structure_and_pl_highlight():
 
     assert wb.sheetnames == [
         "說明",
+        "GMROI 說明與範例",
+        "Shop Nature 總覽",
+        "Shop Nature × MCH2",
+        "區域／Nature限定 SKU",
         "Adj. SST 分析",
         "Cate 理想數量 (Adj. MCH1)",
         "MCH 理想數量 (MCH2)",
@@ -297,3 +301,50 @@ def test_real_sample_file_end_to_end():
     assert row["全線估算 GMROI (含D001)"] == pytest.approx(1.06, abs=0.05)
     buf = generate_excel_sku_assortment(res)
     assert len(buf.getvalue()) > 5000
+
+
+def test_shop_nature_tables_misallocated_stock_and_mch_batch_invariance():
+    """驗證 Shop Nature 總覽、Nature × MCH2、區域限定錯配庫存，以及按 MCH 分批上傳與全表結果一致。"""
+    ref = datetime.date(2026, 11, 24)
+    rows = [
+        # Tourist-heavy SKU sitting on Non Tourist stock (misallocated stock = 10 * 50 = 500)
+        _make_row("T_ONLY", "T01", nature="Tourist", mch1="01 - SKIN CARE", mch2="0101 - FACE & NECK",
+                  unit_cost=50, shop_qty_cm=20, sold_m2=30, sold_m1=30, sold_cm=20, price=120),
+        _make_row("T_ONLY", "NT01", nature="Non Tourist", mch1="01 - SKIN CARE", mch2="0101 - FACE & NECK",
+                  unit_cost=50, shop_qty_cm=10, sold_m2=0, sold_m1=0, sold_cm=0, price=120),
+        # Balanced SKU across Tourist and Non Tourist
+        _make_row("BAL_1", "T01", nature="Tourist", mch1="01 - SKIN CARE", mch2="0101 - FACE & NECK",
+                  unit_cost=40, shop_qty_cm=15, sold_m2=20, sold_m1=20, sold_cm=15, price=100),
+        _make_row("BAL_1", "NT01", nature="Non Tourist", mch1="01 - SKIN CARE", mch2="0101 - FACE & NECK",
+                  unit_cost=40, shop_qty_cm=15, sold_m2=20, sold_m1=20, sold_cm=15, price=100),
+        # Another unrelated MCH2 (should NOT affect 0101 - FACE & NECK results)
+        _make_row("OTHER_MCH", "T01", nature="Tourist", mch1="02 - MAKE UP", mch2="0204 - LIP",
+                  unit_cost=30, shop_qty_cm=10, sold_m2=50, sold_m1=50, sold_cm=40, price=90),
+    ]
+    df_all = pd.DataFrame(rows)
+    df_mch1_only = df_all[df_all["MCH2"] == "0101 - FACE & NECK"].copy()
+
+    res_all, _ = transform_sku_assortment(df_all, data_date=ref)
+    res_batch, _ = transform_sku_assortment(df_mch1_only, data_date=ref)
+
+    # 1) 區域／Nature限定表必含 T_ONLY，且「其他 Nature 現有庫存成本 (CM)」精準為 500
+    reg = res_all["regional_sku_df"].set_index("SKU")
+    assert "T_ONLY" in reg.index
+    assert reg.loc["T_ONLY", "主力 Shop Nature"] == "Tourist"
+    assert reg.loc["T_ONLY", "其他 Nature 現有貨店數"] == 1
+    assert reg.loc["T_ONLY", "其他 Nature 現有庫存成本 (CM)"] == pytest.approx(500.0, abs=0.01)
+
+    # 2) Shop Nature 總覽順序必為 Tourist 在 Non Tourist 之前
+    nat_names = list(res_all["nature_summary_df"]["Shop Nature"])
+    assert nat_names.index("Tourist") < nat_names.index("Non Tourist")
+
+    # 3) 分批只上傳 0101 - FACE & NECK 時，該 MCH2 的理想區間與 Shop Nature × MCH2 數值與全表完全一致
+    mch_all = res_all["mch2_df"].set_index("MCH2").loc["0101 - FACE & NECK"]
+    mch_bat = res_batch["mch2_df"].set_index("MCH2").loc["0101 - FACE & NECK"]
+    assert int(mch_all["建議理想 SKU 下限"]) == int(mch_bat["建議理想 SKU 下限"])
+    assert int(mch_all["建議理想 SKU 上限"]) == int(mch_bat["建議理想 SKU 上限"])
+    nm_all = res_all["nature_mch2_df"]
+    nm_bat = res_batch["nature_mch2_df"]
+    nm_all_sub = nm_all[nm_all["MCH2"] == "0101 - FACE & NECK"].reset_index(drop=True)
+    assert list(nm_all_sub["該區建議理想 SKU 數"]) == list(nm_bat["該區建議理想 SKU 數"])
+

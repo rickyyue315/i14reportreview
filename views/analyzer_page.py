@@ -97,6 +97,7 @@ from transformer import (
     SKU_ASSORTMENT_MODE_NAME,
     _ASSORT_TIER_ORDER,
     transform_sku_assortment, generate_excel_sku_assortment,
+    render_gmroi_guide_streamlit,
 )
 import time
 import traceback
@@ -336,13 +337,13 @@ st.markdown("""
     <div class="step"><span class="n">4</span><b>執行並下載</b><small>儀表板預覽＋一鍵匯出</small></div>
 </div>
 """, unsafe_allow_html=True)
-mode_options = ["Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "公司級SKU理想數量分析", "NDRF 月份對比", "Safety Stock Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM) (轉貨模式)", "強制清貨（全 SKU） (轉貨模式)", "Stock Checking", "Safety Stock x NetStock Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
+mode_options = ["Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "Shop Nature SKU結構分析", "NDRF 月份對比", "Safety Stock Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM) (轉貨模式)", "強制清貨（全 SKU） (轉貨模式)", "Stock Checking", "Safety Stock x NetStock Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
 st.markdown("""
 <div class="mode-category-grid">
     <div class="mode-cat-chip"><b>🔄 調貨與補貨</b>Stock Checking · Safety Stock x NetStock Review · P90D 0 Sales Review(轉貨模式) · ND SKU with Stock Review(轉貨模式) · ND 清貨轉貨(同 OM) (轉貨模式) · 強制清貨（全 SKU） (轉貨模式)</div>
     <div class="mode-cat-chip"><b>🔒 安全庫存</b>Safety Stock Review · Safety Stock 月度變化分析</div>
     <div class="mode-cat-chip"><b>📦 庫存健康</b>Overstock · OOS · Stock Impact · 90 日零銷售 · P90D 0 Sales</div>
-    <div class="mode-cat-chip"><b>✂️ 商品與對比</b>Carry SKU · SKU 精簡 · 店舖精簡 · 公司級SKU理想數量 · NDRF 月份對比 · RAW 明細轉化（含／不含 Value）</div>
+    <div class="mode-cat-chip"><b>✂️ 商品與對比</b>Carry SKU · SKU 精簡 · 店舖精簡 · Shop Nature SKU結構 · NDRF 月份對比 · RAW 明細轉化（含／不含 Value）</div>
 </div>
 """, unsafe_allow_html=True)
 MODE_DESCRIPTIONS = {
@@ -352,7 +353,7 @@ MODE_DESCRIPTIONS = {
     "SKU 精簡 Review": "針對 RP Type＝ND 的品項評估退倉（Warehouse 建議退倉、Vendor 另有安排）；若要把 ND 貨轉去其他 RF 店舖，請改用 ND 轉貨模式。",
     "店舖精簡SKU模式": "為全線店舖匯出精簡回覆表，按每間店自身的件數與金額 Top 80%／70% 給出 SCT 參考建議；若只想針對單店或指定多店群組並對比同 Shop Nature，請用「店舖精簡SKU模式(指定店舖)」。",
     "店舖精簡SKU模式(指定店舖)": "只輸出指定單店（或合併多店群組）的精簡回覆表，同時比對「本店 Top N%」與「同 Shop Nature Top N%」，支援 16 情況表及 Must Carry 清單。",
-    "公司級SKU理想數量分析": "以全公司 SKU 層級反推估算毛利（Est. GP）與全線估算 GMROI（含 D001 倉庫，附純店舖口徑對照），先看 Adj. SST（Private Label 優先），再按 Cate（Adj. MCH1）與 MCH（MCH2）計算理想 SKU 數量區間與保留分級。",
+    "Shop Nature SKU結構分析": "內部管理層專用：拆解 Tourist／Mix／Non Tourist 三類店舖理想 SKU 寬度、找出單一 Nature 集中 SKU 與其他 Nature 錯配庫存，並附 Adj. SST（Private Label 優先）、Cate／MCH2 與三期平均庫存估算 GMROI（推薦按 Cate／MCH 上傳全線店舖約 10 萬行分批分析）。",
     "NDRF 月份對比": "對比兩個月份各店舖的 Carry、RF 與 ND With Stock SKU 數量變化（須含 Month 欄）；若要追蹤多月 Safety 與生意影響，請用「Safety Stock 月度變化分析」。",
     "Safety Stock Review": "全面檢視各店舖安全庫存是否過高或不足，支援五種情景預設與全線總量分配（日常調 Safety 首選）。",
     "Stock Impact Analysis": "深入分析三期缺貨對銷售造成的損失、區分倉庫斷貨與補貨問題，並找出配置失衡 SKU；只需快速看三期趨勢可用「(簡化)」版。",
@@ -4610,7 +4611,11 @@ if uploaded_file is not None:
         _assort_pl_relax = 0.5
         _assort_must_carry = set()
         if mode == _SKU_ASSORTMENT_MODE:
-            st.markdown("#### 🎯 公司級 SKU 理想數量與 GMROI 參數")
+            st.markdown("#### 🎯 Shop Nature SKU 結構與估算 GMROI 參數")
+            st.info(
+                "💡 **上傳建議**：支援一次上傳全線 80 萬行，亦**推薦按 Cate／MCH 分批上傳全線約 90 間店舖（約 10 萬行）**——"
+                "所有核心判定與 Shop Nature 分析都在各 MCH2 內獨立計算，分批結果與 80 萬行 100% 一致，速度更快且省記憶體。（本報表含反推成本與估算毛利，僅供內部管理層檢視，切勿直接轉發店舖）"
+            )
             _ac1, _ac2, _ac3 = st.columns(3)
             with _ac1:
                 _assort_data_date = st.date_input(
@@ -4656,7 +4661,7 @@ if uploaded_file is not None:
                 if not _knee_opts:
                     _knee_opts = [0.95]
                 _assort_knee_pct = st.selectbox(
-                    "📉 效率拐點（Top %）",
+                    "📉 效率分界線（Top %）",
                     options=_knee_opts,
                     index=len(_knee_opts) - 1,
                     format_func=lambda v: f"Top {int(round(v * 100))}%（最後 {int(round((1 - v) * 100))}% 為長尾）",
@@ -4708,6 +4713,18 @@ if uploaded_file is not None:
                     except Exception as _mc_err:
                         st.error(f"❌ 讀取 Must Carry 清單失敗：{_mc_err}")
                         _assort_must_carry = set()
+
+            with st.expander(
+                "📘 什麼是 GMROI？四大核心參數與 Shop Nature 設定影響說明（附圖解與虛擬產品範例）",
+                expanded=False,
+            ):
+                render_gmroi_guide_streamlit(
+                    st,
+                    core_pct=_assort_core_pct,
+                    knee_pct=_assort_knee_pct,
+                    min_monthly_qty_per_shop=_assort_min_qty,
+                    min_gmroi=_assort_min_gmroi,
+                )
 
         _ndclr_receiver_floor = 0
         _ndclr_merge_lines = False
@@ -7637,10 +7654,10 @@ if uploaded_file is not None:
             _ast = _bundle.get("stats") or {}
             excel_data = st.session_state.assort_excel_data
             _w_lbl = str(_ast.get("window_label") or "")
-            _dl_prefix = f"I14 公司級SKU理想數量分析_{_w_lbl}" if _w_lbl else "I14 公司級SKU理想數量分析"
+            _dl_prefix = f"I14 Shop Nature SKU結構分析_{_w_lbl}" if _w_lbl else "I14 Shop Nature SKU結構分析"
 
             st.markdown(
-                f'<div class="section-banner"><h3>🎯 公司級 SKU 理想數量與 GMROI 分析摘要（視窗 {_w_lbl}）</h3></div>',
+                f'<div class="section-banner"><h3>🏬 Shop Nature SKU 結構與估算 GMROI 分析摘要（視窗 {_w_lbl}）</h3></div>',
                 unsafe_allow_html=True,
             )
             _top_download_button(excel_data, _dl_prefix, "dl_top_assort")
@@ -7648,10 +7665,10 @@ if uploaded_file is not None:
             _cut_pct = _ast.get("cut_pct_hi")
             _cut_pct_txt = f"{_cut_pct * 100:.1f}%" if (_cut_pct is not None and not pd.isna(_cut_pct)) else "—"
             _a_cards_1 = [
-                ("現有活躍 SKU 數", f"{int(_ast.get('active_skus', 0)):,}", f"總計 {int(_ast.get('total_skus', 0)):,}（含停售 {int(_ast.get('discontinued_skus', 0)):,}；PL {int(_ast.get('pl_active_skus', 0)):,}）", "#3b82f6"),
+                ("現有活躍 SKU 數", f"{int(_ast.get('active_skus', 0)):,}", f"總計 {int(_ast.get('total_skus', 0)):,}（停售 {int(_ast.get('discontinued_skus', 0)):,}；PL {int(_ast.get('pl_active_skus', 0)):,}）", "#3b82f6"),
                 ("建議理想 SKU 區間", f"{int(_ast.get('ideal_lo', 0)):,} – {int(_ast.get('ideal_hi', 0)):,}", f"由各 MCH2 精確加總（含 +{int(round(float(_ast.get('new_sku_buffer_pct', 0.12)) * 100))}% 新品額度）", "#10b981"),
-                ("建議精簡 SKU（按上限）", f"{int(_ast.get('cut_by_hi', 0)):,}", f"佔活躍 SKU {_cut_pct_txt}（長尾精簡候選 {int(_ast.get('tail_skus', 0)):,} 個）", "#f59e0b"),
-                ("長尾現有庫存成本 (CM)", f"${float(_ast.get('tail_stock_cm', 0.0)):,.0f}", "「長尾精簡候選」佔壓的全線庫存成本（含 D001）", "#ef4444"),
+                ("區域／Nature限定 SKU", f"{int(_ast.get('regional_skus', 0)):,}", f"單一 Nature 佔銷 ≥80%｜其他 Nature 錯配庫存 ${float(_ast.get('regional_misalloc_stock_cm', 0.0)):,.0f}", "#8b5cf6"),
+                ("長尾現有庫存成本 (CM)", f"${float(_ast.get('tail_stock_cm', 0.0)):,.0f}", f"長尾精簡候選 {int(_ast.get('tail_skus', 0)):,} 個（建議精簡 {_cut_pct_txt}）", "#ef4444"),
             ]
             _acols_1 = st.columns(4)
             for _col, (_title, _val, _desc, _color) in zip(_acols_1, _a_cards_1):
@@ -7692,13 +7709,34 @@ if uploaded_file is not None:
                 f"各分組 GMROI 採「全組年化估算 GP 合計 ÷ 全組平均庫存成本合計」加權計算（本次使用 {int(_ast.get('stock_snapshots_used', 0))} 期庫存快照平均）。"
             )
 
-            _atab1, _atab2, _atab3, _atab4, _atab5 = st.tabs([
-                "🏷️ Adj. SST（Private Label 優先）",
-                "📂 Cate 理想數量 (Adj. MCH1)",
-                "📦 MCH 理想數量 (MCH2)",
-                "🔀 MCH × Adj. SST 交叉",
-                "📋 SKU 保留建議明細",
+            _atab_nat, _atab_nm, _atab_reg, _atab1, _atab2, _atab3, _atab4, _atab5, _atab_guide = st.tabs([
+                "🏬 Shop Nature 總覽",
+                "🔀 Nature × MCH2",
+                "📍 區域限定與錯配庫存",
+                "🏷️ Adj. SST（PL 優先）",
+                "📂 Cate (Adj. MCH1)",
+                "📦 MCH (MCH2)",
+                "🧩 MCH × Adj. SST",
+                "📋 SKU 保留明細",
+                "📘 GMROI 與參數說明",
             ])
+
+            with _atab_nat:
+                st.markdown("##### 各 Shop Nature（Tourist／Mix／Non Tourist）理想 SKU 寬度與店舖估算 GMROI")
+                st.dataframe(_bundle.get("nature_summary_df", pd.DataFrame()), width="stretch", hide_index=True)
+
+            with _atab_nm:
+                st.markdown("##### Shop Nature × MCH2 寬度對比")
+                _nm_df = _bundle.get("nature_mch2_df", pd.DataFrame())
+                st.dataframe(_nm_df.head(300), width="stretch", hide_index=True)
+                if len(_nm_df) > 300:
+                    st.caption(f"僅預覽前 300 列，完整 {len(_nm_df):,} 列見匯出 Excel。")
+
+            with _atab_reg:
+                st.markdown("##### 區域／Nature限定 SKU（單一 Nature 佔銷售 ≥ 80%，按其他 Nature 錯配庫存由高至低排序）")
+                _reg_df = _bundle.get("regional_sku_df", pd.DataFrame())
+                st.dataframe(_reg_df.head(300), width="stretch", hide_index=True)
+                st.caption(f"共 {len(_reg_df):,} 個單一 Nature 集中 SKU（其他 Nature 現有庫存成本合計 ${float(_ast.get('regional_misalloc_stock_cm', 0.0)):,.0f}）。")
 
             with _atab1:
                 st.markdown("##### ① Private Label vs 非 Private Label 總覽")
@@ -7712,7 +7750,7 @@ if uploaded_file is not None:
                 st.dataframe(_bundle.get("cate_df", pd.DataFrame()), width="stretch", hide_index=True)
 
             with _atab3:
-                st.markdown("##### 各 MCH（MCH2）理想 SKU 數量、Pareto 拐點與管理行動建議")
+                st.markdown("##### 各 MCH（MCH2）理想 SKU 數量、Pareto 分界與管理行動建議")
                 st.dataframe(_bundle.get("mch2_df", pd.DataFrame()), width="stretch", hide_index=True)
 
             with _atab4:
@@ -7751,10 +7789,19 @@ if uploaded_file is not None:
                 st.dataframe(_view_sku.head(300), width="stretch", hide_index=True)
                 st.caption(f"篩選後共 {len(_view_sku):,} 個 SKU（預覽前 300 筆；完整 {len(_sku_df):,} 個 SKU 見匯出 Excel）。")
 
+            with _atab_guide:
+                render_gmroi_guide_streamlit(
+                    st,
+                    core_pct=float(_ast.get("core_pct", 0.80)),
+                    knee_pct=float(_ast.get("knee_pct", 0.95)),
+                    min_monthly_qty_per_shop=float(_ast.get("min_monthly_qty_per_shop", 1.0)),
+                    min_gmroi=float(_ast.get("min_gmroi", 1.0)),
+                )
+
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
             _hk_assort = datetime.now(ZoneInfo("Asia/Hong_Kong")).strftime("%Y%m%d_%H%M")
             st.download_button(
-                label="📥 下載公司級 SKU 理想數量與 GMROI 分析報表 (.xlsx)",
+                label="📥 下載 Shop Nature SKU 結構與估算 GMROI 報表 (.xlsx)",
                 data=excel_data,
                 file_name=f"{_dl_prefix}_{_hk_assort}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
