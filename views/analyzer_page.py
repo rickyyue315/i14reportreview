@@ -116,9 +116,16 @@ from views.analyzer_helpers import (
 )
 
 def _ensure_widget_defaults(defaults: dict) -> None:
-    """為受情景按鈕控制的 widget 初始化 session_state 預設值，避免與 widget default value 衝突。"""
+    """為受情景按鈕控制的 widget 初始化並同步 session_state 預設值，避免與 widget default value 衝突。
+
+    Streamlit 條件式顯示的 widget（例如切換至「月銷倍率 (X/Y)」才首次出現的滑桿）
+    若 key 僅在前一次 rerun 透過 setdefault 寫入 session_state，首次掛載時
+    register_widget 的 value_changed 會為 False，導致前端只顯示 min_value（如 0）
+    而忽略 session_state 內的預設值。每次 rerun 重新寫回同名 key 可確保前端收到
+    set_value=True 並正確顯示預設／情景值，同時在切換分頁或模式時保留使用者設定。
+    """
     for _k, _v in defaults.items():
-        st.session_state.setdefault(_k, _v)
+        st.session_state[_k] = st.session_state[_k] if _k in st.session_state else _v
 
 
 def _process_rss_mb():
