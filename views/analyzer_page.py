@@ -345,9 +345,154 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 mode_options = ["Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "Shop Nature SKU結構分析", "NDRF 月份對比", "Safety Stock Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM) (轉貨模式)", "強制清貨（全 SKU） (轉貨模式)", "Stock Checking", "Safety Stock x NetStock Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
+
+_TRANSFER_MODE_THEME = {
+    "P90D 0 Sales Review(轉貨模式)": {
+        "short": "🟠 90 日零銷轉貨",
+        "accent": "#ea580c",
+        "border": "#f59e0b",
+        "bg_light": "linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)",
+        "bg_active": "linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)",
+        "text_dark": "#9a3412",
+        "shadow": "rgba(245, 158, 11, 0.36)",
+        "purpose": "清走「90 日完全無賣出」的積壓貨品",
+        "when": "想把滯銷舊貨全數調去全線賣得最好的店舖（不限營運區）",
+        "how": "您只需選出「轉出店舖」，系統會自動把該店 90 日零銷貨品（不包括新上架貨品）集中派給全線銷量最高的店舖。",
+    },
+    "ND SKU with Stock Review(轉貨模式)": {
+        "short": "🟢 ND 停補派貨轉貨",
+        "accent": "#059669",
+        "border": "#10b981",
+        "bg_light": "linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)",
+        "bg_active": "linear-gradient(135deg, #10b981 0%, #059669 100%)",
+        "text_dark": "#065f46",
+        "shadow": "rgba(16, 185, 129, 0.34)",
+        "purpose": "清走「已停補 (ND)」但仍有庫存的貨品",
+        "when": "某店舖已停補某款貨品，想把餘貨全數派給全線仍有正常補貨 (RF) 且有銷量的店舖（不限營運區）",
+        "how": "您只需選出「轉出店舖」，系統會把該店所有 ND 庫存（不論有否銷量）按銷量集中派給全線 RF 店舖。",
+    },
+    "ND 清貨轉貨(同 OM) (轉貨模式)": {
+        "short": "🟣 同區 (同 OM) 清 ND 補缺",
+        "accent": "#7c3aed",
+        "border": "#8b5cf6",
+        "bg_light": "linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)",
+        "bg_active": "linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)",
+        "text_dark": "#5b21b6",
+        "shadow": "rgba(139, 92, 246, 0.34)",
+        "purpose": "只在同一營運區 (同 OM) 內，用停補貨品 (ND) 補缺貨店",
+        "when": "不想跨區長途調貨，只想把「已停補 (ND)」的貨優先補給同一區 (同 OM) 內正在缺貨的店舖",
+        "how": "系統只會把選定店舖的 ND 貨品，配對給同一 OM 內有安全庫存缺口的店舖（緊急缺貨優先）。",
+    },
+    "強制清貨（全 SKU） (轉貨模式)": {
+        "short": "🔴 強制清貨（退倉／換季）",
+        "accent": "#e11d48",
+        "border": "#f43f5e",
+        "bg_light": "linear-gradient(135deg, #fff1f2 0%, #ffe4e6 100%)",
+        "bg_active": "linear-gradient(135deg, #f43f5e 0%, #e11d48 100%)",
+        "text_dark": "#9f1239",
+        "shadow": "rgba(244, 63, 94, 0.34)",
+        "purpose": "退倉、換季或轉陳列時，強制清空指定店舖庫存",
+        "when": "需要把某間店舖的貨品強制清走（停補貨品全清、常規補貨貨品只保留安全庫存，接收店不必缺貨）",
+        "how": "選出要清貨的店舖後，系統會盡量把貨清出至其他有容量的常規店舖（預設同 OM，可改跨 OM）。",
+    },
+}
+
+_transfer_pill_css_rules = []
+for _tm_name, _tm_cfg in _TRANSFER_MODE_THEME.items():
+    if _tm_name in mode_options:
+        _tm_idx = mode_options.index(_tm_name) + 1
+        _transfer_pill_css_rules.append(f"""
+.st-key-mode_selector div[data-testid="stRadio"] > div[role="radiogroup"] > label:nth-child({_tm_idx}) {{
+    background: {_tm_cfg['bg_light']} !important;
+    border: 1.8px solid {_tm_cfg['border']} !important;
+    color: {_tm_cfg['text_dark']} !important;
+    font-weight: 700 !important;
+    box-shadow: 0 2px 6px {_tm_cfg['shadow'].replace('0.36', '0.14').replace('0.34', '0.14')} !important;
+}}
+.st-key-mode_selector div[data-testid="stRadio"] > div[role="radiogroup"] > label:nth-child({_tm_idx}):hover {{
+    transform: translateY(-2px);
+    box-shadow: 0 4px 10px {_tm_cfg['shadow'].replace('0.36', '0.25').replace('0.34', '0.25')} !important;
+}}
+.st-key-mode_selector div[data-testid="stRadio"] > div[role="radiogroup"] > label:nth-child({_tm_idx}):has(input:checked) {{
+    background: {_tm_cfg['bg_active']} !important;
+    border-color: {_tm_cfg['accent']} !important;
+    color: #ffffff !important;
+    box-shadow: 0 4px 12px {_tm_cfg['shadow']} !important;
+}}
+.st-key-mode_selector div[data-testid="stRadio"] > div[role="radiogroup"] > label:nth-child({_tm_idx}):has(input:checked) p,
+.st-key-mode_selector div[data-testid="stRadio"] > div[role="radiogroup"] > label:nth-child({_tm_idx}):has(input:checked) span {{
+    color: #ffffff !important;
+}}
+""")
+
+st.markdown(f"""
+<style>
+{''.join(_transfer_pill_css_rules)}
+.transfer-pill-badge {{
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    margin: 2px 3px 2px 0;
+    vertical-align: middle;
+}}
+.transfer-compare-grid {{
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin: 0.4rem 0 0.9rem 0;
+}}
+@media (max-width: 992px) {{
+    .transfer-compare-grid {{ grid-template-columns: repeat(2, 1fr); }}
+}}
+.transfer-compare-card {{
+    border-radius: 10px;
+    padding: 0.55rem 0.75rem;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    border: 1.5px solid transparent;
+}}
+.transfer-compare-card b {{
+    display: block;
+    font-size: 0.82rem;
+    margin-bottom: 3px;
+}}
+.transfer-guide-box {{
+    border-radius: 12px;
+    padding: 0.85rem 1.05rem;
+    margin: 0.5rem 0 0.9rem 0;
+    border-left: 5px solid #0284c7;
+}}
+.transfer-guide-title {{
+    font-size: 0.96rem;
+    font-weight: 700;
+    margin-bottom: 0.35rem;
+}}
+.transfer-guide-row {{
+    font-size: 0.86rem;
+    line-height: 1.55;
+    margin: 0.18rem 0;
+}}
+.site-picker-box {{
+    border-radius: 12px;
+    padding: 0.75rem 1rem 0.35rem 1rem;
+    margin: 0.5rem 0 0.4rem 0;
+}}
+.site-picker-empty {{
+    background: linear-gradient(135deg, #fff7ed 0%, #fef2f2 100%);
+    border: 2px solid #f97316;
+}}
+.site-picker-ready {{
+    background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%);
+    border: 2px solid #10b981;
+}}
+</style>
+""", unsafe_allow_html=True)
+
 st.markdown("""
 <div class="mode-category-grid">
-    <div class="mode-cat-chip"><b>🔄 調貨與補貨</b>Stock Checking · Safety Stock x NetStock Review · P90D 0 Sales Review(轉貨模式) · ND SKU with Stock Review(轉貨模式) · ND 清貨轉貨(同 OM) (轉貨模式) · 強制清貨（全 SKU） (轉貨模式)</div>
+    <div class="mode-cat-chip"><b>🔄 調貨與補貨（4 款轉貨模式已用亮色標註）</b>Stock Checking · Safety Stock x NetStock Review · <span class="transfer-pill-badge" style="background:#fef3c7;color:#9a3412;border:1px solid #f59e0b;">🟠 P90D 0 Sales(轉貨)</span><span class="transfer-pill-badge" style="background:#d1fae5;color:#065f46;border:1px solid #10b981;">🟢 ND SKU(轉貨)</span><span class="transfer-pill-badge" style="background:#ede9fe;color:#5b21b6;border:1px solid #8b5cf6;">🟣 ND 清貨(同 OM)</span><span class="transfer-pill-badge" style="background:#ffe4e6;color:#9f1239;border:1px solid #f43f5e;">🔴 強制清貨(全 SKU)</span></div>
     <div class="mode-cat-chip"><b>🔒 安全庫存</b>Safety Stock Review · Safety Stock 月度變化分析</div>
     <div class="mode-cat-chip"><b>📦 庫存健康</b>Overstock · OOS · Stock Impact · 90 日零銷售 · P90D 0 Sales</div>
     <div class="mode-cat-chip"><b>✂️ 商品與對比</b>Carry SKU · SKU 精簡 · 店舖精簡 · Shop Nature SKU結構 · NDRF 月份對比 · RAW 明細轉化（含／不含 Value）</div>
@@ -368,21 +513,43 @@ MODE_DESCRIPTIONS = {
     "Past 90 Days 0 Sales": "匯出精簡 23 欄明細，嚴格篩選過去四期零銷售且 LM／CM 皆有貨的記錄；若要給店舖填寫 Top 10 回覆表，請用「P90D 0 Sales Review(Shop回覆)」。",
     "P90D 0 Sales Review(Shop回覆)": "統計 90 日真坐貨零銷售，自動抽出每店最高庫存 Top 10（附空白回覆欄）、Top 20 積壓 SKU 與 Block 數統計；查單店全部明細請用「(個別店舖)」。",
     "P90D 0 Sales Review(個別店舖)": "供個別店舖查閱自身全部 90 日真坐貨零銷售 SKU（含 MAKE UP 與 Non-MAKE UP，不設 Top 10 上限與回覆欄）。",
-    "P90D 0 Sales Review(轉貨模式)": "派貨型轉貨：勾選轉出店舖，把 90 日真坐貨零銷售（非 90 天內新品）全數按銷量比例派給全線有銷量非 ND 店舖（不分 OM）。",
-    "ND SKU with Stock Review(轉貨模式)": "派貨型轉貨：勾選轉出店舖，把 ND 有庫存貨品（不看銷量）全數按銷量比例派給全線有銷量 RF 店舖（不分 OM）；若只補同 OM 缺口請用「ND 清貨轉貨(同 OM)」。",
-    "強制清貨（全 SKU） (轉貨模式)": "退倉／換季強制清空：ND 全清、RF 出 Safety 以上，接收店不必有缺口（只受容量上限約束，預設同 OM 可切跨 OM）；常規清 ND 補缺請用「ND 清貨轉貨(同 OM)」。",
-    "ND 清貨轉貨(同 OM) (轉貨模式)": "需求型轉貨：清走指定店舖 ND 庫存（預設只清無銷量，可切全部 ND），只補「同一個 OM」內有 Safety 缺口的 RF 店，避免跨區調貨。",
+    "P90D 0 Sales Review(轉貨模式)": "派貨型轉貨：選出轉出店舖後，把 90 日零銷積壓貨品（非新上架貨品）集中派給全線銷量最高且有正常補貨的店舖（不限營運區）。",
+    "ND SKU with Stock Review(轉貨模式)": "派貨型轉貨：選出轉出店舖後，把已停補 (ND) 但仍有庫存的貨品集中派給全線有銷量的常規補貨 (RF) 店舖（不限營運區）；若只想補同一營運區缺口，請改用「ND 清貨轉貨(同 OM)」。",
+    "強制清貨（全 SKU） (轉貨模式)": "退倉／換季強制清空：停補貨品 (ND) 全清、常規貨品 (RF) 只留安全庫存，接收店不必有缺口（預設同 OM，可切換為跨 OM）。",
+    "ND 清貨轉貨(同 OM) (轉貨模式)": "補缺型轉貨：清走指定店舖的已停補 (ND) 庫存（預設只清零銷量，可切換全部 ND），只補「同一營運區 (同 OM)」內有安全庫存缺口的常規店舖，避免跨區調貨。",
     "Stock Checking": "自動偵測遊客區（Tourist）缺貨且 D001 偏低的 SKU，由 Non Tourist → Mix 單向調撥補足；若要同時審查 Safety 或比較同 OM／不限 OM，請用「Safety Stock x NetStock Review」。",
     "Safety Stock x NetStock Review": "以調貨事件同時審查 Safety Stock 設定，並並列「不限 OM」與「同 OM」兩套調貨明細（支援雙向調貨、ND 優先、銷量再平衡與退 D001）。",
     "Safety Stock 月度變化分析": "追蹤多個月 Safety Stock 原始值與 RF↔ND 轉變對月化生意的影響（須含 MONTH／YEAR 欄，不計算新建議值）。",
     "RAW 明細轉化": "純清理來源檔（剔除合計與 Marketing）並由 Item_Shop 解析出 SKU Desc 與 Shop Name，保留全部欄位（含 Value 金額欄）。",
     "RAW 明細轉化 (不含 Value)": "與「RAW 明細轉化」相同，但自動刪除所有欄名含 Value 的金額欄（Valuation Class 保留），方便轉發前線。",
 }
-current_mode = st.radio("🎯 選擇分析模式", mode_options, horizontal=True, index=0, key="mode_selector")
-st.markdown(
-    f'<div class="mode-desc-banner"><span class="mode-tag">{current_mode}</span><b>模式用途：</b>{MODE_DESCRIPTIONS.get(current_mode, "")}<span class="mode-guide-hint">（詳細規則與選型對照見左側「📖 使用說明」）</span></div>',
-    unsafe_allow_html=True,
-)
+current_mode = st.radio("🎯 選擇分析模式（4 款亮色標註為轉貨／清貨專用模式）", mode_options, horizontal=True, index=0, key="mode_selector")
+_active_tm = _TRANSFER_MODE_THEME.get(current_mode)
+if _active_tm:
+    st.markdown(
+        f'<div class="mode-desc-banner" style="background:{_active_tm["bg_light"]};border-color:{_active_tm["border"]};border-left:5px solid {_active_tm["accent"]};">'
+        f'<span class="mode-tag" style="background:{_active_tm["accent"]};">{_active_tm["short"]}</span>'
+        f'<b>模式用途：</b>{MODE_DESCRIPTIONS.get(current_mode, "")}'
+        f'<span class="mode-guide-hint">（詳細規則見左側「📖 使用說明」）</span></div>',
+        unsafe_allow_html=True,
+    )
+    _cmp_cards = []
+    for _cm_name, _cm_cfg in _TRANSFER_MODE_THEME.items():
+        _is_cur = (_cm_name == current_mode)
+        _border_style = f"2px solid {_cm_cfg['accent']}" if _is_cur else f"1px solid {_cm_cfg['border']}"
+        _bg_style = _cm_cfg["bg_light"] if _is_cur else "#ffffff"
+        _cur_tag = "（目前選擇）" if _is_cur else ""
+        _cmp_cards.append(
+            f'<div class="transfer-compare-card" style="background:{_bg_style};border:{_border_style};">'
+            f'<b style="color:{_cm_cfg["text_dark"]};">{_cm_cfg["short"]}{_cur_tag}</b>'
+            f'<span style="color:#334155;">{_cm_cfg["purpose"]}</span></div>'
+        )
+    st.markdown(f'<div class="transfer-compare-grid">{"".join(_cmp_cards)}</div>', unsafe_allow_html=True)
+else:
+    st.markdown(
+        f'<div class="mode-desc-banner"><span class="mode-tag">{current_mode}</span><b>模式用途：</b>{MODE_DESCRIPTIONS.get(current_mode, "")}<span class="mode-guide-hint">（詳細規則與選型對照見左側「📖 使用說明」）</span></div>',
+        unsafe_allow_html=True,
+    )
 
 # 3a. 分類維度選項（Safety Stock x NetStock Review／Stock Checking／Safety Stock Review 共用）
 _DIMENSION_OPTIONS = {
@@ -451,6 +618,126 @@ _SHOP_SIMPLIFY_SITE_SINGLE = "單一店舖"
 _SHOP_SIMPLIFY_SITE_GROUP = "多店舖群組（視為同一區域）"
 
 
+def _render_transfer_mode_guide(mode_key: str) -> None:
+    """在轉貨模式參數區頂部顯示淺白、亮色的模式指引卡，協助無 IT 經驗的 Buyer 快速上手。"""
+    _tm = _TRANSFER_MODE_THEME.get(mode_key)
+    if not _tm:
+        return
+    st.markdown(
+        f'<div class="transfer-guide-box" style="background:{_tm["bg_light"]};border:1.5px solid {_tm["border"]};border-left:6px solid {_tm["accent"]};">'
+        f'<div class="transfer-guide-title" style="color:{_tm["text_dark"]};">{_tm["short"]} — 操作指引</div>'
+        f'<div class="transfer-guide-row"><b>📌 適合情況：</b>{_tm["when"]}</div>'
+        f'<div class="transfer-guide-row"><b>⚙️ 運作方式：</b>{_tm["how"]}</div>'
+        f'<div class="transfer-guide-row"><b>👉 下一步：</b>請依序完成下方步驟（<b>務必先選擇「轉出店舖」</b>），再按底部的藍色「執行報表轉換與分析」按鈕。</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_site_picker_callout(
+    _cand,
+    *,
+    prefix: str,
+    step_title: str,
+    plain_desc: str,
+    tech_detail: str,
+    select_label: str,
+    help_text: str,
+    expander_label: str,
+):
+    """4 款轉貨模式共用的顯眼選店元件：含狀態提示、全選／清空捷徑、簡潔說明與技術規則摺疊。"""
+    st.markdown(f"#### {step_title}")
+    _label_to_site = {}
+    for _site, _name in zip(_cand["Site Code"], _cand["Shop Name"]):
+        _label_to_site[f"{_site}｜{_name}" if _name else str(_site)] = _site
+    _all_labels = list(_label_to_site.keys())
+
+    _prev = st.session_state.get(f"{prefix}sites", [])
+    _valid = [x for x in _prev if x in _label_to_site]
+    if _valid != _prev:
+        st.session_state[f"{prefix}sites"] = _valid
+
+    _is_empty = (len(_valid) == 0)
+    _box_cls = "site-picker-empty" if _is_empty else "site-picker-ready"
+    _border_col = "#f97316" if _is_empty else "#10b981"
+    _bg_col = "#fffaf0" if _is_empty else "#f0fdf4"
+
+    # 為此 multiselect 加上動態外框色，未選時以醒目橙紅框提醒，已選時轉為綠色
+    st.markdown(
+        f"""<style>
+        .st-key-{prefix}sites div[data-baseweb="select"] > div {{
+            border: 2px solid {_border_col} !important;
+            background-color: {_bg_col} !important;
+            border-radius: 10px !important;
+        }}
+        </style>""",
+        unsafe_allow_html=True,
+    )
+
+    _qty_col = next((c for c in ("可轉出庫存 (件)", "可轉出 (件)") if c in _cand.columns), None)
+    if _is_empty:
+        st.markdown(
+            f'<div class="site-picker-box {_box_cls}">'
+            f'<b style="color:#c2410c;font-size:0.95rem;">⚠️ 【必填步驟】請先在下方選擇至少 1 間「轉出店舖」</b><br>'
+            f'<span style="color:#431407;font-size:0.84rem;">{plain_desc}（未選擇前，下方的「執行報表轉換與分析」按鈕會暫時鎖定。）</span>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        _sel_sites = {_label_to_site[x] for x in _valid}
+        _qty_msg = ""
+        if _qty_col:
+            _est_qty = int(_cand.loc[_cand["Site Code"].isin(_sel_sites), _qty_col].sum())
+            _qty_msg = f"，預計可轉出約 <b>{_est_qty:,}</b> 件"
+        st.markdown(
+            f'<div class="site-picker-box {_box_cls}">'
+            f'<b style="color:#065f46;font-size:0.95rem;">✅ 已選擇 {len(_valid):,} 間轉出店舖{_qty_msg}</b><br>'
+            f'<span style="color:#064e3b;font-size:0.84rem;">{plain_desc}</span>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+    def _select_all_cb(_k=f"{prefix}sites", _opts=_all_labels):
+        st.session_state[_k] = list(_opts)
+
+    def _clear_all_cb(_k=f"{prefix}sites"):
+        st.session_state[_k] = []
+
+    _btn_c1, _btn_c2, _btn_c3 = st.columns([1.4, 1.0, 2.6])
+    with _btn_c1:
+        st.button(
+            f"☑️ 全選全部候選店舖（{len(_all_labels):,} 間）",
+            key=f"{prefix}btn_select_all",
+            on_click=_select_all_cb,
+            disabled=(len(_valid) == len(_all_labels)),
+            use_container_width=True,
+        )
+    with _btn_c2:
+        st.button(
+            "🗑️ 清空已選",
+            key=f"{prefix}btn_clear_all",
+            on_click=_clear_all_cb,
+            disabled=_is_empty,
+            use_container_width=True,
+        )
+    with _btn_c3:
+        st.caption("💡 提示：可直接在下方輸入店舖編號或名稱搜尋，或按左側「全選」。")
+
+    _picked = st.multiselect(
+        select_label,
+        options=_all_labels,
+        key=f"{prefix}sites",
+        placeholder="👆 請點此選擇要轉出貨品的店舖（可輸入店號或店名搜尋）",
+        help=help_text,
+    )
+
+    with st.expander(f"{expander_label}（共 {len(_cand):,} 間，可點此查看各店可轉出件數）", expanded=False):
+        st.dataframe(_cand, width='stretch', hide_index=True)
+    with st.expander("📖 查看詳細篩選與配對規則（供核對用）", expanded=False):
+        st.caption(tech_detail)
+    return [_label_to_site[x] for x in _picked]
+
+
 def _transfer_site_selector(df_input, shop_natures, *, prefix, nd_mode):
     """轉貨模式步驟一：列出候選轉出店舖（P90D：0 Sales 且有庫存／ND：RP Type＝ND 且有庫存），
     由使用者勾選指定轉出店舖；回傳已選 Site Code。"""
@@ -462,46 +749,40 @@ def _transfer_site_selector(df_input, shop_natures, *, prefix, nd_mode):
         st.session_state[f"{prefix}candidates_key"] = _natures_key
     _cand = st.session_state[f"{prefix}candidates"]
     if nd_mode:
-        st.markdown("#### 🚚 步驟一：指定轉出店舖（RP Type＝ND 且有庫存）")
-        _empty_msg = "⚠️ 讀取後沒有符合「RP Type＝ND 且有庫存（Shop Stock Qty (CM) > 0）」的店舖，無法轉貨。"
-        _help = "未選取轉出店舖前不能執行。候選店舖的 ND SKU 數（含仍錄得銷售的 SKU 數）與可轉出庫存可於下方一覽查看。"
-    else:
-        st.markdown("#### 🚚 步驟一：指定轉出店舖（0 Sales 且有庫存）")
-        _empty_msg = "⚠️ 讀取後沒有符合「0 Sales（Sold Qty (P90D) ≤ 0）且有庫存（Shop Stock Qty (CM) > 0）」的店舖，無法轉貨。"
-        _help = "未選取轉出店舖前不能執行。候選店舖的 0 Sales SKU 數與可轉出庫存可於下方一覽查看。"
-    if _cand is None or _cand.empty:
-        st.warning(_empty_msg)
-        return []
-    if nd_mode:
-        _caption = (
-            f"共 {len(_cand):,} 間店舖有 RP Type＝ND 且有庫存的列。已選店舖只計入其 ND 且有庫存的列（不看銷售記錄），"
-            "轉出數量為全數，不分 OM 群組；「有銷售 ND SKU 數」大於 0 表示該店仍錄得銷售的 ND 列會照轉（轉貨單附轉出店銷量供核對）；"
+        _step_title = "🚚 步驟一：選擇「要轉出停補貨品 (ND)」的店舖（必填）"
+        _empty_msg = "⚠️ 讀取後沒有符合「RP Type＝ND 且有庫存」的店舖，無法轉貨。"
+        _help = "未選取轉出店舖前不能執行。候選店舖的 ND SKU 數與可轉出庫存可於下方一覽查看。"
+        _plain = f"共有 {len(_cand):,} 間店舖有已停補 (ND) 的庫存。選出店舖後，系統會自動把這些餘貨派給全線有銷量的常規 (RF) 店舖。" if _cand is not None else ""
+        _tech = (
+            "已選店舖只計入其 RP Type＝ND 且有庫存的列（不看銷售記錄），轉出數量為全數，不分 OM 群組；"
+            "「有銷售 ND SKU 數」大於 0 表示該店仍錄得銷售的 ND 列會照轉（轉貨單附轉出店銷量供核對）；"
             "接收店由系統自動判定（同 SKU、非轉出店舖、RP Type＝RF 且有銷售記錄）。"
         )
     else:
-        _caption = (
-            f"共 {len(_cand):,} 間店舖有 0 Sales 且有庫存的列。已選店舖只計入其 0 Sales 且有庫存的列，轉出數量為全數，不分 OM 群組；"
+        _step_title = "🚚 步驟一：選擇「要轉出 90 日零銷貨品」的店舖（必填）"
+        _empty_msg = "⚠️ 讀取後沒有符合「90 日零銷且有庫存」的店舖，無法轉貨。"
+        _help = "未選取轉出店舖前不能執行。候選店舖的 0 Sales SKU 數與可轉出庫存可於下方一覽查看。"
+        _plain = f"共有 {len(_cand):,} 間店舖有 90 日完全無賣出的積壓貨品。選出店舖後，系統會自動把貨品派給全線賣得最好的其他店舖。" if _cand is not None else ""
+        _tech = (
+            "已選店舖只計入其 Sold Qty (P90D) ≤ 0 且有庫存的列，轉出數量為全數，不分 OM 群組；"
             "Shop Stock Qty (LM)／(LLM) 欄存在時另須大於 0（90 日有貨準則：M-2／M-1 無貨＝期間剛調入／派貨，不算真坐貨）、"
             "Launch Date 欄存在時排除 90 天內新品；接收店由系統自動判定（同 SKU、非轉出店舖、有銷售記錄；"
             "RP Type 欄存在時排除 ND 店）。"
         )
-    _label_to_site = {}
-    for _site, _name in zip(_cand["Site Code"], _cand["Shop Name"]):
-        _label_to_site[f"{_site}｜{_name}" if _name else str(_site)] = _site
-    _prev = st.session_state.get(f"{prefix}sites", [])
-    _valid = [x for x in _prev if x in _label_to_site]
-    if _valid != _prev:
-        st.session_state[f"{prefix}sites"] = _valid
-    st.caption(_caption)
-    _picked = st.multiselect(
-        "🏪 選擇轉出店舖（Site Code｜Shop Name，可輸入篩選）",
-        options=list(_label_to_site),
-        key=f"{prefix}sites",
-        help=_help,
+    if _cand is None or _cand.empty:
+        st.markdown(f"#### {_step_title}")
+        st.warning(_empty_msg)
+        return []
+    return _render_site_picker_callout(
+        _cand,
+        prefix=prefix,
+        step_title=_step_title,
+        plain_desc=_plain,
+        tech_detail=_tech,
+        select_label="🏪 選擇轉出店舖（Site Code｜Shop Name，可輸入篩選）",
+        help_text=_help,
+        expander_label="📋 候選轉出店舖一覽",
     )
-    with st.expander(f"📋 候選轉出店舖一覽（共 {len(_cand):,} 間）", expanded=False):
-        st.dataframe(_cand, width='stretch', hide_index=True)
-    return [_label_to_site[x] for x in _picked]
 
 
 def _nd_clear_site_selector(df_input, shop_natures, scope, *, prefix,
@@ -524,38 +805,36 @@ def _nd_clear_site_selector(df_input, shop_natures, scope, *, prefix,
         st.session_state[f"{prefix}mch_breakdown"] = _transfer_mch_breakdown(df_input, shop_natures, nd_mode=True)
         st.session_state[f"{prefix}candidates_key"] = _key
     _cand = st.session_state[f"{prefix}candidates"]
-    st.markdown("#### 🏪 步驟二：指定轉出店舖（RP Type＝ND 且有庫存）")
+    _step_title = "🏪 步驟二：選擇「要清出停補貨品 (ND)」的店舖（必填）"
     if _cand is None or _cand.empty:
+        st.markdown(f"#### {_step_title}")
         if scope == "zero":
             st.warning(
-                "⚠️ 讀取後沒有符合「RP Type＝ND、Sold Qty (P90D) ≤ 0 且有庫存（Shop Stock Qty (CM) > 0）」的店舖，"
-                "無法轉貨；如要連有銷量的 ND 一併清走，請把清貨範圍改為「全部 ND」。"
+                "⚠️ 讀取後沒有符合「停補 (ND)、90 日零銷且有庫存」的店舖，無法轉貨；"
+                "如要連有銷量的 ND 貨品一併清走，請把上方清貨範圍改為「全部 ND」。"
             )
         else:
-            st.warning("⚠️ 讀取後沒有符合「RP Type＝ND 且有庫存（Shop Stock Qty (CM) > 0）」的店舖，無法轉貨。")
+            st.warning("⚠️ 讀取後沒有符合「停補 (ND) 且有庫存」的店舖，無法轉貨。")
         return []
-    st.caption(
-        f"共 {len(_cand):,} 間店舖有可轉出的列。已選店舖只計入其 ND 且有庫存的列，轉出數量為全數；"
+    _plain = (
+        f"共有 {len(_cand):,} 間店舖有可轉出的貨品。選出店舖後，系統只會把貨品配對給「同一營運區 (同 OM)」內正在缺貨的常規店舖。"
+    )
+    _tech = (
+        "已選店舖只計入其 ND 且有庫存的列，轉出數量為全數；"
         "只配同一個 OM 的 RF 缺貨店，接收量按該店 Safety Stock 缺口決定（緊急缺貨優先、潛在缺貨其次）。"
-        + ("「RF 過剩 SKU 數」大於 0 的店舖為 RF 來源（按 B 規則只出超過 Safety 的上限部分）。" if include_rf else "")
+        + ("「RF 過剩 SKU 數」大於 0 的店舖為 RF 來源（按過剩規則只出超過 Safety 的上限部分）。" if include_rf else "")
         + "「無銷量 ND SKU 數」與「有銷量 ND SKU 數」可核對清貨範圍。"
     )
-    _label_to_site = {}
-    for _site, _name in zip(_cand["Site Code"], _cand["Shop Name"]):
-        _label_to_site[f"{_site}｜{_name}" if _name else str(_site)] = _site
-    _prev = st.session_state.get(f"{prefix}sites", [])
-    _valid = [x for x in _prev if x in _label_to_site]
-    if _valid != _prev:
-        st.session_state[f"{prefix}sites"] = _valid
-    _picked = st.multiselect(
-        "🏪 選擇轉出店舖（Site Code｜Shop Name，可輸入篩選）",
-        options=list(_label_to_site),
-        key=f"{prefix}sites",
-        help="未選取轉出店舖前不能執行。候選店舖的 ND SKU 數（含無銷量與有銷量）與可轉出庫存可於下方一覽查看。",
+    return _render_site_picker_callout(
+        _cand,
+        prefix=prefix,
+        step_title=_step_title,
+        plain_desc=_plain,
+        tech_detail=_tech,
+        select_label="🏪 選擇轉出店舖（Site Code｜Shop Name，可輸入篩選）",
+        help_text="未選取轉出店舖前不能執行。候選店舖的 ND SKU 數（含無銷量與有銷量）與可轉出庫存可於下方一覽查看。",
+        expander_label="📋 候選轉出店舖一覽",
     )
-    with st.expander(f"📋 候選轉出店舖一覽（共 {len(_cand):,} 間）", expanded=False):
-        st.dataframe(_cand, width='stretch', hide_index=True)
-    return [_label_to_site[x] for x in _picked]
 
 
 def _force_clear_site_selector(df_input, shop_natures, *, prefix):
@@ -568,43 +847,40 @@ def _force_clear_site_selector(df_input, shop_natures, *, prefix):
         st.session_state[f"{prefix}mch_breakdown"] = _transfer_mch_breakdown(df_input, shop_natures, nd_mode=True)
         st.session_state[f"{prefix}candidates_key"] = _key
     _cand = st.session_state[f"{prefix}candidates"]
-    st.markdown("#### 🏪 步驟二：指定清貨店舖（有庫存即可，不限 RP Type）")
+    _step_title = "🏪 步驟二：選擇「要強制清貨」的店舖（必填，不限 RP Type）"
     if _cand is None or _cand.empty:
+        st.markdown(f"#### {_step_title}")
         st.warning(
             "⚠️ 讀取後沒有任何有庫存的店舖，無法清貨；請確認 Shop Stock Qty (CM) 是否有值，"
             "或側邊欄的 Shop Nature 篩選是否過窄。"
         )
         return []
-    st.caption(
-        f"共 {len(_cand):,} 間店舖有可清貨的貨。已選店舖的 ND 列全數清出（不看銷量），"
-        "RF 列只出「Shop Stock Qty (CM) − Safety Stock」以上部分；"
+    _plain = (
+        f"共有 {len(_cand):,} 間店舖有可清貨的庫存。選出店舖後，停補貨品 (ND) 會全數清出，常規貨品 (RF) 只保留安全庫存。"
+    )
+    _tech = (
+        "已選店舖的 ND 列全數清出（不看銷量），RF 列只出「Shop Stock Qty (CM) − Safety Stock」以上部分；"
         "接收店不必有缺口，只受上限 max(Safety Stock × 2, 3) 件限制。"
     )
-    _label_to_site = {}
-    for _site, _name in zip(_cand["Site Code"], _cand["Shop Name"]):
-        _label_to_site[f"{_site}｜{_name}" if _name else str(_site)] = _site
-    _prev = st.session_state.get(f"{prefix}sites", [])
-    _valid = [x for x in _prev if x in _label_to_site]
-    if _valid != _prev:
-        st.session_state[f"{prefix}sites"] = _valid
-    _picked = st.multiselect(
-        "🏪 選擇清貨店舖（Site Code｜Shop Name，可輸入篩選）",
-        options=list(_label_to_site),
-        key=f"{prefix}sites",
-        help="未選取店舖前不能執行。候選清單的 RP Type 顯示該店是 ND、RF 或混合；"
-             "「可轉出 (件)」為該店可清出的件數合計（RF 已扣 Safety）。",
+    return _render_site_picker_callout(
+        _cand,
+        prefix=prefix,
+        step_title=_step_title,
+        plain_desc=_plain,
+        tech_detail=_tech,
+        select_label="🏪 選擇清貨店舖（Site Code｜Shop Name，可輸入篩選）",
+        help_text="未選取店舖前不能執行。候選清單的 RP Type 顯示該店是 ND、RF 或混合；"
+                  "「可轉出 (件)」為該店可清出的件數合計（RF 已扣 Safety）。",
+        expander_label="📋 候選清貨店舖一覽",
     )
-    with st.expander(f"📋 候選清貨店舖一覽（共 {len(_cand):,} 間）", expanded=False):
-        st.dataframe(_cand, width='stretch', hide_index=True)
-    return [_label_to_site[x] for x in _picked]
 
 
-def _transfer_mch_filter(df_input, shop_natures, *, prefix):
-    """轉貨模式步驟二：執行前的 MCH1 篩選（預設全部包含）；回傳 mch1_filter。"""
+def _transfer_mch_filter(df_input, shop_natures, *, prefix, step_label="步驟二"):
+    """轉貨模式執行前的 MCH1 篩選（預設全部包含）；回傳 mch1_filter。"""
     _blank = "__BLANK__"
     _blank_label = "（空白）"
     if "Adj. MCH1" not in df_input.columns:
-        st.caption("ℹ️ 來源檔沒有「Adj. MCH1」欄位，MCH 篩選與 MCH1 分類彙總自動略過。")
+        st.caption("ℹ️ 來源檔沒有「Adj. MCH1」欄位，品類篩選自動略過。")
         return None
     _natures_key = tuple(shop_natures) if shop_natures is not None else None
     if st.session_state[f"{prefix}mch_options"] is None or st.session_state[f"{prefix}mch_key"] != _natures_key:
@@ -612,9 +888,10 @@ def _transfer_mch_filter(df_input, shop_natures, *, prefix):
         st.session_state[f"{prefix}mch_key"] = _natures_key
     _mch1_opts = st.session_state[f"{prefix}mch_options"] or []
     if not _mch1_opts:
-        st.caption("ℹ️ 沒有可用的 MCH 分類，MCH 篩選與 MCH1 分類彙總自動略過。")
+        st.caption("ℹ️ 沒有可用的 MCH 分類，品類篩選自動略過。")
         return None
-    st.markdown("#### 🏷️ 步驟二：MCH 篩選（執行前，預設全部包含）")
+    st.markdown(f"#### 🏷️ {step_label}：篩選商品分類（預設全部包含，一般無須更改）")
+    st.caption("預設已包含所有商品分類；如只想轉出個別大類，可把不需要的分類按「×」移除。")
 
     def _label(v):
         return _blank_label if v == _blank else str(v)
@@ -4736,6 +5013,7 @@ if uploaded_file is not None:
         _ndclr_receiver_floor = 0
         _ndclr_merge_lines = False
         if mode == _OP90DT_MODE:
+            _render_transfer_mode_guide(_OP90DT_MODE)
             _op90dt_sites = _transfer_site_selector(
                 df_input,
                 selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
@@ -4746,8 +5024,9 @@ if uploaded_file is not None:
                 df_input,
                 selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
                 prefix="op90dt_",
+                step_label="步驟二",
             )
-            st.markdown("#### 🎯 步驟三：接收店舖集中模式（減少出貨分箱）")
+            st.markdown("#### 🎯 步驟三：接收店舖集中設定（減少分箱出貨）")
             _op90dt_receiver_options = {
                 "按件數自動集中（建議）": "auto",
                 "不限（原有：全數按比例）": None,
@@ -4755,49 +5034,42 @@ if uploaded_file is not None:
                 "集中 3–4 間": 4,
             }
             _op90dt_receiver_choice = st.radio(
-                "🎯 每個 SKU 的接收店舖數量",
+                "🎯 每款貨品最多派給幾間接收店？",
                 options=list(_op90dt_receiver_options),
                 index=0,
                 horizontal=True,
                 key="op90dt_receiver_limit_mode",
-                help="「按件數自動集中」：同 SKU 轉出 3 件或以下集中 1 間、4–6 件 2 間、7–9 件 3 間；"
-                     "10–30 件最多 5 間，之後每 30 件加 1 間（31–60 件 6 間、61–90 件 7 間）。"
-                     "每間以 2–3 件為目標；MCH2＝0302 - MINIATURE 迷你裝每間 4 件，故 4 件或以下集中 1 間。"
-                     "只取 Sold Qty (P90D) 最高的店舖（同銷量以 Site Code 排序），每間先保底 2 件、餘量按銷售比例分配，"
-                     "減少每店只收到 1 件、出貨要分多箱的情況。"
-                     "「集中 1–2 間／3–4 間」為固定上限；「不限」沿用原有分配：全數有銷售記錄的店舖按銷售比例分配。",
+                help="「按件數自動集中」（建議）：按轉出件數自動決定派給幾間銷量最高的店舖，減少每店只收 1 件而要分太多箱出貨的情況。\n"
+                     "（細則：3 件或以下 1 間、4–6 件 2 間、7–9 件 3 間、10–30 件最多 5 間，之後每 30 件加 1 間；0302 - MINIATURE 每間目標 4 件。）\n"
+                     "「集中 1–2 間／3–4 間」：固定上限；「不限」：全數有銷售記錄的店舖按銷量比例分配。",
             )
             _op90dt_receiver_limit = _op90dt_receiver_options[_op90dt_receiver_choice]
             if _op90dt_receiver_limit == "auto":
-                st.caption(
-                    "目前設定 → 按件數自動集中：3 件或以下 1 間、4–6 件 2 間；10–30 件最多 5 間、之後每 30 件加 1 間；"
-                    "0302 - MINIATURE 每間 4 件。只取銷量最高的店舖，每間先保底 2 件、餘量按銷售比例分配，"
-                    "力求出貨集中、減少分箱。"
-                )
+                st.caption("目前設定 → 系統會自動把貨品集中派給銷量最高的少數店舖，減少分箱（建議保持預設）。")
             elif _op90dt_receiver_limit is None:
-                st.caption("目前設定 → 不限：全數有銷售記錄的接收店舖按銷售比例分配（轉出總量仍力求全數接收）。")
+                st.caption("目前設定 → 不限接收店數目，全數有銷售記錄的店舖按銷量比例分配。")
             else:
                 st.caption(f"目前設定 → {receiver_limit_label(_op90dt_receiver_limit)}。")
 
-            st.markdown("#### 🎯 步驟四：接收量上限（可選，預設不限）")
+            st.markdown("#### 📦 步驟四：接收店封頂設定（可選，預設不設上限）")
             _op90dt_receiver_cap = st.checkbox(
-                "📦 接收店按「補到 14 日」需求封頂",
+                "📦 限制每間接收店最多只收「補到 14 日銷量」的貨量",
                 key="op90dt_receiver_cap",
-                help="開啟後每間接收店最多接收其 14 日需求（Sold Qty (P90D) ÷ 90 × 14 無條件進位 − 調前庫存，最低 0）；"
-                     "按銷售比例分配後超出上限的餘量，會在尚有需求的接收店之間重新分配，仍未派完者列未分配（保留原店）。"
-                     "關閉時按銷售比例全數分配，不設上限。",
+                help="勾選後，每間接收店最多只會收到足夠其未來 14 日銷售的貨量（以免收太多貨積壓）；超出部分會留在原店舖。"
+                     "不勾選時，系統會把轉出貨品按比例全數派完。",
             )
             if _op90dt_receiver_cap:
-                st.caption("目前設定 → 接收店最多接收其 14 日需求；超出部分保留於原店舖（轉貨單附各接收店 14 日需求供核對）。")
+                st.caption("目前設定 → 每間接收店最多收其 14 日需求量；派不完的餘貨保留於原店舖。")
             else:
-                st.caption("目前設定 → 不設上限，按銷售比例全數分配。")
+                st.caption("目前設定 → 不設上限，盡量把轉出貨品全數派完（建議）。")
         elif mode == _NDTR_MODE:
             if _resolve_column_name("RP Type", set(df_input.columns)) is None:
                 st.error(
-                    "❌ 來源檔案缺少必要欄位：RP Type。本模式以 RP Type＝ND 判定轉出列、RP Type＝RF 判定接收店，"
-                    "缺少此欄位無法執行；請補回欄位後重新上傳檔案。"
+                    "❌ 來源檔案缺少必要欄位：RP Type。本模式需要透過 RP Type 區分「已停補 (ND)」與「常規補貨 (RF)」店舖，"
+                    "請補回欄位後重新上傳檔案。"
                 )
                 st.stop()
+            _render_transfer_mode_guide(_NDTR_MODE)
             _ndtr_sites = _transfer_site_selector(
                 df_input,
                 selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
@@ -4808,8 +5080,9 @@ if uploaded_file is not None:
                 df_input,
                 selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
                 prefix="ndtr_",
+                step_label="步驟二",
             )
-            st.markdown("#### 🎯 步驟三：接收店舖集中模式（減少出貨分箱）")
+            st.markdown("#### 🎯 步驟三：接收店舖集中設定（減少分箱出貨）")
             _ndtr_receiver_options = {
                 "按件數自動集中（建議）": "auto",
                 "不限（原有：全數按比例）": None,
@@ -4817,46 +5090,34 @@ if uploaded_file is not None:
                 "集中 3–4 間": 4,
             }
             _ndtr_receiver_choice = st.radio(
-                "🎯 每個 SKU 的接收店舖數量",
+                "🎯 每款貨品最多派給幾間接收店？",
                 options=list(_ndtr_receiver_options),
                 index=0,
                 horizontal=True,
                 key="ndtr_receiver_limit_mode",
-                help="「按件數自動集中」：同 SKU 轉出 3 件或以下集中 1 間、4–6 件 2 間、7–9 件 3 間；"
-                     "10–30 件最多 5 間，之後每 30 件加 1 間（31–60 件 6 間、61–90 件 7 間）。"
-                     "每間以 2–3 件為目標；MCH2＝0302 - MINIATURE 迷你裝每間 4 件，故 4 件或以下集中 1 間。"
-                     "只取 Sold Qty (P90D) 最高的 RF 店舖（同銷量以 Site Code 排序），每間先保底 2 件、餘量按銷售比例分配，"
-                     "減少每店只收到 1 件、出貨要分多箱的情況。"
-                     "「集中 1–2 間／3–4 間」為固定上限；「不限」沿用原有分配：全數有銷售記錄的 RF 店舖按銷售比例分配。",
+                help="「按件數自動集中」（建議）：按轉出件數自動決定派給幾間銷量最高的 RF 店舖，減少分箱出貨。\n"
+                     "（細則：3 件或以下 1 間、4–6 件 2 間、7–9 件 3 間、10–30 件最多 5 間，之後每 30 件加 1 間；0302 - MINIATURE 每間目標 4 件。）\n"
+                     "「集中 1–2 間／3–4 間」：固定上限；「不限」：全數有銷售記錄的 RF 店舖按銷量比例分配。",
             )
             _ndtr_receiver_limit = _ndtr_receiver_options[_ndtr_receiver_choice]
             if _ndtr_receiver_limit == "auto":
-                _ndtr_receiver_caption = (
-                    "目前設定 → 按件數自動集中：3 件或以下 1 間、4–6 件 2 間；10–30 件最多 5 間、之後每 30 件加 1 間；"
-                    "0302 - MINIATURE 每間 4 件。只取銷量最高的 RF 店舖，每間先保底 2 件、餘量按銷售比例分配，"
-                    "力求出貨集中、減少分箱。"
-                )
+                _ndtr_receiver_caption = "目前設定 → 系統會自動把貨品集中派給銷量最高的少數 RF 店舖，減少分箱（建議保持預設）。"
             elif _ndtr_receiver_limit is None:
-                _ndtr_receiver_caption = (
-                    "目前設定 → 不限接收店數目，全數有銷售記錄的 RF 店舖按 Sold Qty (P90D) 比例分配。"
-                )
+                _ndtr_receiver_caption = "目前設定 → 不限接收店數目，全數有銷售記錄的 RF 店舖按銷量比例分配。"
             else:
-                _ndtr_receiver_caption = (
-                    f"目前設定 → {receiver_limit_label(_ndtr_receiver_limit)}；"
-                    "其餘有銷售店舖不會收到該 SKU 的轉貨。"
-                )
+                _ndtr_receiver_caption = f"目前設定 → {receiver_limit_label(_ndtr_receiver_limit)}；其餘店舖不會收到該貨品。"
             st.caption(_ndtr_receiver_caption)
+            st.markdown("#### 📦 步驟四：接收店封頂設定（可選，預設不設上限）")
             _ndtr_receiver_cap = st.checkbox(
-                "📦 接收店按「補到 14 日」需求封頂（可與集中模式併用）",
+                "📦 限制每間接收店最多只收「補到 14 日銷量」的貨量",
                 key="ndtr_receiver_cap",
-                help="開啟後每間接收店最多接收其 14 日需求（Sold Qty (P90D) ÷ 90 × 14 無條件進位 − 調前庫存，最低 0）；"
-                     "按銷售比例分配後超出上限的餘量，會在尚有需求的接收店之間重新分配，仍未派完者列未分配（保留原店）。"
-                     "關閉時按銷售比例全數分配，不設上限。",
+                help="勾選後，每間接收店最多只會收到足夠其未來 14 日銷售的貨量（以免收太多貨積壓）；超出部分會留在原店舖。"
+                     "不勾選時，系統會把轉出貨品按比例全數派完。",
             )
             if _ndtr_receiver_cap:
-                st.caption("目前設定 → 接收店最多接收其 14 日需求；超出部分保留於原店舖（轉貨單附各接收店 14 日需求供核對）。")
+                st.caption("目前設定 → 每間接收店最多收其 14 日需求量；派不完的餘貨保留於原店舖。")
             else:
-                st.caption("目前設定 → 接收量不設上限，按銷售比例全數分配。")
+                st.caption("目前設定 → 不設上限，盡量把轉出貨品全數派完（建議）。")
         elif mode == _NDCLR_MODE:
             _ndclr_missing = [
                 _c for _c in ("RP Type", "Adj. Safety Stock", "OM")
@@ -4864,103 +5125,73 @@ if uploaded_file is not None:
             ]
             if _ndclr_missing:
                 st.error(
-                    f"❌ 來源檔案缺少必要欄位：{'、'.join(_ndclr_missing)}。本模式以 RP Type 判定 ND 轉出列與 RF 接收店，"
-                    "並以 Adj. Safety Stock（Safety Stock (現時)）計算接收店缺口；缺少此欄無法執行，請補回欄位後重新上傳檔案。"
+                    f"❌ 來源檔案缺少必要欄位：{'、'.join(_ndclr_missing)}。本模式需要透過 RP Type 區分 ND／RF 店舖，"
+                    "並以 Adj. Safety Stock（安全庫存）計算缺口；請補回欄位後重新上傳檔案。"
                 )
                 st.stop()
             if _resolve_column_name("OM", set(df_input.columns)) is None:
                 st.warning(
-                    "⚠️ 來源檔案沒有「OM」欄位：無法按 OM 分組，全部店舖會視為同一個 OM 配對"
-                    "（等同不限 OM，可能把貨轉到其他 OM 的店舖）；如要嚴格按 OM 配對，請補回 OM 欄。"
+                    "⚠️ 來源檔案沒有「OM」欄位：無法按營運區分組，全部店舖會視為同一個 OM 配對；如要嚴格限制同區調貨，請補回 OM 欄。"
                 )
-            st.markdown("#### 🧹 步驟一：清貨範圍（D／D2 邏輯）")
+            _render_transfer_mode_guide(_NDCLR_MODE)
+            st.markdown("#### 🧹 步驟一：選擇清貨範圍（預設只清零銷量貨品）")
             _ndclr_scope_options = {
                 "只清無銷量 ND（D2 清貨轉貨（ND 限定）邏輯）": "zero",
                 "全部 ND（D 清貨轉貨邏輯：無銷量先清、有銷量照轉）": "all",
             }
             _ndclr_scope_choice = st.radio(
-                "🧹 清貨範圍",
+                "🧹 要清走哪些「已停補 (ND)」貨品？",
                 options=list(_ndclr_scope_options),
                 index=0,
                 horizontal=True,
                 key="ndclr_scope_mode",
-                help="「只清無銷量 ND」：只轉 RP Type＝ND 且 Sold Qty (P90D) ≤ 0 且有庫存的列，有銷量的 ND 完全不動"
-                     "（對應 D2 清貨轉貨（ND 限定））。\n"
-                     "「全部 ND」：ND 淨庫存 > 0 即全數轉出，無銷量的先清（來源類型「ND清貨轉出」），"
-                     "有銷量的隨後照轉（來源類型「ND轉出」），對應 D 清貨轉貨。",
+                help="「只清無銷量 ND」（預設）：只轉出過去 90 日完全無賣出的停補貨品，仍有銷量的貨品保留不動。\n"
+                     "「全部 ND」：只要該店標記為已停補 (ND) 且有庫存，無論有否銷量一律轉出（無銷量優先清出）。",
             )
             _ndclr_scope = _ndclr_scope_options[_ndclr_scope_choice]
             if _ndclr_scope == "zero":
-                st.caption("目前設定 → 只清無銷量 ND：有銷量的 ND 列（即使積壓嚴重）不會轉出。")
+                st.caption("目前設定 → 只清無銷量 ND：仍有銷量的 ND 貨品會保留在原店。")
             else:
-                st.caption("目前設定 → 全部 ND：無銷量的 ND 先清，有銷量的 ND 隨後照轉。")
+                st.caption("目前設定 → 全部 ND：無銷量的 ND 貨品先清，有銷量的 ND 貨品隨後照轉。")
 
-            _ndclr_has_transit = (
-                _resolve_column_name("Shop On Order PO Qty (CM)", set(df_input.columns)) is not None
-                or _resolve_column_name("Shop Pending Receive", set(df_input.columns)) is not None
-            )
-            _ndclr_use_total = st.checkbox(
-                "📦 以總庫存（淨 + 在途）判定接收店缺貨（建議）",
-                value=True,
-                key="ndclr_use_total_stock",
-                help="開啟後接收需求與「幾乎無貨」判定改用總庫存 = Shop Stock Qty (CM) + Shop On Order PO Qty (CM) "
-                     "+ Shop Pending Receive，避免向已在補貨途中的店重複補貨。\n"
-                     f"來源檔{'有' if _ndclr_has_transit else '沒有'}在途欄"
-                     f"{'，會按實際欄位計算。' if _ndclr_has_transit else '（PO／Pending Receive），總庫存＝淨庫存，等同只用 Shop Stock Qty (CM)。'}",
-            )
-            st.caption(
-                "目前設定 → 缺貨以總庫存（含在途）判斷。"
-                if _ndclr_use_total else
-                "目前設定 → 缺貨只看淨庫存（Shop Stock Qty (CM)），在途貨不計。"
-            )
-            _ndclr_allow_rf = st.checkbox(
-                "🔁 允許 RF 過剩作來源（D 邏輯：按 B 規則只出超過 Safety 的上限部分）",
-                value=False,
-                key="ndclr_allow_rf_source",
-                disabled=(_ndclr_scope != "all"),
-                help="只在清貨範圍＝「全部 ND」時有效（D2 邏輯的 RF 只收不出）。\n"
-                     "開啟後已選店舖中的 RF 店亦可作來源：可轉量 = min(總庫存 − Safety, max(總庫存 × 50%, 2), 淨庫存)，"
-                     "同組（SKU × OM）銷量最高的 RF 店受保護，配對次序排在兩種 ND 來源之後。",
-            )
-            if _ndclr_scope != "all":
-                _ndclr_allow_rf = False
-                st.caption("目前設定 → RF 只收不出（只清無銷量 ND 模式下不可啟用 RF 來源）。")
-            else:
-                st.caption(
-                    "目前設定 → 允許 RF 過剩作來源：ND 清貨 → ND 轉出 → RF 過剩，依次配對。"
-                    if _ndclr_allow_rf else
-                    "目前設定 → RF 只收不出（只有 ND 可作來源）。"
+            with st.expander("⚙️ 進階條件設定（已預設最常用組合，一般無須更改）", expanded=False):
+                _ndclr_has_transit = (
+                    _resolve_column_name("Shop On Order PO Qty (CM)", set(df_input.columns)) is not None
+                    or _resolve_column_name("Shop Pending Receive", set(df_input.columns)) is not None
                 )
-            _ndclr_nature_options = (
-                list(selected_shop_natures) if selected_shop_natures else list(SHOP_NATURE_OPTIONS)
-            )
-            _ndclr_exclude_natures = st.multiselect(
-                "🚫 不作來源的 Shop Nature（例如 Tourist 遊客店只收不出）",
-                options=_ndclr_nature_options,
-                default=[],
-                key="ndclr_source_exclude_natures",
-                help="只影響來源側：被選的 Nature 即使有庫存亦不轉出，但仍可作為接收店。\n"
-                     "對應 KiLo B2a／E1 的「遊客店不出貨」；未選擇時所有 Nature 均可作來源。",
-            )
-            st.caption(
-                "目前設定 → " + (
-                    f"{'、'.join(_ndclr_exclude_natures)} 不作來源（仍可接收）。"
-                    if _ndclr_exclude_natures else
-                    "所有 Shop Nature 均可作來源。"
+                _ndclr_use_total = st.checkbox(
+                    "📦 計算缺貨時把「在途貨量」計算在內（建議）",
+                    value=True,
+                    key="ndclr_use_total_stock",
+                    help="開啟後，若接收店舖已有訂貨在途 (PO／Pending Receive)，系統不會重複補貨。"
+                         + ("" if _ndclr_has_transit else "（目前檔案無在途欄位，將直接按店舖現有庫存計算。）"),
                 )
-            )
-            _ndclr_receiver_priority = st.checkbox(
-                "🎯 接收優先次序：Tourist → Mix → Non Tourist（E1b：先補遊客區）",
-                value=False,
-                key="ndclr_receiver_priority",
-                help="開啟後在「緊急缺貨」「潛在缺貨」兩級之內，先補 Tourist，再 Mix，再 Non Tourist（其他 Nature 最後），"
-                     "同 Nature 仍按 Sold Qty (P90D) 降序；關閉時一律按銷量降序。",
-            )
-            st.caption(
-                "目前設定 → 同級缺口先補 Tourist，再 Mix，再 Non Tourist。"
-                if _ndclr_receiver_priority else
-                "目前設定 → 同級缺口按 Sold Qty (P90D) 降序（不設 Nature 優先）。"
-            )
+                _ndclr_allow_rf = st.checkbox(
+                    "🔁 同時從常規補貨 (RF) 店舖抽調多餘庫存（只出超過安全庫存部分）",
+                    value=False,
+                    key="ndclr_allow_rf_source",
+                    disabled=(_ndclr_scope != "all"),
+                    help="只在步驟一選擇「全部 ND」時可用。開啟後，已選店舖中 RF 貨品若多於安全庫存，亦會抽調多餘部分協助補缺。",
+                )
+                if _ndclr_scope != "all":
+                    _ndclr_allow_rf = False
+                _ndclr_nature_options = (
+                    list(selected_shop_natures) if selected_shop_natures else list(SHOP_NATURE_OPTIONS)
+                )
+                _ndclr_exclude_natures = st.multiselect(
+                    "🚫 保護特定類型店舖只收不出（例如 Tourist 遊客店）",
+                    options=_ndclr_nature_options,
+                    default=[],
+                    key="ndclr_source_exclude_natures",
+                    help="被選取的 Shop Nature 店舖只會接收貨品，不會被抽調庫存轉出；未選擇時所有類型皆可轉出。",
+                )
+                _ndclr_receiver_priority = st.checkbox(
+                    "🎯 優先補貨給遊客區（Tourist → Mix → Non Tourist）",
+                    value=False,
+                    key="ndclr_receiver_priority",
+                    help="開啟後，在同級缺貨中會先補 Tourist 店舖，再補 Mix，最後 Non Tourist；關閉時一律按銷量高低配對。",
+                )
+
             _ndclr_sites = _nd_clear_site_selector(
                 df_input,
                 selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
@@ -4974,24 +5205,23 @@ if uploaded_file is not None:
                 df_input,
                 selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
                 prefix="ndclr_",
+                step_label="步驟三",
             )
-            st.markdown("#### 🎯 步驟四：每個來源的接收店數")
+            st.markdown("#### 🎯 步驟四：接收店舖數量與報表格式（可選）")
             _ndclr_receiver_options = {
                 "不限（每間最多收其需求）": None,
                 "最多 2 間": 2,
                 "最多 2 間（優化版：每間可收需求 ×2）": "optimized",
             }
             _ndclr_receiver_choice = st.radio(
-                "🎯 每個 ND 來源最多配幾間接收店",
+                "🎯 每個轉出項目最多配給幾間接收店？",
                 options=list(_ndclr_receiver_options),
                 index=0,
                 horizontal=True,
                 key="ndclr_receiver_limit_mode",
-                help="對應 D2 清貨轉貨的「接收店數：不限／限 2 間／限 2 間（優化版）」。\n"
-                     "「不限」：每個來源可配多間同 OM 的 RF 缺貨店，每間最多收其 Safety 缺口。\n"
-                     "「最多 2 間」：每個來源只配缺口最大的 2 間，貨集中但可能清不完。\n"
-                     "「最多 2 間（優化版）」：同樣 2 間，但每間可收需求 ×2（＝200%），補償店數減少；"
-                     "代價是個別店舖可能超出 Safety Stock 水平。",
+                help="「不限」（預設）：只要同區有缺貨店即可接收，每間最多收到剛好補足安全庫存。\n"
+                     "「最多 2 間」：只配缺口最大的 2 間，減少分箱但可能無法全數清完。\n"
+                     "「最多 2 間（優化版）」：同樣限 2 間，但每間可多收至需求的 2 倍，讓貨品更易清完。",
             )
             _ndclr_receiver_limit = _ndclr_receiver_options[_ndclr_receiver_choice]
             _ndclr_c1, _ndclr_c2 = st.columns(2)
@@ -5002,27 +5232,24 @@ if uploaded_file is not None:
                     index=2,
                     key="ndclr_receiver_mult",
                     disabled=(_ndclr_receiver_limit != "optimized"),
-                    help="只在「最多 2 間（優化版）」時生效：每間接收店可收需求 × 此倍數。"
-                         "倍數越大越易清完，但個別店舖可能遠超 Safety Stock。",
+                    help="只在選擇「最多 2 間（優化版）」時生效。",
                 )
             _ndclr_receiver_mult = {"1×（不放大）": 1.0, "1.5×": 1.5, "2×（預設）": 2.0}[_ndclr_mult_label]
             with _ndclr_c2:
                 _ndclr_floor_on = st.checkbox(
-                    "📦 最少 3 件（E 家族口徑）",
+                    "📦 每間至少可收 3 件（避免只收 1–2 件）",
                     value=False,
                     key="ndclr_receiver_floor_on",
                     disabled=(_ndclr_receiver_limit != "optimized"),
-                    help="開啟後每間接收店上限 = max(需求 × 倍數, 3) 件；Safety 很小的店舖也可一次收 3 件，"
-                         "減少只收 1–2 件的情況。",
+                    help="只在選擇「最多 2 間（優化版）」時生效：即使該店安全庫存很小，也可一次收滿 3 件。",
                 )
             _ndclr_receiver_floor = 3 if _ndclr_floor_on else 0
             st.caption(f"目前設定 → {clear_receiver_cap_label(_ndclr_receiver_limit, _ndclr_receiver_mult, _ndclr_receiver_floor)}。")
             _ndclr_merge_lines = st.checkbox(
-                "🧾 另出「合併轉貨單」工作表（同一接收店同一 SKU 合併成一行）",
+                "🧾 另附「合併轉貨單」分頁（同一接收店同一 SKU 合併成一行，方便揀貨）",
                 value=False,
                 key="ndclr_merge_lines",
-                help="主表「轉貨單」維持逐個來源一列（方便稽核）；勾選後另出一張合併表，"
-                     "每店每 SKU 一行，「轉出明細」以「Site Code:件」列出各來源，出貨時可直接照此揀貨。",
+                help="主表「轉貨單」維持逐店一列方便核對；勾選後會額外附上一張合併表，方便物流直接揀貨。",
             )
 
         if mode == _FCLR_MODE:
@@ -5033,28 +5260,29 @@ if uploaded_file is not None:
             if _fclr_missing:
                 st.error(
                     f"❌ 來源檔案缺少必要欄位：{'、'.join(_fclr_missing)}。"
-                    "本模式以 RP Type 分辨「ND 全清」與「RF 保留 Safety」，並以 Adj. Safety Stock 計算接收上限，"
+                    "本模式需要透過 RP Type 區分「ND 全清」與「RF 保留安全庫存」，並以 Adj. Safety Stock 計算接收上限，"
                     "請補回欄位後重新上載。"
                 )
-            st.markdown("#### 🗂️ 步驟一：配對範圍")
+            _render_transfer_mode_guide(_FCLR_MODE)
+            st.markdown("#### 🗂️ 步驟一：選擇調貨區域範圍")
             _fclr_scope_options = {
                 "同一個 OM（預設，不跨 OM 調貨）": "om",
                 "跨 OM（全港清貨，不限 OM）": "global",
             }
             _fclr_scope_choice = st.radio(
-                "🗂️ 接收店與來源店的 OM 關係",
+                "🗂️ 允許貨品調往哪些店舖？",
                 options=list(_fclr_scope_options),
                 index=0,
                 horizontal=True,
                 key="fclr_match_scope",
-                help="「同一個 OM」：只有與來源同一個 OM 的 RF 店可接收，避免跨區長途調貨。\n"
-                     "「跨 OM」：不限 OM，全港 RF 店都可接收；清貨最徹底，但請先確認物流安排。",
+                help="「同一個 OM」（預設）：只調給同一營運區內的常規 (RF) 店舖，節省跨區物流。\n"
+                     "「跨 OM」：全港常規 (RF) 店舖皆可接收，清貨最徹底，請先確認物流安排。",
             )
             _fclr_scope = _fclr_scope_options[_fclr_scope_choice]
             st.caption(
-                "目前設定 → 只配同一個 OM 的 RF 店。"
+                "目前設定 → 只調給同一營運區 (同 OM) 的常規店舖。"
                 if _fclr_scope == "om" else
-                "目前設定 → 不限 OM，全港 RF 店都可接收。"
+                "目前設定 → 全港跨區調貨（不限 OM），清貨最徹底。"
             )
             _fclr_sites = _force_clear_site_selector(
                 df_input,
@@ -5065,11 +5293,12 @@ if uploaded_file is not None:
                 df_input,
                 selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
                 prefix="fclr_",
+                step_label="步驟三",
             )
-            st.markdown("#### 🎯 步驟三：接收上限（固定）")
+            st.markdown("#### 🎯 步驟四：接收店容量上限（系統自動保護）")
             st.caption(
-                f"本模式不設接收店數或倍數選項：每間接收店上限 = {force_capacity_label()}。"
-                "清不完的貨留在原店，並列於「SKU 轉貨彙總」的未分配量。"
+                f"為避免接收店舖積壓，每間接收店最多收到「{force_capacity_label()}」；"
+                "若所有接收店已達上限，未能清出的貨品會留在原店並於報表註明。"
             )
 
         _is_overstock_mode = (mode == "Overstock Review")
@@ -5122,8 +5351,14 @@ if uploaded_file is not None:
             safety_mode_value = "increase_only" if safety_mode == "只可增加" else "allow_both"
 
         # P0 全域選項已於檔案預覽後定義（_include_raw），此處直接沿用
+        _missing_transfer_sites = (
+            mode in (_OP90DT_MODE, _NDTR_MODE, _NDCLR_MODE, _FCLR_MODE)
+            and not (_op90dt_sites or _ndtr_sites or _ndclr_sites or _fclr_sites)
+        )
+        if _missing_transfer_sites:
+            st.error("🚫 尚未選擇「轉出／清貨店舖」：請先回到上方橙框位置點選至少 1 間店舖（或按「全選全部候選店舖」），下方的執行按鈕才會解鎖。")
         if st.button("⚙️ 執行報表轉換與分析", type="primary", width='stretch',
-                     disabled=(mode in (_OP90DT_MODE, _NDTR_MODE, _NDCLR_MODE, _FCLR_MODE) and not (_op90dt_sites or _ndtr_sites or _ndclr_sites or _fclr_sites))):
+                     disabled=_missing_transfer_sites):
             _prog2 = st.progress(0, text="處理中... 0% | 開始處理...")
             _t0_2 = time.time()
 
