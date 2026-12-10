@@ -1045,3 +1045,47 @@ def test_applied_filters_footer_row_excluded():
     plan, _, _, _, _, stats, _ = transform_p90d_transfer(df, ["S01"])
     assert _lines(plan) == {("S01", "1", "S02"): 5}
     assert stats["out_qty"] == 5
+
+
+# 9. 均衡分攤接收店舖（receiver_limit="balanced"）
+
+def test_balanced_receiver_distributes_evenly_despite_sales_gap():
+    """銷量差距極大時，均衡分攤仍將貨量平均分派給所有有銷售的 RF 接收店，避免單一高銷店被罰。"""
+    df = _df([
+        {**_row("S01", sku=1, sales=0, stock=10), "RP Type": "ND"},
+        _row("S02", sku=1, sales=100, stock=0),
+        _row("S03", sku=1, sales=10, stock=0),
+        _row("S04", sku=1, sales=1, stock=0),
+        {**_row("S05", sku=1, sales=50, stock=0), "RP Type": "ND"},  # ND 店不得接收
+        _row("S06", sku=1, sales=0, stock=0),   # 零銷售店不得接收
+    ])
+    plan, _, _, sku_df, _, stats, warns = transform_p90d_transfer(
+        df, ["S01"], receiver_limit="balanced"
+    )
+    got = {r["接收 Site Code"]: int(r["轉貨數量 (件)"]) for _, r in plan.iterrows()}
+    # 10 件分給 3 間有銷售 RF 店 → 4, 3, 3（差異最多 1 件，餘數給銷量最高者 S02）
+    assert got == {"S02": 4, "S03": 3, "S04": 3}
+    assert "S05" not in got and "S06" not in got
+    assert stats["alloc_qty"] == 10 and stats["unalloc_qty"] == 0
+    assert stats["receiver_limit"] == "balanced"
+    assert not any("超出上限" in w for w in warns)
+
+
+def test_balanced_receiver_with_14d_cap():
+    """均衡分攤可與「補到 14 日」封頂併用：小店到頂後，餘量在尚有空間的店舖之間均分。"""
+    df = _df([
+        {**_row("S01", sku=1, sales=0, stock=10), "RP Type": "ND"},
+        _row("S02", sku=1, sales=90, stock=0),  # 14日需求 = 14
+        _row("S03", sku=1, sales=90, stock=0),  # 14日需求 = 14
+        _row("S04", sku=1, sales=6, stock=0),   # 14日需求 = ceil(6/90*14) = 1
+    ])
+    plan, _, _, _, _, stats, _ = transform_p90d_transfer(
+        df, ["S01"], receiver_limit="balanced", receiver_cap=True
+    )
+    got = {r["接收 Site Code"]: int(r["轉貨數量 (件)"]) for _, r in plan.iterrows()}
+    assert got == {"S02": 5, "S03": 4, "S04": 1}
+    assert stats["alloc_qty"] == 10 and stats["unalloc_qty"] == 0
+
+
+def test_balanced_receiver_label():
+    assert "均衡分攤" in receiver_limit_label("balanced")

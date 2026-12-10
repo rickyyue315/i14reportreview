@@ -142,6 +142,8 @@ _TRANSFER_STATUS_CAPPED = "接收店 14 日需求已滿（保留原店）"
 _TRANSFER_RECEIVER_LIMIT_NONE = "不限（原有：全數有銷售的接收店舖）"
 _TRANSFER_RECEIVER_AUTO = "auto"
 _TRANSFER_RECEIVER_AUTO_LABEL = "按件數自動集中（3 件或以下 1 間、4–6 件 2 間，10 件起最多 5 間、之後每 30 件加 1 間）"
+_TRANSFER_RECEIVER_BALANCED = "balanced"
+_TRANSFER_RECEIVER_BALANCED_LABEL = "均衡分攤（全數有銷售 RF 店舖平均分攤，避免集中在單一高銷店）"
 # 自動集中的每間目標件數：接收店數＝ceil(同 SKU 轉出總量 ÷ 3)，另按件數設上限
 _TRANSFER_RECEIVER_AUTO_TARGET = 3
 # 個別 MCH2 分類的每間目標件數（0302 - MINIATURE 屬迷你裝，每間可收 4 件）
@@ -172,12 +174,18 @@ def _is_auto_receiver(receiver_limit) -> bool:
     return isinstance(receiver_limit, str) and receiver_limit.strip().lower() == _TRANSFER_RECEIVER_AUTO
 
 
+def _is_balanced_receiver(receiver_limit) -> bool:
+    return isinstance(receiver_limit, str) and receiver_limit.strip().lower() == _TRANSFER_RECEIVER_BALANCED
+
+
 def receiver_limit_label(receiver_limit: int | str | None = None) -> str:
-    """接收店集中模式的顯示文字（None＝不限、"auto"＝按件數自動集中）。"""
+    """接收店集中模式的顯示文字（None＝不限、"auto"＝按件數自動集中、"balanced"＝均衡分攤）。"""
     if receiver_limit is None:
         return _TRANSFER_RECEIVER_LIMIT_NONE
     if _is_auto_receiver(receiver_limit):
         return _TRANSFER_RECEIVER_AUTO_LABEL
+    if _is_balanced_receiver(receiver_limit):
+        return _TRANSFER_RECEIVER_BALANCED_LABEL
     limit = int(receiver_limit)
     return _TRANSFER_RECEIVER_LIMIT_LABELS.get(
         limit, f"集中最多 {limit} 間（同 SKU 銷量最高的接收店）"
@@ -185,6 +193,8 @@ def receiver_limit_label(receiver_limit: int | str | None = None) -> str:
 
 
 def _validate_receiver_limit(receiver_limit: int | str | None) -> int | str | None:
+    if _is_balanced_receiver(receiver_limit):
+        return _TRANSFER_RECEIVER_BALANCED
     # 驗證與正規化（"auto"／None／正整數）由共用規範統一處理，訊息與其他專案一致
     return _rules.normalize_mode(receiver_limit)
 
@@ -798,8 +808,13 @@ def transform_p90d_transfer(
         ]
         total = sum(q for _, q, _ in sources)
         all_pool = sorted(in_map.get(sku, []))
+        _is_balanced = _is_balanced_receiver(receiver_limit)
         if receiver_limit is None:
             pool = all_pool
+        elif _is_balanced:
+            # 均衡分攤：納入全部符合條件（RF 且有銷售）的接收店，依銷量由高至低排序，
+            # 搭配等權重分配，令每間店接收件數差異最多 1 件（餘數優先給銷量較高者）。
+            pool = sorted(all_pool, key=lambda r: (-r[1], r[0]))
         elif receiver_cap:
             # 封頂模式下先排除已滿倉（14 日需求為 0）的候選店，避免集中選店只挑中滿倉店
             # 而有空間的店舖被剔除，導致「有需求卻分文未得」的假未分配。
@@ -862,7 +877,7 @@ def transform_p90d_transfer(
                 policy=_TRANSFER_POLICY,
             )
             capped_out_pairs += max(len(all_pool) - len(pool), 0)
-        weights = [sales for _, sales, _ in pool]
+        weights = [1.0] * len(pool) if _is_balanced else [sales for _, sales, _ in pool]
         # 接收店 14 日需求（恆計算，供轉貨單稽核；只在封頂模式下約束分配）
         caps = [_receiver_cap(sales, stock) for _, sales, stock in pool]
         if receiver_cap and pool:
@@ -1032,7 +1047,7 @@ def transform_p90d_transfer(
             "超出接收店合計 14 日需求（Sold Qty (P90D) ÷ 90 × 14 − 調前庫存），"
             "未能全數轉出，保留於原店舖；詳見「SKU 轉貨彙總」。"
         )
-    if receiver_limit is not None and not _is_auto_receiver(receiver_limit) and capped_out_pairs:
+    if receiver_limit is not None and not _is_auto_receiver(receiver_limit) and not _is_balanced_receiver(receiver_limit) and capped_out_pairs:
         warnings.append(
             f"已啟用接收店集中模式（{receiver_limit_label(receiver_limit)}）："
             f"共 {capped_out_pairs:,} 個「SKU × 有銷售接收店」組合超出上限，未納入分配；"
@@ -1190,6 +1205,11 @@ def generate_excel_p90d_transfer(
                 "減少出貨要分多箱的情況；如需全數有銷售店舖接收，"
                 "請將接收店舖集中模式改為「不限」。"
             )
+        elif _is_balanced_receiver(receiver_limit):
+            _tips.append(
+                "已啟用「均衡分攤」：轉出貨品會平均分攤給所有有銷售的常規 (RF) 接收店"
+                "（每店件數差異最多 1 件），避免賣得最好的店舖一次收到過多貨品。"
+            )
         elif receiver_limit is not None:
             _tips.append(
                 "已啟用接收店集中模式：集中後個別接收店的數量會相應增加，請按店舖陳列能力於轉貨單核對；"
@@ -1240,6 +1260,11 @@ def generate_excel_p90d_transfer(
                 "每間以 2–3 件為目標（0302 - MINIATURE 迷你裝每間 4 件），"
                 "減少出貨要分多箱的情況；如需全數有銷售店舖接收，"
                 "請將接收店舖集中模式改為「不限」。"
+            )
+        elif _is_balanced_receiver(receiver_limit):
+            _tips.append(
+                "已啟用「均衡分攤」：轉出貨品會平均分攤給所有有銷售的接收店（排除 ND 店），"
+                "每店件數差異最多 1 件，避免賣得最好的店舖一次收到過多貨品。"
             )
         if receiver_cap:
             _tips.append(

@@ -5026,26 +5026,29 @@ if uploaded_file is not None:
                 prefix="op90dt_",
                 step_label="步驟二",
             )
-            st.markdown("#### 🎯 步驟三：接收店舖集中設定（減少分箱出貨）")
+            st.markdown("#### 🎯 步驟三：接收店舖分配方式（集中 vs 均衡）")
             _op90dt_receiver_options = {
                 "按件數自動集中（建議）": "auto",
+                "均衡分攤（避免集中單一高銷店）": "balanced",
                 "不限（原有：全數按比例）": None,
                 "集中 1–2 間": 2,
                 "集中 3–4 間": 4,
             }
             _op90dt_receiver_choice = st.radio(
-                "🎯 每款貨品最多派給幾間接收店？",
+                "🎯 每款貨品怎樣分配給接收店舖？",
                 options=list(_op90dt_receiver_options),
                 index=0,
                 horizontal=True,
                 key="op90dt_receiver_limit_mode",
-                help="「按件數自動集中」（建議）：按轉出件數自動決定派給幾間銷量最高的店舖，減少每店只收 1 件而要分太多箱出貨的情況。\n"
-                     "（細則：3 件或以下 1 間、4–6 件 2 間、7–9 件 3 間、10–30 件最多 5 間，之後每 30 件加 1 間；0302 - MINIATURE 每間目標 4 件。）\n"
+                help="「按件數自動集中」（建議）：按轉出件數自動集中派給銷量最高的少數店舖，減少分箱出貨。\n"
+                     "「均衡分攤」：只派給常規 (RF) 且有銷售記錄的店舖，並將貨量平均分攤（每店件數差異最多 1 件），避免賣得最好的店舖一次收太多貨。\n"
                      "「集中 1–2 間／3–4 間」：固定上限；「不限」：全數有銷售記錄的店舖按銷量比例分配。",
             )
             _op90dt_receiver_limit = _op90dt_receiver_options[_op90dt_receiver_choice]
             if _op90dt_receiver_limit == "auto":
                 st.caption("目前設定 → 系統會自動把貨品集中派給銷量最高的少數店舖，減少分箱（建議保持預設）。")
+            elif _op90dt_receiver_limit == "balanced":
+                st.caption("目前設定 → 均衡分攤：將貨品平均派給所有有銷售的常規 (RF) 店舖（每店差異最多 1 件），避免賣得最好的店舖被集中派貨。")
             elif _op90dt_receiver_limit is None:
                 st.caption("目前設定 → 不限接收店數目，全數有銷售記錄的店舖按銷量比例分配。")
             else:
@@ -5082,26 +5085,29 @@ if uploaded_file is not None:
                 prefix="ndtr_",
                 step_label="步驟二",
             )
-            st.markdown("#### 🎯 步驟三：接收店舖集中設定（減少分箱出貨）")
+            st.markdown("#### 🎯 步驟三：接收店舖分配方式（集中 vs 均衡）")
             _ndtr_receiver_options = {
                 "按件數自動集中（建議）": "auto",
+                "均衡分攤（避免集中單一高銷店）": "balanced",
                 "不限（原有：全數按比例）": None,
                 "集中 1–2 間": 2,
                 "集中 3–4 間": 4,
             }
             _ndtr_receiver_choice = st.radio(
-                "🎯 每款貨品最多派給幾間接收店？",
+                "🎯 每款貨品怎樣分配給接收店舖？",
                 options=list(_ndtr_receiver_options),
                 index=0,
                 horizontal=True,
                 key="ndtr_receiver_limit_mode",
-                help="「按件數自動集中」（建議）：按轉出件數自動決定派給幾間銷量最高的 RF 店舖，減少分箱出貨。\n"
-                     "（細則：3 件或以下 1 間、4–6 件 2 間、7–9 件 3 間、10–30 件最多 5 間，之後每 30 件加 1 間；0302 - MINIATURE 每間目標 4 件。）\n"
+                help="「按件數自動集中」（建議）：按轉出件數自動集中派給銷量最高的少數 RF 店舖，減少分箱出貨。\n"
+                     "「均衡分攤」：只派給常規 (RF) 且有銷售記錄的店舖，並將貨量平均分攤（每店件數差異最多 1 件），避免賣得最好的店舖一次收太多貨。\n"
                      "「集中 1–2 間／3–4 間」：固定上限；「不限」：全數有銷售記錄的 RF 店舖按銷量比例分配。",
             )
             _ndtr_receiver_limit = _ndtr_receiver_options[_ndtr_receiver_choice]
             if _ndtr_receiver_limit == "auto":
                 _ndtr_receiver_caption = "目前設定 → 系統會自動把貨品集中派給銷量最高的少數 RF 店舖，減少分箱（建議保持預設）。"
+            elif _ndtr_receiver_limit == "balanced":
+                _ndtr_receiver_caption = "目前設定 → 均衡分攤：將貨品平均派給所有有銷售的常規 (RF) 店舖（每店差異最多 1 件），避免賣得最好的店舖被集中派貨。"
             elif _ndtr_receiver_limit is None:
                 _ndtr_receiver_caption = "目前設定 → 不限接收店數目，全數有銷售記錄的 RF 店舖按銷量比例分配。"
             else:
