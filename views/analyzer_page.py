@@ -942,9 +942,9 @@ def _transfer_mch_filter(df_input, shop_natures, *, prefix, step_label="步驟�
         st.caption(f"⚠️ 目前篩選 → Adj. MCH1：{', '.join(_label(v) for v in sorted(_sel)) or '（無）'}。")
         mch1_filter = list(_sel) or ["__NO_MATCH__"]
     with st.expander("📊 按 Adj. MCH1 的可轉出列分佈（供選擇篩選參考）", expanded=False):
-        _stats = st.session_state[f"{prefix}mch_breakdown"]
+        _stats = st.session_state.get(f"{prefix}mch_breakdown")
         if _stats is None or _stats.empty:
-            st.info("無符合資料")
+            st.info("無符合資料（或本模式無須預先選擇轉出店舖）")
         else:
             st.dataframe(_stats, width='stretch', hide_index=True)
     return mch1_filter
@@ -1195,7 +1195,7 @@ MODE_KEYS = {
     "ND SKU with Stock Review(轉貨模式)": {"prefix": "ndtr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
     _FCLR_MODE: {"prefix": "fclr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
     _NDCLR_MODE: {"prefix": "ndclr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
-    _SMART_TR_MODE: {"prefix": "smarttr_", "processed": False, "mch_options": None, "mch_key": None, "bundle": None, "excel_data": None, "warnings": []},
+    _SMART_TR_MODE: {"prefix": "smarttr_", "processed": False, "mch_options": None, "mch_key": None, "mch_breakdown": None, "bundle": None, "excel_data": None, "warnings": []},
     "Stock Checking": {"prefix": "stock_chk_", "processed": False, "summary_df": None, "raw_df": None, "stats": None, "excel_data": None, "warnings": []},
     "Safety Stock x NetStock Review": {"prefix": "hybrid_", "processed": False, "raw_df": None, "sc_summary": None, "diagnosis": None, "diagnosis_om": None, "diag_summary": None, "stats": None, "excel_data": None, "params": None, "warnings": []},
     "Safety Stock 月度變化分析": {"prefix": "safm_", "processed": False, "change_df": None, "mch1_df": None, "sst_df": None, "cross_df": None, "shop_df": None, "raw_df": None, "stats": None, "excel_data": None, "warnings": []},
