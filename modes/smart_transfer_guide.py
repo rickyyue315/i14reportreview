@@ -175,115 +175,76 @@ def render_smart_transfer_guide_streamlit(
     target_days: int = 14,
     s2_min_keep: int = 2,
 ) -> None:
-    """在 Streamlit 介面中渲染完整的智能情景調撥圖文教學與多個實戰範例。"""
+    """在 Streamlit 介面中渲染「先看圖秒懂範例、進階公式收合」的智能情景調撥教學。"""
     st_module.markdown(
         f"""
-### 1️⃣ 總覽與自動分流流程（一圖看懂三大情景 ＋ 雙軌同 OM 優先）
-本模式針對 `By SKUxShop` 的 I14 現有欄位設計，無須人手逐個 SKU 檢查倉庫存貨：系統會按每個 SKU 的 **`D001 Net Stock Qty (CM)`**（目前門檻：`> {int(d001_threshold)} 件` 為有貨）自動分流三大情景，並在**同一次執行內同步計算「方案 A：純同 OM」與「方案 B：跨 OM（同 OM 優先）」**。
+### 1️⃣ 30 秒對號入座：甚麼情況，按哪個調貨情景按鈕？
+無須背公式、無須手動挑選轉出店舖：按日常情況點選上方 5 個一鍵情景按鈕，系統會自動按每個 SKU 的倉庫存量（目前門檻：`> {int(d001_threshold)} 件` 為有貨）分流計算，並**一次輸出「純同 OM」與「跨 OM（同 OM 優先）」兩套方案**讓你直接對比。
         """
     )
 
     if SMART_GUIDE_IMG_OVERVIEW.exists():
         st_module.image(
             str(SMART_GUIDE_IMG_OVERVIEW),
-            caption="圖 1：智能情景調撥共用基礎量、三大情景公式分流、雙軌同 OM 優先與五大硬性營運守衛",
+            caption="圖 1：不用背規則！5 大營運情景按鈕 30 秒對號入座（附白話範例與三大自動把關）",
             width="stretch",
         )
 
     st_module.markdown(
-        f"""
----
-### 2️⃣ 共用基礎量與三大情景精確計算邏輯
-
-先對每列 `Site Code × SKU` 計算五個共用基礎量（已預先扣減 `Shop Blocked Qty (CM)`）：
-- **可用淨庫存**：$N = \\max\\bigl(0,\\ \\text{{Shop Stock Qty (CM)}} - \\text{{Shop Blocked Qty (CM)}}\\bigr)$
-- **在途庫存**：$P = \\text{{Shop On Order PO Qty (CM)}} + \\text{{Shop Pending Receive (±7 days)}}$
-- **總可用庫存**：$A = N + P$
-- **日均銷量**：$r = \\text{{Sold Qty (P90D)}} \\div 90$（預設 90 日口徑；進階可切換為 `M-1 + CM-MTD`）
-- **現時周轉天數**：$T = A \\div r$（當 $r = 0$ 且 $A > 0$ 時視為 $\\infty$）
-
-#### 🔵 情景 1：D001 有貨 — 嚴守 Safety 均衡調撥（在途計入底線）
-- **均衡水位**：$D_{{\\text{{eq}}}} = \\min\\Bigl(D_{{\\text{{target}}}},\\ \\dfrac{{\\sum A_i}}{{\\sum r_i}}\\Bigr)$（目前 $D_{{\\text{{target}}}} = {int(target_days)}$ 日）
-- **ND 店（Tier 1）**：$Q_{{\\text{{out}}}} = N$（全數轉出，ND 不會自動返貨）
-- **低銷多貨 RF 店（Tier 2）**：
-  $$\\text{{保留底線}} = \\max\\bigl(\\text{{Safety}}_i,\\ \\lceil r_i \\times D_{{\\text{{eq}}}} \\rceil\\bigr), \\qquad Q_{{\\text{{out}}}} = \\max\\bigl(0,\\ \\min(A_i - \\text{{保留底線}},\\ N_i)\\bigr)$$
-  > **防返貨鐵律（在途計入底線）**：調出後必滿足 **總可用庫存 $(N_i + P_i - \\text{{轉出量}}) \\ge \\text{{Safety}}_i$**，且實際轉出不超過現時淨庫存 $N_i$；若為 90 日零銷 RF 店仍會守住 Safety，並於「待跟進清單」建議先轉 ND 再清出。
-- **接收端（RF 有銷）**：$\\text{{Target}}_j = \\max\\bigl(\\text{{Safety}}_j,\\ \\lceil r_j \\times D_{{\\text{{eq}}}} \\rceil\\bigr)$、$Q_{{\\text{{need}},j}} = \\max(0,\\ \\text{{Target}}_j - A_j)$；按 **緊急 0 貨 → 周轉天數最短 → 銷量降序** 以**水位拉平法**平均分配。
-
-#### 🟢 情景 2：D001 無貨 — 破 Safety 均衡調撥（預設低銷留 {int(s2_min_keep)} 件）
-- **池內均衡水位**：$D_{{\\text{{eq}}}} = \\min\\Bigl(D_{{\\text{{cap}}}},\\ \\dfrac{{\\sum A_i}}{{\\sum r_i}}\\Bigr)$（上限預設 30 日，計入可轉出 ND 存貨）
-- **ND 店（Tier 1）**：$Q_{{\\text{{out}}}} = N$；**0 銷量 RF 店（Tier 2，非 90 天內新品）**：預設全數轉出
-- **低銷多貨 RF 店（Tier 3）**：當周轉天數 $T_i > D_{{\\text{{eq}}}} \\times 1.2$（設 20% 緩衝帶防無謂互調）時打破 Safety 限制：
-  $$\\text{{保留底線}} = \\max\\bigl({int(s2_min_keep)}\\text{{ 件保底}},\\ \\lceil r_i \\times D_{{\\text{{eq}}}} \\rceil\\bigr), \\qquad Q_{{\\text{{out}}}} = \\max\\bigl(0,\\ \\min(A_i - \\text{{保留底線}},\\ N_i)\\bigr)$$
-- **接收端（RF 有銷）**：$\\text{{Target}}_j = \\lceil r_j \\times D_{{\\text{{eq}}}} \\rceil$（0 貨緊急店至少補至 2 件），同樣以**水位拉平法**平均分配；若 `D001 On Order PO > 0` 自動寫入「待跟進清單」提醒到貨後留意。
-
-#### 🟣 情景 3：D001 無貨 — 集中銷售調撥（預設「標準集中」）
-- **三級抽調**：① ND 店全數轉出 → ② 無銷售 RF 店（非新品）**全數轉出（0 保留）** → ③ 低銷售 RF 店：
-  - **標準集中（預設）**：極低銷（銷量 $\\le 2$ 件）全數轉出；一般低銷保留 $\\min\\bigl(\\lfloor \\text{{Safety}}_i \\times 50\\% \\rfloor,\\ \\max(1, \\lceil r_i \\times 7 \\rceil)\\bigr)$ 其餘盡量轉出。
-  - **極致集中（可選）**：先依總量鎖定 Top $K$ 高銷店，其餘非新品店舖一律盡量清出。
-- **集中接收**：銜接 I14 共用 `transfer_rules` 階梯（$\\le 3$ 件 1 間、4–6 件 2 間、10–30 件最多 5 間……），按銷量權重比例分配，可開 `Tourist → Mix → Non Tourist` 優先與單店封頂 `max(Safety×2, ceil(30r), 3)`。
-        """
-    )
-
-    st_module.dataframe(get_smart_formula_df(), width="stretch", hide_index=True)
-
-    st_module.markdown(
         """
 ---
-### 3️⃣ 水位拉平（平均分配）視覺對比：為何「情景 1 守 Safety」與「情景 2 破 Safety」差異這麼大？
+### 2️⃣ 看圖秒懂範例 1：倉庫「有貨」vs「無貨」怎樣平均分配？
         """
     )
     if SMART_GUIDE_IMG_WATERFILL.exists():
         st_module.image(
             str(SMART_GUIDE_IMG_WATERFILL),
-            caption="圖 2：左圖展示情景 1「在途計入底線防返貨＋平均分配」；右圖展示情景 2「D001 無貨破 Safety 留 2 件保底」多釋放 4 倍貨源",
+            caption="圖 2：左圖示範倉庫有貨時「在途計入守 Safety 防返貨＋缺貨店平分」；右圖示範倉庫無貨時「打破 Safety 留 2 件保底」多釋放 4 倍貨源",
             width="stretch",
         )
 
     st_module.markdown(
         """
 ---
-### 4️⃣ 五大實戰虛擬範例（逐一對照公式與報表結果）
-以下全部採用 100% 虛擬店舖與示範數字，涵蓋三大情景、水位拉平、雙軌同 OM 優先與澳門 `HD` 邊界守衛：
+### 3️⃣ 看圖秒懂範例 2：「斷貨集中銷售」與「先同區再跨區・澳門不調往香港」
         """
     )
     if SMART_GUIDE_IMG_EXAMPLES.exists():
         st_module.image(
             str(SMART_GUIDE_IMG_EXAMPLES),
-            caption="圖 3：四大實戰計算範例速查卡（情景 1／情景 2／情景 3 標準集中／雙軌同跨 OM 與澳門 HD 限制）",
+            caption="圖 3：左圖示範斷貨集中衝銷前後變化（零銷全轉、慢店縮減、集中主力店）；右圖示範「先同 OM 再跨 OM」及系統自動攔截澳門調往香港",
             width="stretch",
         )
 
-    st_module.dataframe(get_smart_examples_df(), width="stretch", hide_index=True)
-
     st_module.markdown(
         """
 ---
-### 5️⃣ 常用參數調校指南（調高 vs 調低的實際效果）
-        """
-    )
-    st_module.dataframe(get_smart_params_guide_df(), width="stretch", hide_index=True)
-
-    st_module.markdown(
-        """
----
-### 6️⃣ OpenRouter AI Decision Model（選用）：為何資料不會外洩？AI 做甚麼決策？
-本模式支援以**用家自選開關（預設關閉）**啟用 OpenRouter Decision Model（System One 機率決策模型），針對 `D001 無貨` 且具供需的 SKU 輔助選擇策略：
-
-1. **為何公司機密資料不會外洩？**
-   - **預設關閉**：未勾選啟用時，100% 純本機運算，零資料離開系統。
-   - **嚴格白名單脫敏**：系統於發送前會徹底剝離 **SKU 編號、品牌（Brand）、商品名稱（SKU Desc）、Buyer、Site Code、店舖名稱、OM 姓名、金額／成本／毛利、供應商**；只送出匿名代號（如 `ITEM_0001`）與純英文抽象統計數值（件數、周轉天數、Top 3 集中度 %、三期走勢枚舉）。
-   - **自動英文化發問**：系統自動把問題與選項轉成英文發送（提升 Decision Model 準確度），回傳後再轉成繁體中文顯示於報表。
-   - **API 金鑰隔離**：金鑰僅存於 Streamlit Secrets 或 Render.com 環境變數，絕不寫入程式碼或匯出檔；付費模型請求另自動附上 `data_collection: deny`。
-2. **AI 負責甚麼決策？（與本機規則嚴格分工）**
-   - **AI 只做策略路由**：為每個 D001 無貨 SKU 平行回答 3 條原子問題——① 情景 2（平均分配）vs 情景 3（集中銷售）、② 標準集中 vs 極致集中、③ 是否推薦跨 OM；僅當 **Confidence ≥ 信心門檻（預設 70%）** 才自動套用，否則保留預設策略並標示「待人工覆核」。
-   - **模型自動備援**：預設使用免費的 `perplexity/pplx-decider-v1.3:free`，若遇 429 限速或免費模型失效，可自動切換至 `google/gemini-decision-1`（另支援 `perplexity/pplx-decider-flash-v1.2`、`typesafe/jev-1.14` 及自訂 OpenRouter Model ID）；如全部不可用，無縫降級回本機規則。
-   - **本機程式碼 100% 把關**：所有算數、Safety 底線（含在途）、低銷留 2 件、水位拉平、同 OM 優先與澳門 `HD` 邊界守衛，永遠由本機程式碼嚴格執行。
+### 4️⃣ 白話看懂「選用 AI 幫手」：AI 負責甚麼？為何公司資料不會外洩？
         """
     )
     if SMART_GUIDE_IMG_AI.exists():
         st_module.image(
             str(SMART_GUIDE_IMG_AI),
-            caption="圖 4：OpenRouter AI Decision Model 決策原理、自動英文化隔離與資料不外洩架構圖",
+            caption="圖 4：紅綠對照一看懂「資料不外洩」（只送匿名數字選擇題，絕不送品牌／貨號／店名／金額）及 AI 與本機規則分工",
             width="stretch",
         )
+
+    st_module.markdown(
+        """
+---
+### 5️⃣ 五大實戰虛擬範例文字速查表（100% 虛擬示範數據）
+        """
+    )
+    st_module.dataframe(get_smart_examples_df(), width="stretch", hide_index=True)
+
+    with st_module.expander("📐 進階稽核參考：完整數學公式與參數影響表（一般用家無須展開）", expanded=False):
+        st_module.markdown(
+            f"""
+- **共用基礎量**：可用淨庫存 $N = \\max(0,\\ \\text{{Shop Stock}} - \\text{{Blocked}})$；在途 $P = \\text{{PO}} + \\text{{Pending}}$；總可用 $A = N + P$；日均銷量 $r = \\text{{P90D}} \\div 90$；周轉天數 $T = A \\div r$。
+- **情景 1（D001 有貨）**：$D_{{\\text{{eq}}}} = \\min({int(target_days)},\\ \\sum A_i / \\sum r_i)$；RF 來源保留 $\\max(\\text{{Safety}}_i, \\lceil r_i \\times D_{{\\text{{eq}}}} \\rceil)$，可轉出 $\\max(0, \\min(A_i - \\text{{保留}}, N_i))$（調後 $A \\ge \\text{{Safety}}$）。
+- **情景 2（D001 無貨平均）**：$D_{{\\text{{eq}}}} = \\min(30,\\ \\sum A_i / \\sum r_i)$；低銷 RF 打破 Safety，保留 $\\max({int(s2_min_keep)}\\text{{ 件}}, \\lceil r_i \\times D_{{\\text{{eq}}}} \\rceil)$，水位拉平平均分配。
+- **情景 3（D001 無貨集中）**：ND 與零銷全出；標準集中下極低銷（$\\le 2$ 件）全出、一般低銷保留 $\\min(\\lfloor \\text{{Safety}}\\times 50\\% \\rfloor, \\max(1, \\lceil 7r \\rceil))$，按 `transfer_rules` 階梯集中配予高銷主力店。
+            """
+        )
+        st_module.dataframe(get_smart_formula_df(), width="stretch", hide_index=True)
+        st_module.dataframe(get_smart_params_guide_df(), width="stretch", hide_index=True)

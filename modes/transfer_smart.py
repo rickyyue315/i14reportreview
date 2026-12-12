@@ -2583,22 +2583,22 @@ def generate_excel_smart_transfer(
         images=[
             {
                 "path": "assets/smart_transfer_overview.png",
-                "section": "⑤ 總流程與核心公式圖解（三大情景自動分流 ＋ 雙軌同 OM 優先）",
+                "section": "⑤ 30 秒對號入座：甚麼情況，按哪個調貨情景按鈕？",
                 "width_px": 920,
             },
             {
                 "path": "assets/smart_transfer_waterfill.png",
-                "section": "⑥ 水位拉平（平均分配）視覺對比：情景 1（守 Safety・在途計入）vs 情景 2（破 Safety・留 2 件）",
+                "section": "⑥ 看圖秒懂範例 1：倉庫有貨（守 Safety）vs 倉庫無貨（破 Safety 留 2 件）平均分配",
                 "width_px": 920,
             },
             {
                 "path": "assets/smart_transfer_examples.png",
-                "section": "⑦ 四大實戰計算範例速查（100% 虛擬示範數據）",
+                "section": "⑦ 看圖秒懂範例 2：斷貨集中銷售前後變化 ＋ 先同區再跨區（澳門不調往香港）",
                 "width_px": 920,
             },
             {
                 "path": "assets/smart_transfer_ai_decision.png",
-                "section": "⑧ OpenRouter AI Decision Model 決策原理與「資料不外洩」架構圖",
+                "section": "⑧ 白話看懂「選用 AI 幫手」：AI 負責甚麼？為何公司資料不會外洩？",
                 "width_px": 920,
             },
         ],
