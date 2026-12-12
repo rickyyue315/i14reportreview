@@ -125,6 +125,19 @@ from views.analyzer_helpers import (
     pick_source_sheet,
     read_source_excel,
 )
+from views.ui_components import (
+    is_mode_processed,
+    now_hkt_time_str,
+    params_snapshot_is_stale,
+    render_dynamic_stepper,
+    render_mode_picker,
+    render_result_context_bar,
+    render_secondary_stats_strip,
+    render_sidebar_required_cols,
+    render_sidebar_workspace_card,
+    render_table_guide_card,
+    render_upload_summary_bar,
+)
 
 def _ensure_widget_defaults(defaults: dict) -> None:
     """為受情景按鈕控制的 widget 初始化並同步 session_state 預設值，避免與 widget default value 衝突。
@@ -273,7 +286,7 @@ def _render_summary_legend(dimension: str, zero_sales: bool = False, shortage: b
         unsafe_allow_html=True,
     )
 
-# 1. 側邊欄設計 (Sidebar)
+# 1. 側邊欄設計 (Sidebar) — 頂端放即時工作狀態卡與釋放記憶體，下方動態顯示本模式必要欄位
 with st.sidebar:
     st.markdown(f"""
     <div class="sidebar-brand-card">
@@ -282,52 +295,36 @@ with st.sidebar:
     </div>
     """, unsafe_allow_html=True)
 
-    # v1.106.3：「釋放記憶體」由側欄底部移至頂端當眼處，配合 5–10 人同時使用時
-    # 需要頻繁釋放記憶體；按鈕邏輯與原本完全相同，只改變位置與可見度。
-    with st.container(border=True):
-        _rss = _process_rss_mb()
-        _mem_top = f"{_rss:.0f} MB" if _rss is not None else "不支援"
-        st.markdown(
-            f'<div style="font-size:0.78rem;color:#64748b;margin-bottom:6px;">'
-            f'目前記憶體用量 · <b style="color:#0369a1;">{_mem_top}</b></div>',
-            unsafe_allow_html=True,
-        )
-        if st.button("🧹 釋放記憶體", type="primary", width="stretch",
-                     help="清除所有快取資料（含 st.cache_data 快取），並移除已上傳的 Excel 檔案，將記憶體歸還系統。清除後需重新上傳檔案。"):
-            for _key in list(st.session_state.keys()):
-                del st.session_state[_key]
-            # 清除 st.cache_data 及模組級 lru_cache（如 transformer 的欄位與 SKU 正規化快取）
-            st.cache_data.clear()
-            _clear_module_caches()
-            # 更換 uploader 的 widget key 徹底釋放已上傳檔案 —
-            # 否則檔案仍掛在 uploader 上，重跑時會即時重新讀取整個 Excel，記憶體不減反增
-            st.session_state.uploader_reset = st.session_state.get("uploader_reset", 0) + 1
-            _release_os_memory()
-            st.rerun()
+    # 即時工作狀態卡（於下方決定模式、載入檔案及完成計算後同步更新）
+    _sb_ws_ph = st.empty()
+
+    # v1.106.3：「釋放記憶體」維持置頂當眼處，配合多人同時使用
+    if st.button("🧹 釋放記憶體", type="primary", width="stretch",
+                 help="清除所有快取資料（含 st.cache_data 快取），並移除已上傳的 Excel 檔案，將記憶體歸還系統。清除後需重新上傳檔案。"):
+        for _key in list(st.session_state.keys()):
+            del st.session_state[_key]
+        st.cache_data.clear()
+        _clear_module_caches()
+        st.session_state.uploader_reset = st.session_state.get("uploader_reset", 0) + 1
+        _release_os_memory()
+        st.rerun()
 
     st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
-    
-    st.info("📖 各模式的詳細說明與核心計算規則，已移至左側選單的「📖 使用說明」頁。")
+
+    # 動態必要欄位（按目前所選模式即時更新，不再 24 模式混寫）
+    _sb_req_ph = st.empty()
 
     with st.expander("📋 系統操作流程", expanded=False):
         st.markdown("""
-        1. 🎯 **選擇模式**：於主頁面頂端選擇分析模式。
-        2. 📂 **上傳檔案**：將 Excel 拖曳至主頁面的上傳區域。
-        3. 🔧 **設定參數**：按需要調整 MTD 日期、調貨門檻或 Safety 基準天數。
-        4. ⚙️ **執行轉換**：點擊「執行報表轉換與分析」。
-        5. 💾 **下載成果**：於儀表板查閱統計資訊，並匯出 Excel 報表。
+        1. 🎯 **選擇模式**：按工作目標點選分類或關鍵字快搜。
+        2. 📂 **上傳檔案**：將 By SKUxShop Excel 拖曳至上傳區域。
+        3. 🔧 **設定參數**：只調整與本模式相關的必要項目。
+        4. ⚙️ **執行分析**：點擊「執行報表轉換與分析」。
+        5. 💾 **檢視與匯出**：透過狀態列與分頁導讀卡核對後下載報表。
         """)
 
-    with st.expander("🔍 必要欄位檢核標準", expanded=False):
-        st.markdown("""
-        共用及各模式必要欄位會按目前選擇的分析模式檢核。
+    st.info("📖 詳細計算公式與易混淆模式對照，見左側「📖 使用說明」。")
 
-        OOS／Safety Stock Review 會使用 `Shop Stock Status` 等模式專用欄位；
-        **Safety Stock x NetStock Review** 不要求 `Shop Stock Status`，專用必要欄位詳見使用說明頁；另建議包含 `RP Type`（RF＝可補貨／ND＝不可補貨，ND 列不作調貨需求方；缺失時全部列按 RF 處理並退回 Shop Nature 維度）。
-
-        另有選用欄位 `""" + "／".join(M2_STOCK_LLM_COLUMNS) + """`（M-2 上上月庫存，LLM＝上上月、LM＝上月、CM＝當月）：僅 **""" + M2_STOCK_LLM_EFFECTIVE_DATE + """** 起的來源報表提供，全部模式皆不檢核、不要求；存在時完整保留於 RAW 明細，缺失時行為不變。
-        """, unsafe_allow_html=True)
-    
     st.markdown(
         '<div class="sidebar-footer-card">'
         f'<b>I14 報表計算工具 v{__version__}</b><br>'
@@ -342,19 +339,14 @@ st.markdown(f"""
 <div class="header-container">
     <div class="header-badge">INVENTORY &amp; REPLENISHMENT ANALYTICS · v{__version__}</div>
     <h1 class="header-title">📊 I14 報表轉換與分析系統</h1>
-    <p class="header-subtitle">上傳 By SKUxShop 來源檔案，一鍵完成庫存異常篩選、多維度統計，並匯出 I14 by SKUxShop_To Buyer 格式報表。</p>
+    <p class="header-subtitle">按工作目標選模式 → 上傳 By SKUxShop 來源檔 → 一鍵分析並匯出標準 Excel 報表。</p>
 </div>
 """, unsafe_allow_html=True)
 
-# 3. 模式選擇器（維持單列，不分組；下方註解說明各模式用途；另加步驟條與分類提示）
-st.markdown("""
-<div class="steps-bar">
-    <div class="step"><span class="n">1</span><b>選擇模式</b><small>下方向常用模式開始</small></div>
-    <div class="step"><span class="n">2</span><b>上傳檔案</b><small>.xlsx，上限 300MB</small></div>
-    <div class="step"><span class="n">3</span><b>設定參數</b><small>只顯示與模式相關選項</small></div>
-    <div class="step"><span class="n">4</span><b>執行並下載</b><small>儀表板預覽＋一鍵匯出</small></div>
-</div>
-""", unsafe_allow_html=True)
+# 動態 4 步驟進度條佔位（會隨選擇模式、載入檔案與完成分析即時刷新狀態）
+_stepper_ph = st.empty()
+
+# 3. 模式清單與 5 款轉貨模式視覺主題
 mode_options = ["Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "Shop Nature SKU結構分析", "NDRF 月份對比", "Safety Stock Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM) (轉貨模式)", "強制清貨（全 SKU） (轉貨模式)", SMART_TRANSFER_MODE_NAME, "Stock Checking", "Safety Stock x NetStock Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
 
 _TRANSFER_MODE_THEME = {
@@ -420,38 +412,9 @@ _TRANSFER_MODE_THEME = {
     },
 }
 
-_transfer_pill_css_rules = []
-for _tm_name, _tm_cfg in _TRANSFER_MODE_THEME.items():
-    if _tm_name in mode_options:
-        _tm_idx = mode_options.index(_tm_name) + 1
-        _transfer_pill_css_rules.append(f"""
-.st-key-mode_selector div[data-testid="stRadio"] > div[role="radiogroup"] > label:nth-child({_tm_idx}) {{
-    background: {_tm_cfg['bg_light']} !important;
-    border: 1.8px solid {_tm_cfg['border']} !important;
-    color: {_tm_cfg['text_dark']} !important;
-    font-weight: 700 !important;
-    box-shadow: 0 2px 6px {_tm_cfg['shadow'].replace('0.36', '0.14').replace('0.34', '0.14')} !important;
-}}
-.st-key-mode_selector div[data-testid="stRadio"] > div[role="radiogroup"] > label:nth-child({_tm_idx}):hover {{
-    transform: translateY(-2px);
-    box-shadow: 0 4px 10px {_tm_cfg['shadow'].replace('0.36', '0.25').replace('0.34', '0.25')} !important;
-}}
-.st-key-mode_selector div[data-testid="stRadio"] > div[role="radiogroup"] > label:nth-child({_tm_idx}):has(input:checked) {{
-    background: {_tm_cfg['bg_active']} !important;
-    border-color: {_tm_cfg['accent']} !important;
-    color: #ffffff !important;
-    box-shadow: 0 4px 12px {_tm_cfg['shadow']} !important;
-}}
-.st-key-mode_selector div[data-testid="stRadio"] > div[role="radiogroup"] > label:nth-child({_tm_idx}):has(input:checked) p,
-.st-key-mode_selector div[data-testid="stRadio"] > div[role="radiogroup"] > label:nth-child({_tm_idx}):has(input:checked) span {{
-    color: #ffffff !important;
-}}
-""")
-
-st.markdown(f"""
+st.markdown("""
 <style>
-{''.join(_transfer_pill_css_rules)}
-.transfer-pill-badge {{
+.transfer-pill-badge {
     display: inline-block;
     padding: 1px 7px;
     border-radius: 999px;
@@ -459,121 +422,55 @@ st.markdown(f"""
     font-weight: 700;
     margin: 2px 3px 2px 0;
     vertical-align: middle;
-}}
-.transfer-compare-grid {{
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 8px;
-    margin: 0.4rem 0 0.9rem 0;
-}}
-@media (max-width: 992px) {{
-    .transfer-compare-grid {{ grid-template-columns: repeat(2, 1fr); }}
-}}
-.transfer-compare-card {{
-    border-radius: 10px;
-    padding: 0.55rem 0.75rem;
-    font-size: 0.78rem;
-    line-height: 1.45;
-    border: 1.5px solid transparent;
-}}
-.transfer-compare-card b {{
-    display: block;
-    font-size: 0.82rem;
-    margin-bottom: 3px;
-}}
-.transfer-guide-box {{
+}
+.transfer-guide-box {
     border-radius: 12px;
     padding: 0.85rem 1.05rem;
     margin: 0.5rem 0 0.9rem 0;
     border-left: 5px solid #0284c7;
-}}
-.transfer-guide-title {{
+}
+.transfer-guide-title {
     font-size: 0.96rem;
     font-weight: 700;
     margin-bottom: 0.35rem;
-}}
-.transfer-guide-row {{
+}
+.transfer-guide-row {
     font-size: 0.86rem;
     line-height: 1.55;
     margin: 0.18rem 0;
-}}
-.site-picker-box {{
+}
+.site-picker-box {
     border-radius: 12px;
     padding: 0.75rem 1rem 0.35rem 1rem;
     margin: 0.5rem 0 0.4rem 0;
-}}
-.site-picker-empty {{
+}
+.site-picker-empty {
     background: linear-gradient(135deg, #fff7ed 0%, #fef2f2 100%);
     border: 2px solid #f97316;
-}}
-.site-picker-ready {{
+}
+.site-picker-ready {
     background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%);
     border: 2px solid #10b981;
-}}
+}
 </style>
 """, unsafe_allow_html=True)
 
-st.markdown("""
-<div class="mode-category-grid">
-    <div class="mode-cat-chip"><b>🔄 調貨與補貨（5 款轉貨模式已用亮色標註）</b>Stock Checking · Safety Stock x NetStock Review · <span class="transfer-pill-badge" style="background:#fef3c7;color:#9a3412;border:1px solid #f59e0b;">🟠 P90D 0 Sales(轉貨)</span><span class="transfer-pill-badge" style="background:#d1fae5;color:#065f46;border:1px solid #10b981;">🟢 ND SKU(轉貨)</span><span class="transfer-pill-badge" style="background:#ede9fe;color:#5b21b6;border:1px solid #8b5cf6;">🟣 ND 清貨(同 OM)</span><span class="transfer-pill-badge" style="background:#ffe4e6;color:#9f1239;border:1px solid #f43f5e;">🔴 強制清貨(全 SKU)</span><span class="transfer-pill-badge" style="background:linear-gradient(135deg,#fae8ff 0%,#fbcfe8 100%);color:#86198f;border:1px solid #d946ef;">✨ 智能情景調撥</span></div>
-    <div class="mode-cat-chip"><b>🔒 安全庫存</b>Safety Stock Review · Safety Stock 月度變化分析</div>
-    <div class="mode-cat-chip"><b>📦 庫存健康</b>Overstock · OOS · Stock Impact · 90 日零銷售 · P90D 0 Sales</div>
-    <div class="mode-cat-chip"><b>✂️ 商品與對比</b>Carry SKU · SKU 精簡 · 店舖精簡 · Shop Nature SKU結構 · NDRF 月份對比 · RAW 明細轉化（含／不含 Value）</div>
-</div>
-""", unsafe_allow_html=True)
-MODE_DESCRIPTIONS = {
-    "Overstock Review": "篩選過剩庫存品項（90 日零銷售或超月均兩倍），估算可轉出貨量；若要全面同時調整高／低 Safety Stock，請改用「Safety Stock Review」。",
-    "OOS Review": "篩選 0 庫存、周轉不足 7 天及 Safety 不足的缺貨品項；若要追查缺貨銷售損失與倉庫斷貨原因，請改用「Stock Impact Analysis」。",
-    "Carry SKU Review": "統計單一月份各店舖實際 Carry SKU 數及 RF／ND 結構；若要比較兩個月份的增減，請用「NDRF 月份對比」。",
-    "SKU 精簡 Review": "針對 RP Type＝ND 的品項評估退倉（Warehouse 建議退倉、Vendor 另有安排）；若要把 ND 貨轉去其他 RF 店舖，請改用 ND 轉貨模式。",
-    "店舖精簡SKU模式": "為全線店舖匯出精簡回覆表，按每間店自身的件數與金額 Top 80%／70% 給出 SCT 參考建議；若只想針對單店或指定多店群組並對比同 Shop Nature，請用「店舖精簡SKU模式(指定店舖)」。",
-    "店舖精簡SKU模式(指定店舖)": "只輸出指定單店（或合併多店群組）的精簡回覆表，同時比對「本店 Top N%」與「同 Shop Nature Top N%」，支援 16 情況表及 Must Carry 清單。",
-    "Shop Nature SKU結構分析": "內部管理層專用：拆解 Tourist／Mix／Non Tourist 三類店舖理想 SKU 寬度、找出單一 Nature 集中 SKU 與其他 Nature 錯配庫存，並附 Adj. SST（Private Label 優先）、Cate／MCH2 與三期平均庫存估算 GMROI（推薦按 Cate／MCH 上傳全線店舖約 10 萬行分批分析）。",
-    "NDRF 月份對比": "對比兩個月份各店舖的 Carry、RF 與 ND With Stock SKU 數量變化（須含 Month 欄）；若要追蹤多月 Safety 與生意影響，請用「Safety Stock 月度變化分析」。",
-    "Safety Stock Review": "全面檢視各店舖安全庫存是否過高或不足，支援五種情景預設與全線總量分配（日常調 Safety 首選）。",
-    "Stock Impact Analysis": "深入分析三期缺貨對銷售造成的損失、區分倉庫斷貨與補貨問題，並找出配置失衡 SKU；只需快速看三期趨勢可用「(簡化)」版。",
-    "Stock Impact Analysis (簡化)": "輕量版缺貨影響分析，快速檢視各 SKU 三期 D001 存貨、店舖總存貨與銷售趨勢（共 4 張工作表）。",
-    "Past 90 Days 0 Sales": "匯出精簡 23 欄明細，嚴格篩選過去四期零銷售且 LM／CM 皆有貨的記錄；若要給店舖填寫 Top 10 回覆表，請用「P90D 0 Sales Review(Shop回覆)」。",
-    "P90D 0 Sales Review(Shop回覆)": "統計 90 日真坐貨零銷售，自動抽出每店最高庫存 Top 10（附空白回覆欄）、Top 20 積壓 SKU 與 Block 數統計；查單店全部明細請用「(個別店舖)」。",
-    "P90D 0 Sales Review(個別店舖)": "供個別店舖查閱自身全部 90 日真坐貨零銷售 SKU（含 MAKE UP 與 Non-MAKE UP，不設 Top 10 上限與回覆欄）。",
-    "P90D 0 Sales Review(轉貨模式)": "派貨型轉貨：選出轉出店舖後，把 90 日零銷積壓貨品（非新上架貨品）集中派給全線銷量最高且有正常補貨的店舖（不限營運區）。",
-    "ND SKU with Stock Review(轉貨模式)": "派貨型轉貨：選出轉出店舖後，把已停補 (ND) 但仍有庫存的貨品集中派給全線有銷量的常規補貨 (RF) 店舖（不限營運區）；若只想補同一營運區缺口，請改用「ND 清貨轉貨(同 OM)」。",
-    "強制清貨（全 SKU） (轉貨模式)": "退倉／換季強制清空：停補貨品 (ND) 全清、常規貨品 (RF) 只留安全庫存，接收店不必有缺口（預設同 OM，可切換為跨 OM）。",
-    SMART_TRANSFER_MODE_NAME: "智能情景調撥：按 D001 有貨／無貨自動分流三大情景（守 Safety 均衡、破 Safety 均衡、集中銷售），一次同時輸出「純同 OM」與「跨 OM（同 OM 優先）」對比方案（限制澳門 HD 不去香港）。",
-    "ND 清貨轉貨(同 OM) (轉貨模式)": "補缺型轉貨：清走指定店舖的已停補 (ND) 庫存（預設只清零銷量，可切換全部 ND），只補「同一營運區 (同 OM)」內有安全庫存缺口的常規店舖，避免跨區調貨。",
-    "Stock Checking": "自動偵測遊客區（Tourist）缺貨且 D001 偏低的 SKU，由 Non Tourist → Mix 單向調撥補足；若要同時審查 Safety 或比較同 OM／不限 OM，請用「Safety Stock x NetStock Review」。",
-    "Safety Stock x NetStock Review": "以調貨事件同時審查 Safety Stock 設定，並並列「不限 OM」與「同 OM」兩套調貨明細（支援雙向調貨、ND 優先、銷量再平衡與退 D001）。",
-    "Safety Stock 月度變化分析": "追蹤多個月 Safety Stock 原始值與 RF↔ND 轉變對月化生意的影響（須含 MONTH／YEAR 欄，不計算新建議值）。",
-    "RAW 明細轉化": "純清理來源檔（剔除合計與 Marketing）並由 Item_Shop 解析出 SKU Desc 與 Shop Name，保留全部欄位（含 Value 金額欄）。",
-    "RAW 明細轉化 (不含 Value)": "與「RAW 明細轉化」相同，但自動刪除所有欄名含 Value 的金額欄（Valuation Class 保留），方便轉發前線。",
-}
-current_mode = st.radio("🎯 選擇分析模式（5 款亮色標註為轉貨／清貨專用模式）", mode_options, horizontal=True, index=0, key="mode_selector")
-_active_tm = _TRANSFER_MODE_THEME.get(current_mode)
-if _active_tm:
-    st.markdown(
-        f'<div class="mode-desc-banner" style="background:{_active_tm["bg_light"]};border-color:{_active_tm["border"]};border-left:5px solid {_active_tm["accent"]};">'
-        f'<span class="mode-tag" style="background:{_active_tm["accent"]};">{_active_tm["short"]}</span>'
-        f'<b>模式用途：</b>{MODE_DESCRIPTIONS.get(current_mode, "")}'
-        f'<span class="mode-guide-hint">（詳細規則見左側「📖 使用說明」）</span></div>',
-        unsafe_allow_html=True,
+# 判斷先前是否已有分析結果（已有結果時自動收摺步驟 1–2，讓結果儀表板躍居視線中心）
+_has_any_prev_result = any(
+    bool(st.session_state.get(_pk))
+    for _pk in (
+        "processed", "oos_processed", "carry_processed", "nd_processed",
+        "shopslim_processed", "shopslimsite_processed", "assort_processed",
+        "ndrf_comp_processed", "combined_processed", "stock_impact_processed",
+        "stock_impact_simp_processed", "p90ds_processed", "op90d_processed",
+        "op90ds_processed", "op90dt_processed", "ndtr_processed", "fclr_processed",
+        "ndclr_processed", "smarttr_processed", "stock_chk_processed",
+        "hybrid_processed", "safm_processed", "rawc_processed",
     )
-    _cmp_cards = []
-    for _cm_name, _cm_cfg in _TRANSFER_MODE_THEME.items():
-        _is_cur = (_cm_name == current_mode)
-        _border_style = f"2px solid {_cm_cfg['accent']}" if _is_cur else f"1px solid {_cm_cfg['border']}"
-        _bg_style = _cm_cfg["bg_light"] if _is_cur else "#ffffff"
-        _cur_tag = "（目前選擇）" if _is_cur else ""
-        _cmp_cards.append(
-            f'<div class="transfer-compare-card" style="background:{_bg_style};border:{_border_style};">'
-            f'<b style="color:{_cm_cfg["text_dark"]};">{_cm_cfg["short"]}{_cur_tag}</b>'
-            f'<span style="color:#334155;">{_cm_cfg["purpose"]}</span></div>'
-        )
-    st.markdown(f'<div class="transfer-compare-grid">{"".join(_cmp_cards)}</div>', unsafe_allow_html=True)
-else:
-    st.markdown(
-        f'<div class="mode-desc-banner"><span class="mode-tag">{current_mode}</span><b>模式用途：</b>{MODE_DESCRIPTIONS.get(current_mode, "")}<span class="mode-guide-hint">（詳細規則與選型對照見左側「📖 使用說明」）</span></div>',
-        unsafe_allow_html=True,
-    )
+)
+
+with st.expander("🎯 步驟 1：選擇分析模式（點此展開切換）", expanded=not _has_any_prev_result):
+    current_mode = render_mode_picker(mode_options, _TRANSFER_MODE_THEME)
 
 # 3a. 分類維度選項（Safety Stock x NetStock Review／Stock Checking／Safety Stock Review 共用）
 _DIMENSION_OPTIONS = {
@@ -1058,104 +955,150 @@ def _render_transfer_results(mode_key: str) -> None:
         """, unsafe_allow_html=True)
 
     st.markdown(f'<div class="section-banner"><h3>{_cfg["title"]}</h3></div>', unsafe_allow_html=True)
-    _top_download_button(_excel_data, _cfg["top_prefix"], f"dl_top_{_cfg['widget_key']}")
+
+    # 組合本次套用參數晶片（取代多行散落 caption）
+    _tr_chips = []
     if mode_key in (_NDTR_MODE, _OP90DT_MODE):
-        _receiver_limit = _stats.get("receiver_limit")
-        st.caption(f"🎯 每個 SKU 接收店舖：{receiver_limit_label(_receiver_limit)}。")
+        _tr_chips.append(f"接收店上限：{receiver_limit_label(_stats.get('receiver_limit'))}")
     if mode_key == _FCLR_MODE:
-        st.caption(f"🗂️ 配對範圍：{force_scope_label(_stats.get('match_scope'))}。")
-        st.caption(f"📦 接收上限：{force_capacity_label()}。")
-        st.caption(
-            "📦 缺口判定：總庫存（淨 + 在途 PO／Pending Receive）。"
-            if _stats.get("use_total_stock") else
-            "📦 缺口判定：淨庫存（Shop Stock Qty (CM)）。"
-        )
-        st.caption(
-            f"🧹 清貨來源：ND {int(_stats.get('nd_out_qty', 0)):,} 件、RF（保留 Safety）"
-            f" {int(_stats.get('rf_out_qty', 0)):,} 件；清單為上載檔全部 SKU"
-            + (f"（另限 {int(_stats.get('sku_list_size', 0)):,} 個指定 SKU）。"
-               if _stats.get("sku_list_size") else "。")
-        )
+        _tr_chips.append(f"配對範圍：{force_scope_label(_stats.get('match_scope'))}")
+        _tr_chips.append("缺口判定：總庫存（含在途）" if _stats.get("use_total_stock") else "缺口判定：淨庫存")
+        _tr_chips.append(f"ND {int(_stats.get('nd_out_qty', 0)):,} 件 · RF {int(_stats.get('rf_out_qty', 0)):,} 件")
+        if _stats.get("sku_list_size"):
+            _tr_chips.append(f"指定 SKU：{int(_stats.get('sku_list_size', 0)):,} 款")
     if mode_key == _NDCLR_MODE:
-        st.caption(f"🎯 清貨範圍：{clear_scope_label(_stats.get('scope'))}。")
-        st.caption(
-            "🎯 每個來源的接收店數："
-            f"{clear_receiver_cap_label(_stats.get('receiver_limit'), _stats.get('receiver_mult'), _stats.get('receiver_floor'))}。"
-        )
-        if _stats.get("merge_lines"):
-            st.caption("🧾 已另出「合併轉貨單」工作表（同一接收店同一 SKU 合併成一行）。")
-        st.caption(
-            "📦 缺貨判定：總庫存（淨 + 在途 PO／Pending Receive）。"
-            if _stats.get("use_total_stock") else
-            "📦 缺貨判定：淨庫存（Shop Stock Qty (CM)）。"
-        )
+        _tr_chips.append(f"清貨範圍：{clear_scope_label(_stats.get('scope'))}")
+        _tr_chips.append("缺貨判定：總庫存（含在途）" if _stats.get("use_total_stock") else "缺貨判定：淨庫存")
         if _stats.get("allow_rf_source"):
-            st.caption(
-                f"🔁 RF 過剩作來源：已啟用，本次由 RF 過剩轉出 {int(_stats.get('rf_out_qty', 0)):,} 件"
-                f"（{int(_stats.get('rf_src_skus', 0)):,} 個 SKU）。"
-            )
-        else:
-            st.caption("🔁 RF 只收不出（只有 ND 店舖作來源）。")
-        _ndclr_excl = list(_stats.get("exclude_source_natures") or [])
-        st.caption(
-            "🚫 不作來源的 Shop Nature：" + "、".join(_ndclr_excl) + "（仍可接收）。"
-            if _ndclr_excl else
-            "🚫 不作來源的 Shop Nature：無（所有 Nature 均可作來源）。"
-        )
-        st.caption(
-            "🎯 接收優先次序：Tourist → Mix → Non Tourist（同級缺口先補前者）。"
-            if _stats.get("receiver_priority") else
-            "🎯 接收優先次序：同級缺口按 Sold Qty (P90D) 降序（不設 Nature 優先）。"
-        )
+            _tr_chips.append(f"含 RF 過剩來源（{int(_stats.get('rf_out_qty', 0)):,} 件）")
+        if _stats.get("merge_lines"):
+            _tr_chips.append("含「合併轉貨單」")
+        _tr_chips.append("優先：Tourist→Mix→NT" if _stats.get("receiver_priority") else "優先：按 P90D 銷量")
     if _stats.get("receiver_cap"):
-        st.caption("📦 接收量上限：接收店按「補到 14 日」需求封頂（Sold Qty (P90D) ÷ 90 × 14 − 調前庫存，最低 0）；超出部分保留於原店舖。")
+        _tr_chips.append("接收封頂：補到 14 日")
 
-    for _row_i in range(0, len(_cfg["cards"]), 4):
-        _row = _cfg["cards"][_row_i:_row_i + 4]
-        _cols = st.columns(len(_row))
-        for _col, (_t, _k, _d, _c) in zip(_cols, _row):
-            with _col:
-                _card(_t, f"{int(_stats.get(_k, 0)):,}", _d, _c)
-        if _row_i + 4 < len(_cfg["cards"]):
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+    render_result_context_bar(
+        mode_name=mode_key,
+        file_name=st.session_state.get("_ui_file_name"),
+        valid_rows=st.session_state.get("_ui_valid_rows"),
+        param_chips=_tr_chips,
+        blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+    )
+    _top_download_button(_excel_data, _cfg["top_prefix"], f"dl_top_{_cfg['widget_key']}")
 
+    # 精細規則補充摺疊保留，確保資訊零遺漏
+    with st.expander("📋 檢視本次轉貨參數細項", expanded=False):
+        if mode_key in (_NDTR_MODE, _OP90DT_MODE):
+            st.caption(f"🎯 每個 SKU 接收店舖：{receiver_limit_label(_stats.get('receiver_limit'))}。")
+        if mode_key == _FCLR_MODE:
+            st.caption(f"🗂️ 配對範圍：{force_scope_label(_stats.get('match_scope'))}。")
+            st.caption(f"📦 接收上限：{force_capacity_label()}。")
+            st.caption(
+                "📦 缺口判定：總庫存（淨 + 在途 PO／Pending Receive）。"
+                if _stats.get("use_total_stock") else
+                "📦 缺口判定：淨庫存（Shop Stock Qty (CM)）。"
+            )
+        if mode_key == _NDCLR_MODE:
+            st.caption(f"🎯 清貨範圍：{clear_scope_label(_stats.get('scope'))}。")
+            st.caption(
+                "🎯 每個來源的接收店數："
+                f"{clear_receiver_cap_label(_stats.get('receiver_limit'), _stats.get('receiver_mult'), _stats.get('receiver_floor'))}。"
+            )
+            _ndclr_excl = list(_stats.get("exclude_source_natures") or [])
+            st.caption(
+                "🚫 不作來源的 Shop Nature：" + "、".join(_ndclr_excl) + "（仍可接收）。"
+                if _ndclr_excl else
+                "🚫 不作來源的 Shop Nature：無（所有 Nature 均可作來源）。"
+            )
+        if _stats.get("receiver_cap"):
+            st.caption("📦 接收量上限：接收店按「補到 14 日」需求封頂（Sold Qty (P90D) ÷ 90 × 14 − 調前庫存，最低 0）；超出部分保留於原店舖。")
+
+    # 分層 KPI：突出 4 個核心轉貨數量指標，其餘覆蓋統計收為緊湊單列
+    _card_map = {k: (t, d, c) for (t, k, d, c) in _cfg["cards"]}
+    _primary_keys = ["out_qty", "alloc_qty", "unalloc_qty", "plan_lines"]
+    _p_cols = st.columns(4)
+    for _col, _pk in zip(_p_cols, _primary_keys):
+        _t, _d, _c = _card_map[_pk]
+        with _col:
+            _card(_t, f"{int(_stats.get(_pk, 0)):,}", _d, _c)
+
+    render_secondary_stats_strip([
+        ("🏪 轉出店舖", f"{int(_stats.get('out_sites', 0)):,} 間"),
+        ("📦 轉出 SKU", f"{int(_stats.get('out_skus', 0)):,} 款"),
+        ("🛒 接收店舖", f"{int(_stats.get('in_sites', 0)):,} 間"),
+        ("⚠️ 未分配 SKU", f"{int(_stats.get('unalloc_skus', 0)):,} 款"),
+    ])
 
     st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
     tab_plan, tab_out, tab_in, tab_sku, tab_mch = st.tabs([
-        "🧾 轉貨單", "🏪 轉出店舖彙總", "🛒 接收店舖彙總", "🔢 SKU 轉貨彙總", "🏷️ MCH1 分類彙總",
+        "⭐ 轉貨單（建議先看）", "🏪 轉出店舖彙總", "🛒 接收店舖彙總", "🔢 SKU 轉貨彙總", "🏷️ MCH1 分類彙總",
     ])
     with tab_plan:
-        st.markdown("#### 轉出店 → 接收店 轉貨單（按轉出店、SKU 排序）")
+        _plan_n = len(_plan_df) if _plan_df is not None else 0
+        render_table_guide_card(
+            "轉出店 → 接收店 轉貨單",
+            sheet_name="轉貨單",
+            granularity="每行 ＝ 1 筆配對（轉出店 × 接收店 × SKU）",
+            audience="店務／物流安排執貨與收貨",
+            scope_text=(f"預覽前 2,000 行／共 {_plan_n:,} 行（完整見 Excel）" if _plan_n > 2000 else f"共 {_plan_n:,} 筆配對行"),
+            note="按轉出店舖與 SKU 排序，方便轉出店直接按清單執貨。",
+        )
         if _plan_df is not None and not _plan_df.empty:
             _plan_show = _plan_df.copy()
             if "接收店銷售佔比 (同 SKU)" in _plan_show.columns:
                 _plan_show["接收店銷售佔比 (同 SKU)"] = (_plan_show["接收店銷售佔比 (同 SKU)"] * 100).round(1).astype(str) + "%"
             st.dataframe(_plan_show.head(2000), width='stretch', hide_index=True)
-            if len(_plan_df) > 2000:
-                st.caption(f"僅顯示前 2,000 行，完整 {len(_plan_df):,} 行將包含在下載的 Excel 報表中。")
         else:
             st.info("無符合資料")
     with tab_out:
-        st.markdown("#### 各轉出店舖的轉出、已分配與未分配數量")
+        _out_n = len(_out_df) if _out_df is not None else 0
+        render_table_guide_card(
+            "轉出店舖彙總",
+            sheet_name="轉出店舖彙總",
+            granularity="每行 ＝ 1 間轉出店舖總計",
+            audience="區經理／轉出店核對總執貨件數與未清出餘量",
+            scope_text=f"共 {_out_n:,} 間店舖",
+        )
         if _out_df is not None and not _out_df.empty:
             st.dataframe(_out_df, width='stretch', hide_index=True)
         else:
             st.info("無符合資料")
     with tab_in:
-        st.markdown("#### 各接收店舖的接收數量與接收前後庫存")
+        _in_n = len(_in_df) if _in_df is not None else 0
+        render_table_guide_card(
+            "接收店舖彙總",
+            sheet_name="接收店舖彙總",
+            granularity="每行 ＝ 1 間接收店舖總計",
+            audience="區經理／接收店核對預計收貨件數與調後庫存",
+            scope_text=f"共 {_in_n:,} 間店舖",
+        )
         if _in_df is not None and not _in_df.empty:
             st.dataframe(_in_df, width='stretch', hide_index=True)
         else:
             st.info("無符合資料")
     with tab_sku:
-        st.markdown("#### 各 SKU 的轉出、接收與未分配結果（未分配量由大至小）")
+        _sku_n = len(_sku_df) if _sku_df is not None else 0
+        render_table_guide_card(
+            "SKU 轉貨彙總",
+            sheet_name="SKU 轉貨彙總",
+            granularity="每行 ＝ 1 個 SKU 全線轉出／分配／未分配合計",
+            audience="採購人員追查未能全數清出的滯銷／ND 貨品",
+            scope_text=f"共 {_sku_n:,} 個 SKU（按未分配量由大至小排序）",
+        )
         if _sku_df is not None and not _sku_df.empty:
             st.dataframe(_sku_df, width='stretch', hide_index=True)
         else:
             st.info("無符合資料")
     with tab_mch:
-        st.markdown("#### 按 Adj. MCH1 的分類結果（轉出、接收與未分配）")
+        _mch_n = len(_mch_df) if _mch_df is not None else 0
+        render_table_guide_card(
+            "MCH1 分類彙總",
+            sheet_name="MCH1 分類彙總",
+            granularity="每行 ＝ 1 個 Adj. MCH1 大類彙總",
+            audience="管理層快速掌握各大類清貨與分配進度",
+            scope_text=f"共 {_mch_n:,} 個大類",
+        )
         if _mch_df is not None and not _mch_df.empty:
             st.dataframe(_mch_df, width='stretch', hide_index=True)
         else:
@@ -1228,13 +1171,49 @@ if prev_mode is not None and prev_mode != current_mode:
 st.session_state.mode = current_mode
 mode = current_mode
 
-# 6. 檔案上傳區域（key 隨 uploader_reset 變化，「釋放記憶體」按鈕藉此徹底清除已上傳檔案）
-uploaded_file = st.file_uploader(
-    "📂 上傳 By SKUxShop 原始 Excel 檔案 (.xlsx)",
-    type=["xlsx"],
-    key=f"src_uploader_{st.session_state.get('uploader_reset', 0)}",
-    help="支援標準 Excel (.xlsx) 格式，檔案上限 300MB；店舖精簡SKU模式(指定店舖) 已針對 80 萬行大數據優化"
+_is_curr_processed = is_mode_processed(mode, st.session_state, MODE_KEYS)
+
+# 6. 檔案上傳區域（已有分析結果時自動收摺，釋放畫面空間；widget key 不變，不會重設已上傳檔案）
+with st.expander("📂 步驟 2：上傳來源 Excel 檔案（點此展開更換檔案）", expanded=not _is_curr_processed):
+    uploaded_file = st.file_uploader(
+        "📂 上傳 By SKUxShop 原始 Excel 檔案 (.xlsx)",
+        type=["xlsx"],
+        key=f"src_uploader_{st.session_state.get('uploader_reset', 0)}",
+        help="支援標準 Excel (.xlsx) 格式，檔案上限 300MB；店舖精簡SKU模式(指定店舖) 已針對 80 萬行大數據優化"
+    )
+
+_M2_SIDEBAR_NOTE = (
+    f"另有選用欄位 `{'／'.join(M2_STOCK_LLM_COLUMNS)}`（{M2_STOCK_LLM_EFFECTIVE_DATE} 起新增）："
+    "全部模式皆不要求，存在時自動保留於 RAW 並參與 90 日有貨準則。"
 )
+
+
+def _sync_live_chrome() -> None:
+    """同步刷新頂部動態進度條、側邊欄工作狀態卡與動態必要欄位。"""
+    _fn = uploaded_file.name if uploaded_file is not None else None
+    _vr = st.session_state.get("_ui_valid_rows") if uploaded_file is not None else None
+    _proc = is_mode_processed(mode, st.session_state, MODE_KEYS)
+    with _stepper_ph.container():
+        render_dynamic_stepper(
+            mode,
+            has_file=(uploaded_file is not None),
+            file_name=_fn,
+            valid_rows=_vr,
+            is_processed=_proc,
+        )
+    with _sb_ws_ph.container():
+        render_sidebar_workspace_card(
+            mode,
+            file_name=_fn,
+            valid_rows=_vr,
+            is_processed=_proc,
+            rss_mb=_process_rss_mb(),
+        )
+    with _sb_req_ph.container():
+        render_sidebar_required_cols(mode, _M2_SIDEBAR_NOTE)
+
+
+_sync_live_chrome()
 
 # 7. 處理上傳的檔案
 if uploaded_file is not None:
@@ -1327,9 +1306,6 @@ if uploaded_file is not None:
         """, unsafe_allow_html=True)
         st.stop()
 
-    # 顯示上傳檔案基本資訊與預覽卡片
-    st.markdown('<div class="section-banner"><h3>📊 來源檔案成功載入</h3></div>', unsafe_allow_html=True)
-    
     # Streamlit 每次互動（任何 widget 變更）都會重跑整頁；80 萬行時 count_valid_source_rows
     # 約 0.5 秒，以檔案 key 快取結果，避免每次點擊、每次切換模式都重算一次。
     _counts_cache = st.session_state.get("valid_row_counts")
@@ -1345,105 +1321,30 @@ if uploaded_file is not None:
         }
     else:
         _valid_rows, _excluded_rows = _counts_cache["valid"], _counts_cache["excluded"]
-    _row_desc = (
-        f"原始 {len(df_input):,} 行｜已剔除 {_excluded_rows:,} 行合計／註腳與空白列"
-        if _excluded_rows else f"原始 {len(df_input):,} 行，全部為明細列"
-    )
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.markdown(f"""
-        <div class="metric-card" style="border-left-color: #10b981;">
-            <div class="metric-title">檔案解析狀態</div>
-            <div class="metric-value" style="color: #10b981;">驗證通過</div>
-            <div class="metric-desc">檔案格式符合解析標準</div>
-        </div>
-        """, unsafe_allow_html=True)
-    with col2:
-        st.markdown(f"""
-        <div class="metric-card" style="border-left-color: #3B82F6;">
-            <div class="metric-title">有效資料行數</div>
-            <div class="metric-value">{_valid_rows:,}</div>
-            <div class="metric-desc">{_row_desc}</div>
-        </div>
-        """, unsafe_allow_html=True)
-    with col3:
-        st.markdown(f"""
-        <div class="metric-card" style="border-left-color: #F59E0B;">
-            <div class="metric-title">欄位總數</div>
-            <div class="metric-value">{len(df_input.columns)}</div>
-            <div class="metric-desc">原始資料欄數 (Columns)</div>
-        </div>
-        """, unsafe_allow_html=True)
-        
-    st.markdown("<div style='margin-top: 20px;'></div>", unsafe_allow_html=True)
 
-    # 大檔記憶體提示：Streamlit 每個使用者的 session 各自保留一份 df_input（不會跨 session 共用），
-    # 80 萬行實測常駐約 1.6GB、執行峰值約 2.3–2.6GB（另加上傳檔本身的位元組）。
-    if len(df_input) >= 300_000:
-        _est_steady = len(df_input) * 1.9e-6
-        _est_peak = len(df_input) * 2.9e-6
-        st.info(
-            f"📦 **大檔提示**：此檔 {len(df_input):,} 行。Streamlit 每個使用者的 session 會各自保留"
-            f"一份已解析資料，實測約需 **{_est_steady:.1f} GB 常駐、{_est_peak:.1f} GB 峰值**記憶體"
-            "（另加上傳檔本身的位元組）。建議：① 同一時間只讓 1–2 人執行；"
-            "② 下載完成後按側欄頂端「🧹 釋放記憶體」把資料還給系統；"
-            "③ 伺服器至少預留 4GB RAM（80 萬行、2 人同時使用建議 8GB 以上）。"
-        )
-
-    # 2026-10-26 起來源報表新增的 M-2（上上月）庫存欄位：選用欄位，偵測到即提示已識別；
-    # 舊月份檔案沒有這些欄位，不顯示任何提示，行為不變。
     _m2_cols = available_m2_stock_columns(df_input)
-    if _m2_cols:
-        st.info(
-            f"偵測到 {M2_STOCK_LLM_EFFECTIVE_DATE} 起來源報表新增的 M-2（上上月）庫存欄位："
-            f"**{', '.join(f'`{c}`' for c in _m2_cols)}**。"
-            "系統已識別這些欄位並會在 RAW 明細完整保留；屬選用欄位，任何模式皆不要求。"
-            "P90D 0 Sales 相關模式已將 LLM 納入 90 日有貨準則（欄存在時須大於 0，M-2 無貨者排除）；"
-            "店舖精簡SKU模式的存貨判定擴為 LLM／LM／CM 任一大於 0。"
-        )
-
-    # 2026-11-24 起來源報表新增「Shop Blocked Qty (CM)」（店舖已安排退貨，PowerBI 尚未由
-    # Shop Stock Qty (CM) 扣減）：所有模式計算時自動扣減，此處只顯示扣減概況供核對。
     _blocked_info = shop_blocked_qty_summary(df_input)
-    if _blocked_info["available"]:
-        if _blocked_info["rows"]:
-            _value_note = (
-                f"「Shop Stock Value (CM)」按同一比例自動調減，合計 **${_blocked_info['value_deduction']:,.2f}**。"
-                if _blocked_info["value_available"]
-                else ""
-            )
-            st.info(
-                f"偵測到「{_SHOP_BLOCKED_QTY_COLUMN}」（店舖已安排退貨、系統尚未扣減）："
-                f"**{_blocked_info['rows']:,} 列、合計 {_blocked_info['blocked_qty']:,.0f} 件**。"
-                "所有模式的「Shop Stock Qty (CM)」計算已先扣減此欄（扣減後為 0 的列不會再被當作有貨）；"
-                f"{_value_note}"
-                f"「{_SHOP_BLOCKED_QTY_COLUMN}」欄原樣保留在 RAW／Export 供核對。"
-            )
-            if _blocked_info["over_rows"]:
-                st.warning(
-                    f"有 {_blocked_info['over_rows']:,} 列的「{_SHOP_BLOCKED_QTY_COLUMN}」大於"
-                    "「Shop Stock Qty (CM)」，計算時已按 0 件處理（件數不會出現負數）；"
-                    "Shop Stock Value (CM) 按可扣減比例調減。請向 PowerBI 核對來源數據。"
-                )
-        else:
-            st.caption(
-                f"ℹ️ 偵測到「{_SHOP_BLOCKED_QTY_COLUMN}」欄，但全部為 0（沒有店舖已安排退貨的件數），"
-                "各項計算不受影響。"
-            )
 
-    # 預覽原始資料摺疊區塊
-    with st.expander("🔍 預覽前 20 筆原始資料", expanded=False):
-        st.dataframe(df_input.head(20), width='stretch')
-        st.caption(f"目前顯示第 1 至第 20 筆明細（總共 {len(df_input):,} 筆原始資料）")
-        if _excluded_rows:
-            st.caption(
-                f"ℹ️ 表格尾部的「Total」合計列與「Applied filters」註腳已自動剔除"
-                f"（共 {_excluded_rows:,} 行），不參與任何計算。"
-            )
-        if _blocked_info["available"] and _blocked_info["rows"]:
-            st.caption(
-                f"ℹ️ 此處顯示來源檔原始數值（未扣減）；實際計算時已先扣走「{_SHOP_BLOCKED_QTY_COLUMN}」。"
-            )
+    st.session_state["_ui_file_name"] = uploaded_file.name
+    st.session_state["_ui_valid_rows"] = int(_valid_rows)
+    st.session_state["_ui_blocked_qty"] = float(_blocked_info.get("blocked_qty", 0) or 0)
+
+    # 精簡檔案載入摘要列（以狀態徽章取代三個大型藍色方塊，詳情與前 20 筆預覽收於單一摺疊區）
+    render_upload_summary_bar(
+        file_name=uploaded_file.name,
+        raw_rows=len(df_input),
+        valid_rows=int(_valid_rows),
+        excluded_rows=int(_excluded_rows),
+        col_count=len(df_input.columns),
+        read_seconds=st.session_state.get("df_read_seconds"),
+        m2_cols=_m2_cols,
+        m2_effective_date=M2_STOCK_LLM_EFFECTIVE_DATE,
+        blocked_info=_blocked_info,
+        blocked_col_name=_SHOP_BLOCKED_QTY_COLUMN,
+        df_preview=df_input.head(20),
+    )
+
+    _sync_live_chrome()
 
     # P0：全域匯出選項（各模式共用，略過 RAW 明細可省三至七成匯出時間）
     # RAW 明細轉化（含／不含 Value）的產出即為 RAW 工作表、店舖精簡SKU模式的產出即為 Export 明細、公司級SKU理想數量分析按 SKU 彙總，不提供略過選項
@@ -2212,6 +2113,20 @@ if uploaded_file is not None:
                 st.session_state.combined_sales_oos_days = _ss_sales_oos
                 st.session_state.combined_sales_overstock_days = _ss_sales_over
                 st.session_state.combined_sales_overstock_min_units = _ss_sales_minu
+                st.session_state.combined_run_time = now_hkt_time_str()
+                st.session_state.combined_params_snapshot = {
+                    "scenario": _ss_scenario_label,
+                    "safety_mode": safety_mode_value,
+                    "safety_basis": _ss_safety_basis,
+                    "safety_days": dict(_ss_safety_days),
+                    "dimension": _ss_dimension,
+                    "momentum": bool(_ss_momentum_on),
+                    "band_floor": dict(_ss_band_floor or {}),
+                    "deadband_units": int(_ss_deadband_units or 0),
+                    "max_drop_pct": _ss_max_drop_pct,
+                    "mtd_date": str(mtd_date),
+                    "shop_natures": sorted(selected_shop_natures),
+                }
             except Exception as e:
                 _prog2.empty()
                 _tb = traceback.format_exc()
@@ -2231,21 +2146,52 @@ if uploaded_file is not None:
             categories = st.session_state.combined_categories
             excel_data = st.session_state.combined_excel_data
 
+            _ss_cur_snap = {
+                "scenario": _ss_scenario_label,
+                "safety_mode": safety_mode_value,
+                "safety_basis": _ss_safety_basis,
+                "safety_days": dict(_ss_safety_days),
+                "dimension": _ss_dimension,
+                "momentum": bool(_ss_momentum_on),
+                "band_floor": dict(_ss_band_floor or {}),
+                "deadband_units": int(_ss_deadband_units or 0),
+                "max_drop_pct": _ss_max_drop_pct,
+                "mtd_date": str(mtd_date),
+                "shop_natures": sorted(selected_shop_natures),
+            }
+            _ss_applied_snap = st.session_state.get("combined_params_snapshot") or _ss_cur_snap
+            _ss_is_stale = params_snapshot_is_stale(st.session_state.get("combined_params_snapshot"), _ss_cur_snap)
+
             st.markdown('<div class="section-banner"><h3>📈 Safety Stock 數據分析摘要 (Safety Stock Analysis Dashboard)</h3></div>', unsafe_allow_html=True)
             _run_basis_label = {
                 "rate": "月銷倍率 (X/Y)", "turnday": "周轉天數 (按 Nature)",
                 "envelope": "雙基準包絡 (取較嚴)", "service": "服務水平 (統計)",
             }.get(st.session_state.get("combined_basis", "turnday"), "周轉天數 (按 Nature)")
-            _run_extras = []
+            _ss_applied_days = _ss_applied_snap.get("safety_days") or _ss_safety_days
+            _ss_applied_dir = "只可增加" if _ss_applied_snap.get("safety_mode") == "increase_only" else "可加可減"
+            _ss_applied_dim_lbl = _HYBRID_DIMENSION_LABELS.get(st.session_state.get("combined_dimension") or "nature", "Shop Nature")
+            _ss_chips = [
+                f"情景：{_ss_applied_snap.get('scenario', '自訂參數')}",
+                f"方向：{_ss_applied_dir}",
+                f"基準：{_run_basis_label}",
+                f"天數：{_ss_applied_days.get('Tourist', 10)}/{_ss_applied_days.get('Mix', 9)}/{_ss_applied_days.get('Non Tourist', 7)}日",
+                f"分組：{_ss_applied_dim_lbl}",
+            ]
             if st.session_state.get("combined_momentum"):
-                _run_extras.append("需求動能調整")
+                _ss_chips.append("已啟用：需求動能調整")
             if st.session_state.get("combined_band_floor"):
-                _run_extras.append("銷量帶分級保底")
-            st.caption(
-                f"本次 Safety 計算基準：**{_run_basis_label}**"
-                + (f"；另已啟用 **{'、'.join(_run_extras)}**（可與上一次輸出比較差異）" if _run_extras else "")
+                _ss_chips.append("已啟用：銷量帶分級保底")
+
+            render_result_context_bar(
+                mode_name="Safety Stock Review",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=_ss_chips,
+                run_time_hkt=st.session_state.get("combined_run_time"),
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+                is_stale=_ss_is_stale,
             )
-            _top_download_button(excel_data, "I14 Safety Stock Review", "dl_top_combined")
+            _top_download_button(excel_data, "I14 Safety Stock Review", "dl_top_combined", disabled=_ss_is_stale)
 
             _total_row = summary_df[summary_df["Buyer"] == "總計"]
             if _total_row.empty:
@@ -2262,6 +2208,7 @@ if uploaded_file is not None:
 
             safety_change_total = int(pd.to_numeric(raw_df.get("Safety Qty Change", pd.Series(0, index=raw_df.index)), errors="coerce").fillna(0).sum())
 
+            # 分層 KPI：突出 4 個核心決策數字，覆蓋範圍改以單列輔助條呈現
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
                 st.markdown(f"""
@@ -2273,41 +2220,13 @@ if uploaded_file is not None:
                 """, unsafe_allow_html=True)
             with r1_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #3b82f6;">
-                    <div class="metric-title">影響採購人員數 (Buyers)</div>
-                    <div class="metric-value" style="color: #3b82f6;">{total_buyers:,}</div>
-                    <div class="metric-desc">位採購人員名下有需審查品項</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with r1_col3:
-                st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8b5cf6;">
-                    <div class="metric-title">影響品牌總數 (Brands)</div>
-                    <div class="metric-value" style="color: #8b5cf6;">{total_brands:,}</div>
-                    <div class="metric-desc">個品牌包含需審查商品</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with r1_col4:
-                st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
-                    <div class="metric-title">影響SKU總數</div>
-                    <div class="metric-value" style="color: #10b981;">{total_skus:,}</div>
-                    <div class="metric-desc">個包含需審查商品(SKUs)</div>
-                </div>
-                """, unsafe_allow_html=True)
-
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
-
-            r2_col1, r2_col2, r2_col3, r2_col4 = st.columns(4)
-            with r2_col1:
-                st.markdown(f"""
                 <div class="metric-card" style="border-left-color: #f59e0b;">
                     <div class="metric-title">Overstock 分類行數</div>
                     <div class="metric-value" style="color: #f59e0b;">{int(cat_counts.get(categories[0], 0)):,}</div>
                     <div class="metric-desc">庫存過剩分類行數</div>
                 </div>
                 """, unsafe_allow_html=True)
-            with r2_col2:
+            with r1_col3:
                 st.markdown(f"""
                 <div class="metric-card" style="border-left-color: #db2777;">
                     <div class="metric-title">OOS 分類行數</div>
@@ -2315,24 +2234,22 @@ if uploaded_file is not None:
                     <div class="metric-desc">缺貨分類行數</div>
                 </div>
                 """, unsafe_allow_html=True)
-            with r2_col3:
-                st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #06b6d4;">
-                    <div class="metric-title">Safety 調整行數</div>
-                    <div class="metric-value" style="color: #06b6d4;">{int(cat_counts.get(categories[2], 0)):,}</div>
-                    <div class="metric-desc">Balanced (Safety Adjusted) 行數</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with r2_col4:
+            with r1_col4:
                 st.markdown(f"""
                 <div class="metric-card" style="border-left-color: #8b5cf6;">
                     <div class="metric-title">Safety 調整總量</div>
-                    <div class="metric-value" style="color: #8b5cf6;">{safety_change_total:,}</div>
-                    <div class="metric-desc">Safety Qty Change 總和</div>
+                    <div class="metric-value" style="color: #8b5cf6;">{safety_change_total:+,}</div>
+                    <div class="metric-desc">Safety Qty Change 淨總和</div>
                 </div>
                 """, unsafe_allow_html=True)
 
-        
+            render_secondary_stats_strip([
+                ("👤 影響採購 (Buyers)", f"{total_buyers:,} 位"),
+                ("🏷️ 影響品牌 (Brands)", f"{total_brands:,} 個"),
+                ("📦 影響 SKU", f"{total_skus:,} 款"),
+                ("⚖️ Balanced 調整行數", f"{int(cat_counts.get(categories[2], 0)):,} 行"),
+            ])
+
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
             selected_site_code = st.selectbox(
@@ -2340,7 +2257,7 @@ if uploaded_file is not None:
                 options=["全部"] + _all_site_codes,
                 index=0,
                 key="ss_site",
-                help="選擇特定 Site Code 過濾下方表格。僅影響 RAW 明細預覽。"
+                help="選擇特定 Site Code 過濾「店舖問題 SKU」與「RAW 原始明細」預覽。"
             )
 
             # 「店舖問題 SKU」只建立一次：分類交叉表 tab 的樞紐分析與店舖問題 SKU tab 的明細表共用
@@ -2349,11 +2266,22 @@ if uploaded_file is not None:
             except Exception:
                 _ss_issues = None
 
-            tab1, tab_cross, tab2, tab3, tab4 = st.tabs(["📋 統計彙總表 (Shop Stock Status)", "🧮 分類交叉表", "🏪 By Shop 明細", "🏪 店舖問題 SKU", "📄 RAW 原始明細"])
+            tab3, tab_cross, tab2, tab1, tab4 = st.tabs([
+                "⭐ 店舖問題 SKU（建議先看）",
+                "🧮 分類交叉表 (SUMMARY)",
+                "🏪 By Shop 明細",
+                "📋 統計彙總表 (Shop Stock Status)",
+                "📄 RAW 原始明細",
+            ])
 
             with tab1:
-                st.markdown("#### 採購人員與品牌之 Safety Stock 交叉統計表")
-                st.markdown("本表即為 Excel 匯出檔中「Shop Stock Status」工作表之即時數據：")
+                render_table_guide_card(
+                    "採購人員 × 品牌之 Safety Stock 交叉統計表",
+                    sheet_name="Shop Stock Status",
+                    granularity="每行 ＝ 1 個 Buyer × Brand 組合",
+                    audience="採購主管檢視各品牌庫存異常分佈",
+                    scope_text=f"全部店舖彙總（共 {len(summary_df):,} 列；不受單店篩選影響）",
+                )
                 st.dataframe(summary_df, width='stretch', hide_index=True)
 
             with tab_cross:
@@ -2362,6 +2290,13 @@ if uploaded_file is not None:
                 _ss_oos_txt = int(st.session_state.get("combined_sales_oos_days") or _HYBRID_SALES_OOS_DAYS_DEFAULT)
                 _ss_over_txt = int(st.session_state.get("combined_sales_overstock_days") or _HYBRID_SALES_OVERSTOCK_DAYS_DEFAULT)
                 _ss_minu_txt = int(st.session_state.get("combined_sales_overstock_min_units") or _HYBRID_SALES_OVERSTOCK_MIN_UNITS_DEFAULT)
+                render_table_guide_card(
+                    f"SUMMARY 管理層總覽（按 {_ss_dim_txt} 分組）",
+                    sheet_name="SUMMARY",
+                    granularity="涵蓋分類交叉、銷量×存貨分佈、影響範圍及 Buyer/店舖樞紐",
+                    audience="管理層與採購主管掌握整體調整規模與影響面",
+                    scope_text="全線彙總（不受單店篩選影響）",
+                )
                 st.markdown(f"#### ① Safety Qty Change 分類 × {_ss_dim_txt} 交叉表（列數 / SKU 數 / Safety Qty Change 合計）")
                 st.markdown("即為 Excel 匯出檔 SUMMARY 工作表區塊 ③ 之即時數據（只改分組顯示，Safety 建議計算不變）：")
                 try:
@@ -2440,7 +2375,6 @@ if uploaded_file is not None:
 
             with tab2:
                 by_shop_df = summary_df  # placeholder, real by_shop is built in excel gen
-                st.markdown("#### 各 Site 層級彙總分析")
                 _raw_for_shop = raw_df.copy()
                 _by_shop_display = None
                 try:
@@ -2448,30 +2382,62 @@ if uploaded_file is not None:
                     _by_shop_display = _build_combined_by_shop_summary(_raw_for_shop)
                 except Exception:
                     pass
+                render_table_guide_card(
+                    "各店舖層級調整彙總",
+                    sheet_name="By Shop",
+                    granularity="每行 ＝ 1 間店舖總計",
+                    audience="區經理 (OM) 掌握各店舖調整件數與受影響 SKU 數",
+                    scope_text=(f"全部店舖彙總（共 {len(_by_shop_display):,} 列）" if _by_shop_display is not None else "全部店舖彙總"),
+                )
                 if _by_shop_display is not None:
                     st.dataframe(_by_shop_display, width='stretch', hide_index=True)
                 else:
                     st.info("By Shop 明細無法產生，請檢查資料。")
 
             with tab3:
-                st.markdown("#### 每間店舖需行動 SKU（問題＋建議方法）")
-                st.markdown("只收錄需行動列（Safety 需增加／減少、ND 退場），按店舖分組、店內按嚴重度排序；建議方法附建議值周轉日數，受最低 3 件保底影響時另加註保底原因（保底只適用於有銷量或 90 天內上市的新品，舊品零銷量維持 0）：")
-                if _ss_issues is not None and not _ss_issues.empty:
-                    _ss_cols = [c for c in _COMBINED_SHOP_ISSUE_COLUMNS if c in _ss_issues.columns]
-                    st.dataframe(_ss_issues[_ss_cols].rename(columns=_display_safety_header), width='stretch', hide_index=True)
-                    st.caption(f"共 {len(_ss_issues):,} 列需行動（只收需行動列，正常列不佔版面）。")
+                _ss_issues_view = _ss_issues
+                if _ss_issues_view is not None and not _ss_issues_view.empty and selected_site_code != "全部":
+                    _ss_issues_view = filter_by_site_code(_ss_issues_view, selected_site_code)
+                _tot_iss = len(_ss_issues) if _ss_issues is not None else 0
+                _vis_iss = len(_ss_issues_view) if _ss_issues_view is not None else 0
+                _iss_scope = (
+                    f"全部店舖（共 {_tot_iss:,} 列需行動）"
+                    if selected_site_code == "全部"
+                    else f"已篩選 Site Code = {selected_site_code}（顯示 {_vis_iss:,} / {_tot_iss:,} 列）"
+                )
+                render_table_guide_card(
+                    "每間店舖需行動 SKU（問題＋建議方法）",
+                    sheet_name="店舖問題 SKU",
+                    granularity="每行 ＝ 1 間店舖 × 1 個需行動 SKU",
+                    audience="店務同事／區經理優先跟進清單",
+                    scope_text=_iss_scope,
+                    note="只收錄 Safety 需增加／減少或 ND 退場項目，按店舖與嚴重度排序；受最低 3 件保底影響時附保底原因（舊品零銷量維持 0）。",
+                )
+                if _ss_issues_view is not None and not _ss_issues_view.empty:
+                    _ss_cols = [c for c in _COMBINED_SHOP_ISSUE_COLUMNS if c in _ss_issues_view.columns]
+                    st.dataframe(_ss_issues_view[_ss_cols].rename(columns=_display_safety_header), width='stretch', hide_index=True)
                 else:
                     st.info("無符合資料")
 
             with tab4:
-                st.markdown("#### RAW 原始資料庫存明細")
                 _filtered_raw = raw_df.copy()
                 if selected_site_code != "全部" and "Site Code" in _filtered_raw.columns:
                     _filtered_raw = filter_by_site_code(_filtered_raw, selected_site_code)
                 # 隱藏內部欄（如保底偵測旗標），只顯示使用者可見欄位
                 _filtered_raw = _filtered_raw[[c for c in _filtered_raw.columns if not str(c).startswith("_")]]
+                _raw_scope = (
+                    f"預覽前 50 筆／全線共 {len(raw_df):,} 筆（完整見 Excel）"
+                    if selected_site_code == "全部"
+                    else f"已篩選 Site Code = {selected_site_code}（預覽前 50 筆／該店共 {len(_filtered_raw):,} 筆）"
+                )
+                render_table_guide_card(
+                    "RAW 原始資料庫存明細",
+                    sheet_name="RAW",
+                    granularity="每行 ＝ 1 間店舖 × 1 個 SKU（全量明細）",
+                    audience="進階核對與樞紐分析",
+                    scope_text=_raw_scope,
+                )
                 st.dataframe(_filtered_raw.head(50).rename(columns=_display_safety_header), width='stretch')
-                st.caption(f"僅顯示前 50 筆（{'全部' if selected_site_code == '全部' else selected_site_code}），完整 {len(raw_df):,} 筆資料將包含在下載的 Excel 報表中。")
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
@@ -2485,6 +2451,7 @@ if uploaded_file is not None:
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
                 width='stretch',
+                disabled=_ss_is_stale,
             )
     elif mode == "Safety Stock x NetStock Review":
         _ensure_widget_defaults({
@@ -3135,10 +3102,29 @@ if uploaded_file is not None:
                 real_supply_gate=(stats or {}).get("real_supply_gate", real_supply_gate),
             )
             hybrid_is_stale = hybrid_params_changed(applied_hybrid_params, _current_hybrid_params)
-            if hybrid_is_stale:
-                st.warning("目前設定已與最後一次執行結果不同，請重新執行後再下載報表；以下結果仍為最後一次執行內容。")
 
             st.markdown('<div class="section-banner"><h3>🔀 Safety Stock x NetStock Review 分析摘要 (Hybrid Dashboard)</h3></div>', unsafe_allow_html=True)
+            _hy_chips = [
+                f"周轉門檻：{int(applied_hybrid_params.get('turnday_threshold', 14))} 日",
+                f"D001 門檻：{int(applied_hybrid_params.get('d001_threshold', 100))} 件",
+                f"Safety 基準：{_hybrid_safety_days_label(applied_hybrid_days)}",
+                f"分組：{_HYBRID_DIMENSION_LABELS.get(applied_hybrid_dimension, 'Shop Nature')}",
+            ]
+            if applied_hybrid_params.get("bidirectional"):
+                _hy_chips.append("雙向調貨")
+            if applied_hybrid_params.get("nd_priority"):
+                _hy_chips.append("ND 優先轉出")
+            if applied_hybrid_params.get("return_to_d001"):
+                _hy_chips.append("含退D001建議")
+            render_result_context_bar(
+                mode_name="Safety Stock x NetStock Review",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=_hy_chips,
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+                is_stale=hybrid_is_stale,
+                stale_msg="目前設定已與最後一次執行結果不同，請重新執行後再下載報表；以下結果仍為最後一次執行內容。",
+            )
             _top_download_button(
                 excel_data, "I14 Safety Stock x NetStock Review", "dl_top_hybrid",
                 disabled=hybrid_is_stale,
@@ -3188,34 +3174,49 @@ if uploaded_file is not None:
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
             tab_diag, tab_diag_om, tab_sc, tab_issue, tab_return, tab_cross, tab_full, tab_detail, tab_raw = st.tabs([
-                "🧭 調貨 Review Safety Stock（不限OM）",
-                "🔗 調貨 Review Safety Stock（同OM）",
-                "📋 Summary（SKU 存貨偏重）",
-                "🏪 店舖問題 SKU",
+                "🧭 調貨 Review Safety（不限OM）",
+                "🔗 調貨 Review Safety（同OM）",
+                "📋 Summary（存貨偏重）",
+                "⭐ 店舖問題 SKU（建議先看）",
                 "📤 退D001 建議",
-                "📊 Review 摘要（Safety 調整統計）",
+                "📊 Review 摘要",
                 "🛡️ Safety 設定建議 (全列)",
                 "🧾 簡易調貨明細",
                 "📄 RAW 完整明細",
             ])
             with tab_diag:
-                st.markdown("#### 店舖×SKU 逐列 Review — 不限OM調貨（需要調入／實際轉出／可轉出未使用；"
-                            f"Safety 基準 {_hybrid_safety_days_label(applied_hybrid_days)}，與調貨的 14 日線獨立）")
+                render_table_guide_card(
+                    "調貨 Review Safety Stock（不限OM）",
+                    sheet_name="調貨 Review Safety Stock (不限OM)",
+                    granularity="每行 ＝ 1 間店舖 × 1 個 SKU（僅含調貨事件列）",
+                    audience="採購／營運核對不限區調貨與 Safety 成因",
+                    scope_text=f"共 {len(diagnosis):,} 列（Safety 基準 {_hybrid_safety_days_label(applied_hybrid_days)}）" if diagnosis is not None else "無資料",
+                )
                 if diagnosis is not None and not diagnosis.empty:
                     st.dataframe(diagnosis.rename(columns=_display_safety_header), width='stretch', hide_index=True)
-                    st.caption(f"共 {len(diagnosis):,} 列（按 Brand / SKU / 事件類型 / Site Code 排序）。")
                 else:
                     st.info("無符合資料")
             with tab_diag_om:
-                st.markdown("#### 店舖×SKU 逐列 Review — 同OM調貨（來源店須與需求店同 OM；Safety Review 與建議調整不受 OM 限制影響）")
+                render_table_guide_card(
+                    "調貨 Review Safety Stock（同OM）",
+                    sheet_name="調貨 Review Safety Stock (同OM)",
+                    granularity="每行 ＝ 1 間店舖 × 1 個 SKU（來源須與需求同 OM）",
+                    audience="區經理／採購對比同區調貨方案",
+                    scope_text=f"共 {len(diagnosis_om):,} 列（Safety 建議不受 OM 限制影響）" if diagnosis_om is not None else "無資料",
+                )
                 if diagnosis_om is not None and not diagnosis_om.empty:
                     st.dataframe(diagnosis_om.rename(columns=_display_safety_header), width='stretch', hide_index=True)
-                    st.caption(f"共 {len(diagnosis_om):,} 列（按 Brand / SKU / 事件類型 / Site Code 排序）。")
                 else:
                     st.info("無符合資料")
             _dim_label_applied = _HYBRID_DIMENSION_LABELS.get(applied_hybrid_dimension, "Shop Nature")
             with tab_sc:
-                st.markdown(f"#### SKU 級彙總（按 {_dim_label_applied} 分組）：各組庫存/月銷加總、TurnDay、涉及店舖數、佔比 (%)、強制調貨提示、存貨偏重提示")
+                render_table_guide_card(
+                    f"SKU 級存貨偏重彙總（按 {_dim_label_applied} 分組）",
+                    sheet_name="Summary",
+                    granularity="每行 ＝ 1 個 SKU 全線彙總",
+                    audience="管理層／採購快速辨識存貨偏重與存貨偏低 SKU",
+                    scope_text=f"共 {len(sc_summary):,} 個 SKU" if sc_summary is not None else "無資料",
+                )
                 _hy_zero_on = applied_hybrid_dimension in ("sales", "sales_nature")
                 if sc_summary is not None and not sc_summary.empty:
                     _render_summary_legend(applied_hybrid_dimension, zero_sales=_hy_zero_on)
@@ -3230,25 +3231,36 @@ if uploaded_file is not None:
                 else:
                     st.info("無符合資料")
             with tab_issue:
-                st.markdown("#### 每間店舖需行動 SKU（問題＋建議方法）")
                 try:
                     _hy_ref_txt = pd.to_datetime((stats or {}).get("ref_date")).date().isoformat()
                 except (TypeError, ValueError):
                     _hy_ref_txt = ""
-                _hy_ref_note = f"（參考日期 {_hy_ref_txt} 起 90 天內上市視為新品）" if _hy_ref_txt else ""
-                st.markdown(f"只收錄 Safety 設定不足／過高列與 Past 90 Days 0 Sales 轉 ND 候選（四期皆零銷售且有庫存，新品除外{_hy_ref_note}；設定正常列不佔版面），按店舖分組、店內按嚴重度排序；同OM數值作對照欄；建議方法附建議值周轉日數，受下調補底 3 件影響時加註保底原因：")
+                _hy_ref_note = f"參考日期 {_hy_ref_txt} 起 90 天內上市視為新品" if _hy_ref_txt else ""
                 try:
                     _hy_issues = _build_hybrid_shop_issues(raw_df, ref_date=(stats or {}).get("ref_date"))
                 except Exception:
                     _hy_issues = None
+                render_table_guide_card(
+                    "每間店舖需行動 SKU（問題＋建議方法）",
+                    sheet_name="店舖問題 SKU",
+                    granularity="每行 ＝ 1 間店舖 × 1 個需行動 SKU",
+                    audience="店務同事／區經理優先跟進清單",
+                    scope_text=f"共 {len(_hy_issues):,} 列需行動（Safety 不足＋過高＋ND 退場）" if _hy_issues is not None else "無資料",
+                    note=f"已過濾正常列，按店舖與嚴重度排序；同 OM 數值附作對照欄。{_hy_ref_note}",
+                )
                 if _hy_issues is not None and not _hy_issues.empty:
                     _hy_cols = [c for c in _HYBRID_SHOP_ISSUE_COLUMNS if c in _hy_issues.columns]
                     st.dataframe(_hy_issues[_hy_cols].rename(columns=_display_safety_header), width='stretch', hide_index=True)
-                    st.caption(f"共 {len(_hy_issues):,} 列需行動（Safety 設定不足＋過高＋ND 退場；調入缺口另於建議方法加註）。")
                 else:
                     st.info("無符合資料")
             with tab_return:
-                st.markdown("#### 退D001 建議 — 退回超出 Safety 的庫存至 D001（Warehouse）")
+                render_table_guide_card(
+                    "退D001 建議（退回倉庫超額庫存）",
+                    sheet_name="退D001 建議",
+                    granularity="每行 ＝ 1 間店舖 × 1 個建議退倉 SKU",
+                    audience="店務／物流安排退回 D001 倉庫",
+                    scope_text="已扣除不限 OM 轉出量（只可與不限 OM 調貨合併執行）",
+                )
                 if _HYBRID_RETURN_D001_COLUMN in raw_df.columns:
                     st.markdown(
                         "接收目標為 **D001（Warehouse，可無限接收貨量）**，故不跑分配。"
@@ -3384,25 +3396,34 @@ if uploaded_file is not None:
                 else:
                     st.info("無符合資料（全部列設定正常，無須調整）")
             with tab_detail:
-                st.markdown("#### 簡易調貨明細（一列一筆來源店→接收店調貨；來源如 HB30:2; HB49:3 會拆成兩行）")
                 _dv = st.radio(
                     "調貨方式", ["不限OM", "同OM"], horizontal=True, key="hy_detail_variant",
                     help="不限OM：來源固定 Non Tourist → Mix → Tourist 依序分配；"
                          "同OM：來源店須與接收店同 OM。Safety Review 與建議調整不受 OM 限制影響。"
                 )
                 _detail_df = _build_hybrid_transfer_detail(raw_df, variant="om" if _dv == "同OM" else "free")
+                render_table_guide_card(
+                    f"簡易調貨明細（{_dv}）",
+                    sheet_name=f"簡易調貨明細 ({_dv})",
+                    granularity="每行 ＝ 1 筆來源店 → 接收店調貨配對",
+                    audience="店務／物流直接按表執貨",
+                    scope_text=f"目前方案：{_dv}（共 {len(_detail_df):,} 筆配對行）",
+                )
                 if not _detail_df.empty:
                     st.dataframe(_detail_df, width='stretch', hide_index=True)
-                    st.caption(f"共 {len(_detail_df):,} 列（只收錄實際有調入的列，調貨數量按來源店逐行拆分）；"
-                               "兩套結果另見下載 Excel 的「簡易調貨明細 (不限OM)／(同OM)」工作表。")
                 else:
                     st.info("無實際調貨資料")
             with tab_raw:
-                st.markdown("#### RAW 原始資料（Review 欄位已附於每一列；不顯示 Item_Shop 與 Value 金額欄）")
                 _display_cols = [c for c in _hybrid_raw_display_columns(raw_df) if c in raw_df.columns]
                 _display = raw_df[_display_cols]
+                render_table_guide_card(
+                    "RAW 完整明細（附所有調貨與 Safety 計算欄）",
+                    sheet_name="RAW",
+                    granularity="每行 ＝ 1 間店舖 × 1 個 SKU（全量明細）",
+                    audience="進階對帳與樞紐分析",
+                    scope_text=f"預覽前 50 筆／共 {len(raw_df):,} 筆（完整見 Excel；不含 Item_Shop 與 Value 欄）",
+                )
                 st.dataframe(_display.head(50).rename(columns=_display_safety_header), width='stretch')
-                st.caption(f"僅顯示前 50 筆，完整 {len(raw_df):,} 筆資料（已按可讀性重排欄序）將包含在下載的 Excel 報表中。")
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
@@ -3568,8 +3589,18 @@ if uploaded_file is not None:
                     top_buyer_loss = int(_top.get("Tourist 缺貨行數", 0))
 
             st.markdown('<div class="section-banner"><h3>📦 存貨分佈分析摘要 (Stock Impact Dashboard)</h3></div>', unsafe_allow_html=True)
+            render_result_context_bar(
+                mode_name="Stock Impact Analysis",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=[
+                    "範圍：僅 Warehouse SKU" if warehouse_only else "範圍：Warehouse＋Vendor",
+                    f"低存貨門檻：< {stock_threshold:,} 件" if stock_threshold else "低存貨標記：關閉",
+                    f"參考日：{mtd_date.strftime('%Y-%m-%d')}",
+                ],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(excel_data, "I14 Stock Impact Analysis", "dl_top_impact")
-            st.caption("🎯 重點：高銷售 Tourist 店無貨 vs Non Tourist/Mix 大量囤積｜Non Tourist/Mix 只需保留 7-14 日 Turnday")
 
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
@@ -3703,11 +3734,16 @@ if uploaded_file is not None:
         
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
-            impact_tabs = st.tabs(["📊 存貨分佈", "📦 SKU月銷量和存量", "🏷️ By Brand", "👤 By Buyer", "📦 By Category", "🔍 SKU 缺貨 Review"])
+            impact_tabs = st.tabs(["⭐ 存貨分佈（建議先看）", "📦 SKU月銷量和存量", "🏷️ By Brand", "👤 By Buyer", "📦 By Category", "🔍 SKU 缺貨 Review"])
 
             with impact_tabs[0]:
-                st.markdown("#### 📊 存貨分佈分析")
-                st.caption("🎯 焦點：Tourist 高銷售店無貨 vs Non Tourist/Mix 大量囤積；Non Tourist/Mix 只需保留 7-14 日 Turnday。")
+                render_table_guide_card(
+                    "存貨分佈、失衡 SKU 與低存貨分配決策",
+                    sheet_name="Stock Impact Dashboard / 存貨分佈",
+                    granularity="含 Mix/NT Turnday 分級、Shop Nature 對比、失衡 SKU 清單與低存貨決策",
+                    audience="營運與採購主管診斷跨 Nature 配置失衡",
+                    scope_text=f"Tourist 缺貨 {tourist_oos_rows:,} 行 · 失衡 SKU {imbalance_count:,} 款",
+                )
                 if inv_distribution:
                     mix_td = inv_distribution.get("mix_turnday")
                     nt_td = inv_distribution.get("nt_turnday")
@@ -3926,8 +3962,14 @@ if uploaded_file is not None:
                 nt_avg_td = round(float(nt_td.mean()), 1) if nt_td.notna().any() and len(nt_td) else 0
 
                 st.markdown('<div class="section-banner"><h3>📦 存貨分佈分析摘要 (Stock Impact Dashboard - 簡化)</h3></div>', unsafe_allow_html=True)
+                render_result_context_bar(
+                    mode_name="Stock Impact Analysis (簡化)",
+                    file_name=st.session_state.get("_ui_file_name"),
+                    valid_rows=st.session_state.get("_ui_valid_rows"),
+                    param_chips=["輕量 4 表版：RAW / SKU Monthly / New / Dashboard"],
+                    blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+                )
                 _top_download_button(excel_data, "I14 Stock Impact Analysis (Simplified)", "dl_top_impact_simp")
-                st.caption("🎯 重點：高銷售 Tourist 店無貨 vs Non Tourist/Mix 大量囤積")
 
                 r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
                 with r1_col1:
@@ -6280,6 +6322,13 @@ if uploaded_file is not None:
             excel_data = st.session_state.excel_data
 
             st.markdown('<div class="section-banner"><h3>📈 異常庫存數據分析摘要 (Analysis Dashboard)</h3></div>', unsafe_allow_html=True)
+            render_result_context_bar(
+                mode_name="Overstock Review",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=["條件：P90D 0 Sales 或 >2×月均且 >2件"],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(excel_data, "I14 by SKUxShop_To Buyer", "dl_top_overstock")
 
             _total_row = summary_df[summary_df["Buyer"] == "總計"]
@@ -6367,18 +6416,27 @@ if uploaded_file is not None:
                 """, unsafe_allow_html=True)
 
         
-            tab1, tab2 = st.tabs(["📋 統計彙總表 (Shop Stock Status)", "📄 原始明細資料預覽 (RAW)"])
+            tab1, tab2 = st.tabs(["⭐ 統計彙總表 (Shop Stock Status)", "📄 原始明細資料預覽 (RAW)"])
 
             with tab1:
-                st.markdown("#### 採購人員與品牌之庫存異常交叉統計表")
-                st.markdown("本表即為 Excel 匯出檔中「Shop Stock Status」工作表之即時數據：")
+                render_table_guide_card(
+                    "採購人員 × 品牌過剩庫存交叉統計表",
+                    sheet_name="Shop Stock Status",
+                    granularity="每行 ＝ 1 個 Buyer × Brand 組合",
+                    audience="採購人員檢視名下過剩與可轉出貨量",
+                    scope_text=f"共 {len(summary_df):,} 列（全線彙總）",
+                )
                 st.dataframe(summary_df, width='stretch', hide_index=True)
 
             with tab2:
-                st.markdown("#### RAW 原始資料庫存明細 (前 50 筆)")
-                st.markdown("此表為過濾與重整後，完整匯出之明細資料數據預覽：")
+                render_table_guide_card(
+                    "RAW 過剩庫存逐列明細",
+                    sheet_name="RAW",
+                    granularity="每行 ＝ 1 間店舖 × 1 個 SKU",
+                    audience="明細核對與樞紐分析",
+                    scope_text=f"預覽前 50 筆／共 {len(raw_df):,} 筆（完整見 Excel）",
+                )
                 st.dataframe(raw_df.head(50).rename(columns=_display_safety_header), width='stretch')
-                st.caption(f"僅顯示前 50 筆，完整 {len(raw_df):,} 筆資料將包含在下載的 Excel 報表中。")
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
@@ -6401,6 +6459,13 @@ if uploaded_file is not None:
             excel_data = st.session_state.oos_excel_data
 
             st.markdown('<div class="section-banner"><h3>📈 OOS 庫存數據分析摘要 (OOS Analysis Dashboard)</h3></div>', unsafe_allow_html=True)
+            render_result_context_bar(
+                mode_name="OOS Review",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=["條件：0 Stock / <7 Turnday / Safety 不足"],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(excel_data, "I14 OOS Review", "dl_top_oos")
 
             _total_row = summary_df[summary_df["Buyer"] == "總計"]
@@ -6488,18 +6553,27 @@ if uploaded_file is not None:
                 </div>
                 """, unsafe_allow_html=True)
 
-            tab1, tab2 = st.tabs(["📋 統計彙總表 (Shop Stock Status)", "📄 原始明細資料預覽 (RAW)"])
+            tab1, tab2 = st.tabs(["⭐ 統計彙總表 (Shop Stock Status)", "📄 原始明細資料預覽 (RAW)"])
 
             with tab1:
-                st.markdown("#### 採購人員與品牌之 OOS 交叉統計表")
-                st.markdown("本表即為 Excel 匯出檔中「Shop Stock Status」工作表之即時數據：")
+                render_table_guide_card(
+                    "採購人員 × 品牌缺貨交叉統計表",
+                    sheet_name="Shop Stock Status",
+                    granularity="每行 ＝ 1 個 Buyer × Brand 組合",
+                    audience="採購人員檢視名下缺貨與 Safety 不足分佈",
+                    scope_text=f"共 {len(summary_df):,} 列（全線彙總）",
+                )
                 st.dataframe(summary_df, width='stretch', hide_index=True)
 
             with tab2:
-                st.markdown("#### RAW 原始資料庫存明細 (前 50 筆)")
-                st.markdown("此表為過濾與重整後，完整匯出之明細資料數據預覽：")
+                render_table_guide_card(
+                    "RAW 缺貨逐列明細",
+                    sheet_name="RAW",
+                    granularity="每行 ＝ 1 間店舖 × 1 個 SKU",
+                    audience="明細核對與樞紐分析",
+                    scope_text=f"預覽前 50 筆／共 {len(raw_df):,} 筆（完整見 Excel）",
+                )
                 st.dataframe(raw_df.head(50).rename(columns=_display_safety_header), width='stretch')
-                st.caption(f"僅顯示前 50 筆，完整 {len(raw_df):,} 筆資料將包含在下載的 Excel 報表中。")
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
@@ -6522,6 +6596,13 @@ if uploaded_file is not None:
             excel_data = st.session_state.nd_excel_data
 
             st.markdown('<div class="section-banner"><h3>📈 ND SKU 數據分析摘要 (ND SKU Analysis Dashboard)</h3></div>', unsafe_allow_html=True)
+            render_result_context_bar(
+                mode_name="SKU 精簡 Review",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=["篩選：RP Type = ND", "Warehouse 建議退倉 · Vendor 另有安排"],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(excel_data, "I14 SKU 精簡 Review", "dl_top_nd")
 
             _total_row = summary_df[summary_df["Buyer"] == "總計"]
@@ -6641,21 +6722,35 @@ if uploaded_file is not None:
                 help="選擇特定 Site Code 過濾下方 RAW 明細。僅影響 RAW 明細預覽。"
             )
 
-            tab1, tab2 = st.tabs(["📋 統計彙總表 (Shop Stock Status)", "📄 原始明細資料預覽 (RAW)"])
+            tab1, tab2 = st.tabs(["⭐ 統計彙總表 (Shop Stock Status)", "📄 原始明細資料預覽 (RAW)"])
 
             with tab1:
-                st.markdown("#### 採購人員與品牌之 ND SKU 交叉統計表")
-                st.markdown("ND SKU 依 Supply Source × Shop Stock Status 雙層動態分類（Warehouse 可退倉 / Vendor 另有安排）。本表即為 Excel 匯出檔中「Shop Stock Status」工作表之即時數據：")
+                render_table_guide_card(
+                    "採購人員 × 品牌之 ND SKU 交叉統計表",
+                    sheet_name="Shop Stock Status",
+                    granularity="每行 ＝ 1 個 Buyer × Brand（依 Supply Source × 庫存狀態分類）",
+                    audience="採購與營運區分 Warehouse 可退倉與 Vendor 另有安排",
+                    scope_text=f"共 {len(summary_df):,} 列（全線彙總）",
+                )
                 st.dataframe(summary_df, width='stretch', hide_index=True)
 
             with tab2:
-                st.markdown("#### RAW 原始資料庫存明細 (前 50 筆)")
-                st.markdown("此表為過濾與重整後，完整匯出之明細資料數據預覽（RP Type=ND：Warehouse 建議退倉、Vendor 標記「另有安排」）：")
                 _filtered_raw = raw_df.copy()
                 if selected_site_code != "全部" and "Site Code" in _filtered_raw.columns:
                     _filtered_raw = filter_by_site_code(_filtered_raw, selected_site_code)
+                _nd_scope = (
+                    f"預覽前 50 筆／全線共 {len(raw_df):,} 筆（完整見 Excel）"
+                    if selected_site_code == "全部"
+                    else f"已篩選 Site Code = {selected_site_code}（預覽前 50 筆／該店共 {len(_filtered_raw):,} 筆）"
+                )
+                render_table_guide_card(
+                    "RAW 明細預覽（含退倉／另有安排判定）",
+                    sheet_name="RAW",
+                    granularity="每行 ＝ 1 間店舖 × 1 個 SKU",
+                    audience="店務與採購核對逐項退倉建議",
+                    scope_text=_nd_scope,
+                )
                 st.dataframe(_filtered_raw.head(50).rename(columns=_display_safety_header), width='stretch')
-                st.caption(f"僅顯示前 50 筆（{'全部' if selected_site_code == '全部' else selected_site_code}），完整 {len(raw_df):,} 筆資料將包含在下載的 Excel 報表中。")
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
@@ -6679,6 +6774,13 @@ if uploaded_file is not None:
             excel_data = st.session_state.ndrf_comp_excel_data
 
             st.markdown('<div class="section-banner"><h3>📊 NDRF 月份對比分析摘要</h3></div>', unsafe_allow_html=True)
+            render_result_context_bar(
+                mode_name="NDRF 月份對比",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=["對比指標：Carry / RF / ND With Stock"],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(excel_data, "I14 NDRF 月份對比", "dl_top_ndrf")
 
             _total_row = comparison_by_shop[comparison_by_shop["Site Code"] == "總計"]
@@ -6743,22 +6845,49 @@ if uploaded_file is not None:
             st.markdown("#### 店舖級月份對比總覽")
             st.dataframe(comparison_by_shop, width='stretch', hide_index=True)
 
-            tab1, tab2, tab3, tab4 = st.tabs(["月份對比 (By Shop)", "Adj. SST 樞紐對比", "Adj. MCH1 樞紐對比", "RAW (前50筆)"])
+            tab1, tab2, tab3, tab4 = st.tabs(["⭐ 月份對比 (By Shop)", "Adj. SST 樞紐對比", "Adj. MCH1 樞紐對比", "📄 RAW (前50筆)"])
             with tab1:
+                render_table_guide_card(
+                    "各店舖兩月份 Carry／RF／ND 對比",
+                    sheet_name="月份對比 (By Shop)",
+                    granularity="每行 ＝ 1 間店舖（含總計列）",
+                    audience="區經理與營運檢視店舖 SKU 增減",
+                    scope_text=f"共 {len(comparison_by_shop):,} 列",
+                )
                 st.dataframe(comparison_by_shop, width='stretch', hide_index=True)
             with tab2:
+                render_table_guide_card(
+                    "Adj. SST 樞紐月份對比",
+                    sheet_name="Adj. SST 樞紐對比",
+                    granularity="每行 ＝ 1 間店舖（跨兩月份各 Adj. SST 欄並列）",
+                    audience="營運／採購檢視 Private Label 與品牌結構變化",
+                    scope_text=f"共 {len(adj_sst_pivot):,} 列" if adj_sst_pivot is not None else "無資料",
+                )
                 if adj_sst_pivot is not None and not adj_sst_pivot.empty:
                     st.dataframe(adj_sst_pivot, width='stretch', hide_index=True)
                 else:
                     st.info("無 Adj. SST 樞紐資料")
             with tab3:
+                render_table_guide_card(
+                    "Adj. MCH1 樞紐月份對比",
+                    sheet_name="Adj. MCH1 樞紐對比",
+                    granularity="每行 ＝ 1 間店舖（跨兩月份各品類並列）",
+                    audience="品類主管檢視各大類 Carry 變化",
+                    scope_text=f"共 {len(mch2_pivot):,} 列" if mch2_pivot is not None else "無資料",
+                )
                 if mch2_pivot is not None and not mch2_pivot.empty:
                     st.dataframe(mch2_pivot, width='stretch', hide_index=True)
                 else:
                     st.info("無 Adj. MCH1 樞紐資料")
             with tab4:
+                render_table_guide_card(
+                    "RAW 清理後原始明細",
+                    sheet_name="RAW",
+                    granularity="每行 ＝ 1 個月份 × 1 間店舖 × 1 個 SKU",
+                    audience="進階核對與樞紐分析",
+                    scope_text=f"預覽前 50 筆／共 {len(raw_df):,} 筆（完整見 Excel）",
+                )
                 st.dataframe(raw_df.head(50).rename(columns=_display_safety_header), width='stretch')
-                st.caption(f"僅顯示前 50 筆 RAW 明細，完整 {len(raw_df):,} 筆將包含在下載的 Excel 報表中。")
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
@@ -6782,6 +6911,13 @@ if uploaded_file is not None:
             excel_data = st.session_state.carry_excel_data
 
             st.markdown('<div class="section-banner"><h3>📈 Carry SKU 分析摘要 (Carry SKU Analysis Dashboard)</h3></div>', unsafe_allow_html=True)
+            render_result_context_bar(
+                mode_name="Carry SKU Review",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=["口徑：已自動排除 ND 且 0 庫存誤差列"],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(excel_data, "I14 Carry SKU Review", "dl_top_carry")
 
             _total_row = dashboard_df[dashboard_df["Site Code"] == "總計"]
@@ -6897,16 +7033,28 @@ if uploaded_file is not None:
             st.markdown("#### 各店舖 Carry SKU 指標總覽")
             st.dataframe(dashboard_df, width='stretch', hide_index=True)
 
-            tab1, tab2 = st.tabs(["📋 Summary 樞紐表預覽", "📄 RAW 明細（前 50 筆）"])
+            tab1, tab2 = st.tabs(["⭐ Summary 樞紐表預覽", "📄 RAW 明細（前 50 筆）"])
             with tab1:
+                render_table_guide_card(
+                    "雙區塊 Carry SKU 樞紐（左：Adj. MCH1 ／ 右：Adj. SST）",
+                    sheet_name="Summary",
+                    granularity="每行 ＝ 1 間店舖（交叉統計各分類 Carry SKU 數）",
+                    audience="管理層與區經理檢視各店品類寬度",
+                    scope_text=f"共 {len(summary_left):,} 列",
+                )
                 st.markdown("#### 左區塊 (Site Code × Adj. MCH1)")
                 st.dataframe(summary_left, width='stretch', hide_index=True)
                 st.markdown("#### 右區塊 (Site Code × Adj. SST)")
                 st.dataframe(summary_right, width='stretch', hide_index=True)
             with tab2:
-                st.markdown("#### RAW 原始資料明細（前 50 筆）")
+                render_table_guide_card(
+                    "RAW 有效 Carry SKU 明細",
+                    sheet_name="RAW",
+                    granularity="每行 ＝ 1 間店舖 × 1 個有效 Carry SKU",
+                    audience="明細核對",
+                    scope_text=f"預覽前 50 筆／共 {len(raw_df):,} 筆（完整見 Excel）",
+                )
                 st.dataframe(raw_df.head(50).rename(columns=_display_safety_header), width='stretch')
-                st.caption(f"僅顯示前 50 筆，完整 {len(raw_df):,} 筆資料將包含在下載的 Excel 報表中。")
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
@@ -6928,6 +7076,13 @@ if uploaded_file is not None:
             excel_data = st.session_state.p90ds_excel_data
 
             st.markdown('<div class="section-banner"><h3>📉 Past 90 Days 0 Sales 分析摘要</h3></div>', unsafe_allow_html=True)
+            render_result_context_bar(
+                mode_name="Past 90 Days 0 Sales",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=["嚴格條件：四期銷量 ≤ 0 且 LM/CM 皆有貨", "精簡 23 欄輸出"],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(excel_data, "I14 Past 90 Days 0 Sales", "dl_top_p90d")
 
             _total_row = summary_df[summary_df["Site Code"] == "總計"] if summary_df is not None and not summary_df.empty else None
@@ -6979,16 +7134,27 @@ if uploaded_file is not None:
         
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
-            tab_raw, tab_shop = st.tabs(["RAW", "Summary by Shop"])
+            tab_shop, tab_raw = st.tabs(["⭐ Summary by Shop", "📄 RAW（23 欄明細）"])
             with tab_raw:
-                st.markdown("#### RAW 原始明細（前 50 筆）")
+                render_table_guide_card(
+                    "精簡 23 欄零銷售明細",
+                    sheet_name="RAW",
+                    granularity="每行 ＝ 1 間店舖 × 1 個四期零銷售 SKU",
+                    audience="採購／店務逐列查核",
+                    scope_text=f"預覽前 50 筆／共 {len(raw_df):,} 筆（完整見 Excel）" if raw_df is not None else "無資料",
+                )
                 if raw_df is not None and not raw_df.empty:
                     st.dataframe(raw_df.head(50).rename(columns=_display_safety_header), width='stretch')
-                    st.caption(f"僅顯示前 50 筆，完整 {len(raw_df):,} 筆資料將包含在下載的 Excel 報表中。")
                 else:
                     st.info("無符合資料")
             with tab_shop:
-                st.markdown("#### 各店舖 Past 90 Days 0 Sales 彙總")
+                render_table_guide_card(
+                    "各店舖 Past 90 Days 0 Sales 彙總",
+                    sheet_name="Summary by Shop",
+                    granularity="每行 ＝ 1 間店舖總計",
+                    audience="區經理掌握各店滯銷件數",
+                    scope_text=f"共 {len(summary_df):,} 列" if summary_df is not None else "無資料",
+                )
                 if summary_df is not None and not summary_df.empty:
                     st.dataframe(summary_df, width='stretch', hide_index=True)
                 else:
@@ -7038,6 +7204,20 @@ if uploaded_file is not None:
             excel_data = st.session_state.op90d_excel_data
 
             st.markdown('<div class="section-banner"><h3>📦 P90D 0 Sales 分析摘要</h3></div>', unsafe_allow_html=True)
+            _op90d_bd_lbl_bar = {"makeup": "MAKE UP 分類", "item_class": "Item Class", "mch1": "Adj. MCH1",
+                                 "makeup_item": "MAKE UP × Item Class", "makeup_mch1": "MAKE UP × Adj. MCH1"}.get(
+                st.session_state.get("op90d_breakdown_value", "makeup"), "MAKE UP 分類")
+            render_result_context_bar(
+                mode_name="P90D 0 Sales Review(Shop回覆)",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=[
+                    f"分類維度：{_op90d_bd_lbl_bar}",
+                    "Top 10：含 MAKE UP" if st.session_state.get("op90d_include_makeup", False) else "Top 10：只限 Non-MAKE UP",
+                    "不含 Value 金額欄",
+                ],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(excel_data, "I14 P90D 0 Sales Review(Shop回覆)", "dl_top_op90d")
 
             total_rows = len(raw_df) if raw_df is not None else 0
@@ -7161,25 +7341,33 @@ if uploaded_file is not None:
         
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
-            tab_shop, tab_top, tab_sku, tab_block, tab_buyer, tab_nature, tab_om = st.tabs(["🏪 By Shop（店舖統計）", "📝 店舖90日零銷售Top 10 SKU回覆", "🏆 最多店舖無銷售 SKU", "🚫 Block 數統計", "👤 By Buyer（出現店舖數）", "🏬 By Nature", "🗺️ By OM"])
+            tab_shop, tab_top, tab_sku, tab_block, tab_buyer, tab_nature, tab_om = st.tabs(["⭐ By Shop（店舖統計）", "📝 店舖 Top 10 SKU 回覆", "🏆 最多店舖無銷售 SKU", "🚫 Block 數統計", "👤 By Buyer", "🏬 By Nature", "🗺️ By OM"])
             _op90d_bd_name = {"makeup": "MAKE UP 分類", "item_class": "Item Class", "mch1": "Adj. MCH1",
                               "makeup_item": "MAKE UP × Item Class", "makeup_mch1": "MAKE UP × Adj. MCH1"}.get(
                 st.session_state.get("op90d_breakdown_value", "makeup"), "MAKE UP 分類")
             with tab_shop:
-                st.markdown(f"#### 各店舖 P90D 0 Sales SKU 統計（{_op90d_bd_name}）")
+                render_table_guide_card(
+                    f"各店舖 P90D 0 Sales SKU 統計（{_op90d_bd_name}）",
+                    sheet_name="By Shop",
+                    granularity="每行 ＝ 1 間店舖（SKU 數已刪除重複）",
+                    audience="區經理／管理層比較各店坐貨規模",
+                    scope_text=f"共 {len(by_shop_df):,} 列" if by_shop_df is not None else "無資料",
+                )
                 if by_shop_df is not None and not by_shop_df.empty:
                     st.dataframe(by_shop_df, width='stretch', hide_index=True)
                 else:
                     st.info("無符合資料")
             with tab_top:
-                if st.session_state.get("op90d_include_makeup", False):
-                    st.markdown("#### 各店舖最高庫存 SKU（Top 10 Shop Stock Qty (CM)，包括 MAKE UP，供店舖回覆）")
-                else:
-                    st.markdown("#### 各店舖最高庫存 SKU（Top 10 Shop Stock Qty (CM)，只限 Non-MAKE UP，供店舖回覆）")
-                st.caption("此分頁按店舖列出最高庫存 Top 10；如要查看全公司最多店舖無銷售的 SKU，請切換至「🏆 最多店舖無銷售 SKU」分頁。")
+                _t10_mk_txt = "包括 MAKE UP" if st.session_state.get("op90d_include_makeup", False) else "只限 Non-MAKE UP"
+                render_table_guide_card(
+                    f"各店舖最高庫存 Top 10 回覆表（{_t10_mk_txt}）",
+                    sheet_name="店舖90日零銷售Top 10 SKU回覆",
+                    granularity="每行 ＝ 1 間店舖 × 1 個 Top 10 滯銷 SKU（附空白店舖回覆欄）",
+                    audience="發送給前線店舖填寫跟進回覆",
+                    scope_text=f"預覽前 100 筆／共 {len(top10_df):,} 筆（完整見 Excel）" if top10_df is not None else "無資料",
+                )
                 if top10_df is not None and not top10_df.empty:
                     st.dataframe(top10_df.head(100).rename(columns=_display_safety_header), width='stretch', hide_index=True)
-                    st.caption(f"僅顯示前 100 筆，完整 {len(top10_df):,} 筆資料將包含在下載的 Excel 報表中。")
                 else:
                     st.info("無符合資料")
             with tab_nature:
@@ -7298,6 +7486,13 @@ if uploaded_file is not None:
             excel_data = st.session_state.op90ds_excel_data
 
             st.markdown('<div class="section-banner"><h3>📦 P90D 0 Sales 分析摘要（個別店舖）</h3></div>', unsafe_allow_html=True)
+            render_result_context_bar(
+                mode_name="P90D 0 Sales Review(個別店舖)",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=["全數輸出（含 MAKE UP，不設 Top 10 上限）", "固定 MAKE UP 分類"],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(excel_data, "I14 P90D 0 Sales Review(個別店舖)", "dl_top_op90ds")
 
             total_rows = len(raw_df) if raw_df is not None else 0
@@ -7446,20 +7641,23 @@ if uploaded_file is not None:
             _swarns = st.session_state.smarttr_warnings or []
 
             st.markdown('<div class="section-banner"><h3>✨ 智能情景調撥分析摘要（同 OM vs 跨 OM 同 OM 優先對比）</h3></div>', unsafe_allow_html=True)
+            render_result_context_bar(
+                mode_name=_SMART_TR_MODE,
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=[
+                    f"運行方式：{smart_run_mode_label(_sst.get('run_mode'))}",
+                    f"D001 門檻：> {int(_sst.get('d001_threshold', 0)):,} 件有貨",
+                    f"情景分佈：S1({int(_sst.get('s1_skus', 0)):,}) · S2({int(_sst.get('s2_skus', 0)):,}) · S3({int(_sst.get('s3_skus', 0)):,})",
+                    "澳門 HD／Windy 不跨港",
+                ],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(_sexcel, "I14 智能情景調撥", "dl_top_smarttr")
             if _swarns:
                 with st.expander(f"⚠️ 執行提示與警告（{len(_swarns)} 項）", expanded=False):
                     for _w in _swarns:
                         st.warning(_w)
-
-            st.caption(
-                f"🎯 運行方式：{smart_run_mode_label(_sst.get('run_mode'))} ｜ "
-                f"D001 門檻：> {int(_sst.get('d001_threshold', 0)):,} 件為有貨 ｜ "
-                f"本次 SKU 分佈：情景 1（{int(_sst.get('s1_skus', 0)):,}）・"
-                f"情景 2（{int(_sst.get('s2_skus', 0)):,}）・"
-                f"情景 3（{int(_sst.get('s3_skus', 0)):,}）｜ "
-                f"澳門 HD／Windy 已限制不跨往香港"
-            )
             _ai_st = _sst.get("ai") or {}
             if _ai_st.get("enabled"):
                 _ai_usd = float(_ai_st.get("estimated_cost_usd", 0.0))
@@ -7509,26 +7707,16 @@ if uploaded_file is not None:
                        f"{int(_sst.get('same_om_rescued_zero', 0)):,} → {int(_sst.get('cross_om_rescued_zero', 0)):,}",
                        f"跨 OM 多救 {int(_sst.get('cross_om_rescued_zero', 0)) - int(_sst.get('same_om_rescued_zero', 0)):,} 次緊急缺貨", "#f59e0b")
 
-            _r2 = st.columns(4)
-            with _r2[0]:
-                _scard("有調撥 SKU 數（同→跨）",
-                       f"{int(_sst.get('same_om_skus', 0)):,} → {int(_sst.get('cross_om_skus', 0)):,}",
-                       f"全檔共 {int(_sst.get('total_skus', 0)):,} 個 SKU", "#06b6d4")
-            with _r2[1]:
-                _scard("總需求／總可轉出（件）",
-                       f"{int(_sst.get('total_need_qty', 0)):,} ／ {int(_sst.get('total_supply_qty', 0)):,}",
-                       "依各 SKU 情景規則識別之全池供需", "#3b82f6")
-            with _r2[2]:
-                _v_cnt = int(_sst.get("s1_safety_violations", 0))
-                _scard("情景 1 防返貨合規檢查",
-                       "0 違規（100% 合規）" if _v_cnt == 0 else f"{_v_cnt} 違規",
-                       "調後「淨庫存＋在途」嚴守 ≥ Safety", "#16a34a" if _v_cnt == 0 else "#dc2626")
-            with _r2[3]:
-                _scard("待跟進風險／建議（筆）", f"{int(_sst.get('followup_count', 0)):,}",
-                       "情景 1 零銷 RF 轉 ND 建議與 D001 在途 PO 提醒", "#ea580c")
+            _v_cnt = int(_sst.get("s1_safety_violations", 0))
+            render_secondary_stats_strip([
+                ("📦 有調撥 SKU（同→跨）", f"{int(_sst.get('same_om_skus', 0)):,} → {int(_sst.get('cross_om_skus', 0)):,} / {int(_sst.get('total_skus', 0)):,}"),
+                ("📊 總需求／可轉出", f"{int(_sst.get('total_need_qty', 0)):,} ／ {int(_sst.get('total_supply_qty', 0)):,} 件"),
+                ("🛡️ 情景 1 合規檢查", "0 違規（100% 合規）" if _v_cnt == 0 else f"⚠️ {_v_cnt} 違規"),
+                ("⚠️ 待跟進風險／建議", f"{int(_sst.get('followup_count', 0)):,} 筆"),
+            ])
 
             _stab1, _stab2, _stab3, _stab4, _stab5, _stab6, _stab7, _stab8 = st.tabs([
-                "⚖️ 方案對比摘要 & OM 矩陣",
+                "⭐ 方案對比 & OM 矩陣（建議先看）",
                 "📦 SKU 情景與對比總表",
                 "📋 轉貨單（同OM版）",
                 "🌐 轉貨單（跨OM版-同OM優先）",
@@ -7539,6 +7727,13 @@ if uploaded_file is not None:
             ])
 
             with _stab1:
+                render_table_guide_card(
+                    "方案 A（純同 OM）vs 方案 B（跨 OM・同 OM 優先）對照與互調矩陣",
+                    sheet_name="方案對比摘要",
+                    granularity="上表＝兩套方案核心指標對照；下表＝轉出 OM × 接收 OM 件數矩陣",
+                    audience="管理層與營運主管決定採用純同 OM 或跨 OM 方案",
+                    scope_text="全線所有已分流 SKU 合計",
+                )
                 st.markdown("##### ① 方案 A（純同 OM）vs 方案 B（跨 OM・同 OM 優先）核心對照")
                 st.dataframe(_sb.get("compare_df", pd.DataFrame()), width="stretch", hide_index=True)
                 st.markdown("##### ② OM 互調矩陣（跨 OM 版・單位：件｜橫列＝轉出 OM、直欄＝接收 OM）")
@@ -7558,13 +7753,25 @@ if uploaded_file is not None:
                         _view_sku_cmp = _view_sku_cmp[_view_sku_cmp["套用情景"].isin(_scen_pick)]
                     if _only_cross_gain:
                         _view_sku_cmp = _view_sku_cmp[_view_sku_cmp["跨OM增量 (件)"] > 0]
+                render_table_guide_card(
+                    "SKU 情景分流與同／跨 OM 對比總表",
+                    sheet_name="SKU 情景與對比總表",
+                    granularity="每行 ＝ 1 個 SKU（含套用情景與兩套方案件數對比）",
+                    audience="採購／營運檢視個別 SKU 的分流邏輯與跨區效益",
+                    scope_text=f"篩選後 {len(_view_sku_cmp):,} / {len(_sku_cmp_df):,} 個 SKU（預覽前 500 筆；完整見 Excel）",
+                )
                 st.dataframe(_view_sku_cmp.head(500), width="stretch", hide_index=True)
-                st.caption(f"篩選後共 {len(_view_sku_cmp):,} 個 SKU（預覽前 500 筆；完整 {len(_sku_cmp_df):,} 筆見 Excel）。")
 
             with _stab3:
                 _same_df = _sb.get("plan_same_om_df", pd.DataFrame())
+                render_table_guide_card(
+                    "轉貨單（純同 OM 版）",
+                    sheet_name="轉貨單（同OM版）",
+                    granularity="每行 ＝ 1 筆同 OM 轉出店 → 接收店配對",
+                    audience="店務／物流執行不跨區調撥",
+                    scope_text=f"預覽前 500 行／共 {len(_same_df):,} 行（完整見 Excel）",
+                )
                 st.dataframe(_same_df.head(500), width="stretch", hide_index=True)
-                st.caption(f"純同 OM 轉貨單共 {len(_same_df):,} 行（預覽前 500 行；完整明細見 Excel）。")
 
             with _stab4:
                 _cross_df = _sb.get("plan_cross_om_df", pd.DataFrame())
@@ -7581,15 +7788,34 @@ if uploaded_file is not None:
                         _view_cross = _view_cross[_view_cross["調撥階段"] == "同OM優先"]
                     elif _stage_pick == "只看跨OM補足":
                         _view_cross = _view_cross[_view_cross["調撥階段"] == "跨OM補足"]
+                render_table_guide_card(
+                    "轉貨單（跨 OM 版・同 OM 優先）",
+                    sheet_name="轉貨單（跨OM版-同OM優先）",
+                    granularity="每行 ＝ 1 筆轉出店 → 接收店配對（標註同OM優先／跨OM補足）",
+                    audience="店務／物流執行跨區補足方案",
+                    scope_text=f"階段：{_stage_pick}（篩選後 {len(_view_cross):,} / {len(_cross_df):,} 行；預覽前 500 行）",
+                )
                 st.dataframe(_view_cross.head(500), width="stretch", hide_index=True)
-                st.caption(f"篩選後共 {len(_view_cross):,} 行（預覽前 500 行；完整 {len(_cross_df):,} 行見 Excel）。")
 
             with _stab5:
                 _delta_df = _sb.get("plan_cross_delta_df", pd.DataFrame())
+                render_table_guide_card(
+                    "跨 OM 純增量明細（僅含 Phase 2 跨區單）",
+                    sheet_name="跨OM增量明細",
+                    granularity="每行 ＝ 1 筆跨 OM 調撥配對",
+                    audience="營運主管快速審批額外跨區調貨單",
+                    scope_text=f"共 {len(_delta_df):,} 行（預覽前 500 行）",
+                )
                 st.dataframe(_delta_df.head(500), width="stretch", hide_index=True)
-                st.caption(f"跨 OM 增量明細共 {len(_delta_df):,} 行（僅含 Phase 2 跨組單，方便審批）。")
 
             with _stab6:
+                render_table_guide_card(
+                    "各店舖與 MCH1 大類彙總",
+                    sheet_name="店舖彙總 / MCH1 彙總",
+                    granularity="上表＝每間店舖總計（附防返貨合規檢查）；下表＝Adj. MCH1 彙總",
+                    audience="區經理與品類主管核對各店收發負荷",
+                    scope_text="全線彙總",
+                )
                 st.markdown("##### ① 各店舖彙總（含情景 1 低於 Safety 違規檢查）")
                 st.dataframe(_sb.get("shop_summary_df", pd.DataFrame()), width="stretch", hide_index=True)
                 st.markdown("##### ② MCH1 分類彙總")
@@ -7597,6 +7823,13 @@ if uploaded_file is not None:
 
             with _stab7:
                 _fup_df = _sb.get("followup_df", pd.DataFrame())
+                render_table_guide_card(
+                    "待跟進風險與建議清單",
+                    sheet_name="待跟進清單",
+                    granularity="每行 ＝ 1 筆需人工跟進項目（零銷 RF 轉 ND 或在途 PO 提醒）",
+                    audience="採購人員逐項檢視與處理",
+                    scope_text=f"共 {len(_fup_df):,} 筆（預覽前 500 筆）",
+                )
                 st.dataframe(_fup_df.head(500), width="stretch", hide_index=True)
                 if _fup_df.empty:
                     st.success("本次分析無需額外跟進的風險或轉 ND 提醒。")
@@ -7628,8 +7861,20 @@ if uploaded_file is not None:
             excel_data = st.session_state.stock_chk_excel_data
 
             st.markdown('<div class="section-banner"><h3>🔄 Stock Checking 調貨分析摘要 (Transfer Analysis Dashboard)</h3></div>', unsafe_allow_html=True)
+            _sc_applied_dim_bar = (stats or {}).get("dimension") or "nature"
+            render_result_context_bar(
+                mode_name="Stock Checking",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=[
+                    f"周轉門檻：{int((stats or {}).get('turnday_threshold', 14))} 日",
+                    f"D001 門檻：{int((stats or {}).get('d001_threshold', 100))} 件",
+                    f"分組：{_HYBRID_DIMENSION_LABELS.get(_sc_applied_dim_bar, 'Shop Nature')}",
+                    "來源優先：Non Tourist → Mix",
+                ],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(excel_data, "I14 Stock Checking", "dl_top_stockchk")
-            st.caption("SKU 級判定：Tourist 加總 TurnDay < 門檻 且 D001 < 門檻 且 Mix / NT 至少一個 Nature 加總 TurnDay ≥ 門檻（有貨可調）→ 標示需要調貨；調入需求補到 14 日周轉，來源優先 Non Tourist 店舖，再由 Mix 店舖補足。")
 
             total_rows = len(raw_df) if raw_df is not None else 0
             need_rows = int(stats.get("need_rows", 0)) if stats else 0
@@ -7729,12 +7974,17 @@ if uploaded_file is not None:
         
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
-            tab_sum, tab_issue, tab_raw = st.tabs(["📊 Summary (SKU 彙總)", "🏪 店舖問題 SKU", "RAW 完整明細"])
+            tab_issue, tab_sum, tab_raw = st.tabs(["⭐ 店舖問題 SKU（建議先看）", "📊 Summary (SKU 彙總)", "📄 RAW 完整明細"])
             with tab_sum:
                 _sc_applied_dim = (stats or {}).get("dimension") or "nature"
                 _sc_dim_txt = _HYBRID_DIMENSION_LABELS.get(_sc_applied_dim, "Shop Nature")
-                st.markdown(f"#### SKU 級 Summary（按 {_sc_dim_txt} 分組）：各組庫存/月銷加總與 TurnDay、涉及店舖數、佔比 (%)、調貨提示與調出量")
-                st.markdown("即為 Excel 匯出檔中「Summary」工作表之即時數據（加總/TurnDay 取整，TurnDay = 四捨五入到整數日；佔比 (%) = 該分組加總 ÷ 全部分組合計，頁面顯示小數、Excel 顯示為 %；調貨計算不隨維度改變）：")
+                render_table_guide_card(
+                    f"SKU 級 Summary（按 {_sc_dim_txt} 分組）",
+                    sheet_name="Summary",
+                    granularity="每行 ＝ 1 個 SKU 全線彙總",
+                    audience="採購／管理層檢視存貨偏重與跨區調貨量",
+                    scope_text=f"共 {len(summary_df):,} 個 SKU（按 Brand / SKU 排序）" if summary_df is not None else "無資料",
+                )
                 if summary_df is not None and not summary_df.empty:
                     _render_summary_legend(_sc_applied_dim)
                     st.dataframe(_style_inventory_skew(summary_df, dimension=_sc_applied_dim), width='stretch', hide_index=True)
@@ -7742,8 +7992,6 @@ if uploaded_file is not None:
                 else:
                     st.info("無符合資料")
             with tab_issue:
-                st.markdown("#### 每間店舖需行動 SKU（問題＋建議方法）")
-                st.markdown("只收錄需行動列（需要調入／可轉出供應），按店舖分組、店內按嚴重度排序：")
                 try:
                     _sc_issues = _build_stock_checking_shop_issues(
                         raw_df,
@@ -7752,18 +8000,29 @@ if uploaded_file is not None:
                     )
                 except Exception:
                     _sc_issues = None
+                render_table_guide_card(
+                    "每間店舖需行動 SKU（需要調入／可轉出供應）",
+                    sheet_name="店舖問題 SKU",
+                    granularity="每行 ＝ 1 間店舖 × 1 個需調貨 SKU",
+                    audience="店務同事／區經理優先跟進清單",
+                    scope_text=f"共 {len(_sc_issues):,} 列需行動（按店舖與嚴重度排序）" if _sc_issues is not None else "無資料",
+                )
                 if _sc_issues is not None and not _sc_issues.empty:
                     _sc_cols = [c for c in _STOCK_CHECKING_SHOP_ISSUE_COLUMNS if c in _sc_issues.columns]
                     st.dataframe(_sc_issues[_sc_cols], width='stretch', hide_index=True)
-                    st.caption(f"共 {len(_sc_issues):,} 列需行動（只收需行動列，正常列不佔版面）。")
                 else:
                     st.info("無符合資料")
             with tab_raw:
-                st.markdown("#### RAW 原始資料（調貨計算欄位已附於每一列；不顯示 Item_Shop 與 Value 金額欄）")
                 _display_cols = [c for c in _stock_checking_raw_display_columns(raw_df) if c in raw_df.columns]
                 _display = raw_df[_display_cols]
+                render_table_guide_card(
+                    "RAW 完整明細（附調貨計算欄位）",
+                    sheet_name="RAW",
+                    granularity="每行 ＝ 1 間店舖 × 1 個 SKU（全量明細）",
+                    audience="進階對帳與樞紐分析",
+                    scope_text=f"預覽前 50 筆／共 {total_rows:,} 筆（完整見 Excel；不含 Item_Shop 與 Value 欄）",
+                )
                 st.dataframe(_display.head(50).rename(columns=_display_safety_header), width='stretch')
-                st.caption(f"僅顯示前 50 筆，完整 {total_rows:,} 筆資料（已按可讀性重排欄序）將包含在下載的 Excel 報表中。")
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
@@ -7790,6 +8049,18 @@ if uploaded_file is not None:
             excel_data = st.session_state.safm_excel_data
 
             st.markdown('<div class="section-banner"><h3>📅 Safety Stock 月度變化分析摘要 (Monthly Safety Review Dashboard)</h3></div>', unsafe_allow_html=True)
+            _ym_txt_bar = "、".join(stats.get("ym_list", []))
+            render_result_context_bar(
+                mode_name="Safety Stock 月度變化分析",
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=[
+                    f"覆蓋月份：{_ym_txt_bar}",
+                    f"最新月月化係數：{stats.get('annual_factor', 1.0)}",
+                    f"截止日：{stats.get('ref_date', '')}",
+                ],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_download_button(excel_data, "I14 Safety Stock 月度變化分析", "dl_top_safm")
 
             _safm_rows = safety_monthly_dashboard_metrics(change_df, stats)
@@ -8051,26 +8322,30 @@ if uploaded_file is not None:
                 f'（Top {_pct_used}%{_window_txt}）</h3></div>',
                 unsafe_allow_html=True,
             )
+            _shopslim_stale_reasons = []
             if _pct_selected != _pct_used:
-                st.warning(
-                    f"下方結果為 **Top {_pct_used}%**（上次執行時的比例）；目前側欄已選 **Top {_pct_selected}%**。"
-                    "請按「⚙️ 執行報表轉換與分析」重新計算，才會產生新的判定欄與 Excel。"
-                )
+                _shopslim_stale_reasons.append(f"Top 比例已改為 Top {_pct_selected}%（目前結果為 Top {_pct_used}%）")
             if raw_df is not None and _qty_col not in raw_df.columns:
-                st.warning(
-                    f"下方結果為舊版本（沒有「{_qty_col}」欄），請按「⚙️ 執行報表轉換與分析」重新計算，"
-                    "才會顯示金額判定與件數 vs 金額對比。"
-                )
+                _shopslim_stale_reasons.append(f"結果為舊版（缺「{_qty_col}」欄）")
             if _value_ok and _window_selected and _window_used and _window_selected != _window_used:
-                st.warning(
-                    f"下方金額口徑為 **{_window_used}**（上次執行時的數據截止日）；目前側欄為 **{_window_selected}**。"
-                    "請按「⚙️ 執行報表轉換與分析」重新計算，金額欄與（金額）判定才會更新。"
-                )
+                _shopslim_stale_reasons.append(f"金額視窗已改為 {_window_selected}（目前結果為 {_window_used}）")
             if _group_selected != _group_used:
-                st.warning(
-                    f"下方結果的分組為 **{_group_used}**（上次執行時的設定）；目前側欄已選 **{_group_selected}**。"
-                    "請按「⚙️ 執行報表轉換與分析」重新計算，Top N% 判定才會按新分組更新。"
-                )
+                _shopslim_stale_reasons.append(f"分組已改為 {_group_selected}（目前結果為 {_group_used}）")
+            _shopslim_is_stale = bool(_shopslim_stale_reasons)
+            render_result_context_bar(
+                mode_name=_SHOP_SIMPLIFY_MODE,
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=[
+                    f"門檻：Top {_pct_used}%",
+                    f"分組：{_group_used}",
+                    f"金額視窗：{_window_used}" if (_value_ok and _window_used) else "僅件數口徑",
+                    f"店舖：{int(_stats.get('sites', 0)):,} 間 · SKU：{int(_stats.get('skus', 0)):,} 款",
+                ],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+                is_stale=_shopslim_is_stale,
+                stale_msg=("；".join(_shopslim_stale_reasons) + "。請重新執行以更新判定欄與 Excel。") if _shopslim_is_stale else None,
+            )
             _dl_prefix = f"I14 店舖精簡SKU模式_Top{_pct_used}" + (
                 f"_{_window_used}" if _value_ok and _window_used else ""
             )
@@ -8282,28 +8557,38 @@ if uploaded_file is not None:
                 f'（指定店舖：{_scope}、Top {_pct_used}%{_window_txt}）</h3></div>',
                 unsafe_allow_html=True,
             )
+            _site_stale_reasons = []
             if _pct_selected != _pct_used:
-                st.warning(
-                    f"下方結果為 **Top {_pct_used}%**（上次執行時的比例）；目前側欄已選 **Top {_pct_selected}%**。"
-                    "請按「⚙️ 執行報表轉換與分析」重新計算，才會產生新的判定欄與 Excel。"
-                )
+                _site_stale_reasons.append(f"Top 比例已改為 Top {_pct_selected}%（目前結果為 Top {_pct_used}%）")
             if _value_ok and _window_selected and _window_used and _window_selected != _window_used:
-                st.warning(
-                    f"下方金額口徑為 **{_window_used}**（上次執行時的數據截止日）；目前側欄為 **{_window_selected}**。"
-                    "請按「⚙️ 執行報表轉換與分析」重新計算，金額欄與（金額）判定才會更新。"
-                )
+                _site_stale_reasons.append(f"金額視窗已改為 {_window_selected}（目前結果為 {_window_used}）")
             if _group_selected != _group_used:
-                st.warning(
-                    f"下方結果的分組為 **{_group_used}**（上次執行時的設定）；目前側欄已選 **{_group_selected}**。"
-                    "請按「⚙️ 執行報表轉換與分析」重新計算，Top N% 判定才會按新分組更新。"
-                )
+                _site_stale_reasons.append(f"分組已改為 {_group_selected}（目前結果為 {_group_used}）")
             _basis_selected = str(_shopslimsite_nature_basis or "")
             if _basis_selected != _basis_used:
-                st.warning(
-                    f"下方結果的同 Shop Nature 判定為 **{_basis_used or '每列按自己的 Shop Nature'}**（上次執行時的設定）；"
-                    f"目前側欄已選 **{_basis_selected or '每列按自己的 Shop Nature'}**。"
-                    "請按「⚙️ 執行報表轉換與分析」重新計算，同 Nature 判定才會更新。"
+                _site_stale_reasons.append(
+                    f"同 Nature 口徑已改為「{_basis_selected or '每列按自己的 Shop Nature'}」"
                 )
+            _site_is_stale = bool(_site_stale_reasons)
+            _site_chips = [
+                f"指定範圍：{_scope}",
+                f"門檻：Top {_pct_used}%",
+                f"分組：{_group_used}",
+                _nature_desc,
+            ]
+            if _value_ok and _window_used:
+                _site_chips.append(f"金額視窗：{_window_used}")
+            if _must_carry_used:
+                _site_chips.append(f"Must Carry：{_must_carry_used:,} 列")
+            render_result_context_bar(
+                mode_name=_SHOP_SIMPLIFY_SITE_MODE,
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=_site_chips,
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+                is_stale=_site_is_stale,
+                stale_msg=("；".join(_site_stale_reasons) + "。請重新執行以更新判定欄與 Excel。") if _site_is_stale else None,
+            )
             _top_download_button(
                 excel_data,
                 f"I14 店舖精簡SKU模式_{_site_tag}_Top{_pct_used}"
@@ -8520,6 +8805,19 @@ if uploaded_file is not None:
             excel_data = st.session_state.rawc_excel_data
 
             st.markdown(f'<div class="section-banner"><h3>🧾 {mode}結果</h3></div>', unsafe_allow_html=True)
+            _rawc_rows = len(raw_df) if raw_df is not None else 0
+            _rawc_cols = len(raw_df.columns) if raw_df is not None else 0
+            render_result_context_bar(
+                mode_name=mode,
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=[
+                    f"輸出規模：{_rawc_rows:,} 列 × {_rawc_cols} 欄",
+                    "已移除 Value 金額欄" if mode == _RAW_CONVERT_NO_VALUE_MODE else "保留全部欄位（含 Value）",
+                    "已解析 SKU Desc & Shop Name",
+                ],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
             _top_prefix = (
                 "I14 RAW 明細轉化 (不含 Value)"
                 if mode == _RAW_CONVERT_NO_VALUE_MODE
@@ -8527,24 +8825,17 @@ if uploaded_file is not None:
             )
             _top_download_button(excel_data, _top_prefix, "dl_top_rawc")
 
-            _rawc_rows = len(raw_df) if raw_df is not None else 0
-            _rawc_cols = len(raw_df.columns) if raw_df is not None else 0
-            _rawc_value_txt = (
-                "已刪除所有欄名含「Value」的欄位（金額欄）；"
-                if mode == _RAW_CONVERT_NO_VALUE_MODE
-                else "欄位保留來源檔全部欄位；"
-            )
-            st.caption(
-                f"轉化結果：{_rawc_rows:,} 列 × {_rawc_cols} 欄。本模式不作 OOS／Overstock／P90D 0 Sales 統計，"
-                f"不篩選列；{_rawc_value_txt}另由 Item_Shop 解析 SKU Desc 與 Shop Name。"
-            )
-
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
-            st.markdown("#### RAW 明細（前 200 筆）")
+            render_table_guide_card(
+                "清理後 RAW 明細（已拆出 SKU Desc 與 Shop Name）",
+                sheet_name="RAW",
+                granularity="每行 ＝ 1 間店舖 × 1 個 SKU（全量不篩選）",
+                audience="前線轉發或進階樞紐分析",
+                scope_text=f"預覽前 200 筆／共 {_rawc_rows:,} 筆（完整見 Excel）",
+            )
             if raw_df is not None and not raw_df.empty:
                 st.dataframe(raw_df.head(200).rename(columns=_display_safety_header), width='stretch')
-                st.caption(f"僅顯示前 200 筆，完整 {len(raw_df):,} 筆資料將包含在下載的 Excel 報表中。")
             else:
                 st.info("無符合資料")
 
@@ -8572,6 +8863,18 @@ if uploaded_file is not None:
             st.markdown(
                 f'<div class="section-banner"><h3>🏬 Shop Nature SKU 結構與估算 GMROI 分析摘要（視窗 {_w_lbl}）</h3></div>',
                 unsafe_allow_html=True,
+            )
+            render_result_context_bar(
+                mode_name=_SKU_ASSORTMENT_MODE,
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=[
+                    f"銷售視窗：{_w_lbl}" if _w_lbl else "銷售視窗：三期",
+                    f"庫存平均：{int(_ast.get('stock_snapshots_used', 0))} 期快照",
+                    f"核心線：{int(round(float(_ast.get('core_pct', 0.80))*100))}% · GMROI 門檻：{float(_ast.get('min_gmroi', 1.0)):.2f}",
+                    "管理層內部專用（含成本與估算毛利）",
+                ],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
             )
             _top_download_button(excel_data, _dl_prefix, "dl_top_assort")
 
@@ -8623,7 +8926,7 @@ if uploaded_file is not None:
             )
 
             _atab_nat, _atab_nm, _atab_reg, _atab1, _atab2, _atab3, _atab4, _atab5, _atab_guide = st.tabs([
-                "🏬 Shop Nature 總覽",
+                "⭐ Shop Nature 總覽（建議先看）",
                 "🔀 Nature × MCH2",
                 "📍 區域限定與錯配庫存",
                 "🏷️ Adj. SST（PL 優先）",
@@ -8635,21 +8938,36 @@ if uploaded_file is not None:
             ])
 
             with _atab_nat:
-                st.markdown("##### 各 Shop Nature（Tourist／Mix／Non Tourist）理想 SKU 寬度與店舖估算 GMROI")
+                render_table_guide_card(
+                    "各 Shop Nature（Tourist／Mix／Non Tourist）理想 SKU 寬度與店舖估算 GMROI",
+                    sheet_name="Shop Nature 總覽",
+                    granularity="每行 ＝ 1 類 Shop Nature 彙總",
+                    audience="管理層檢視三類店舖寬度與資本回報",
+                    scope_text="全線 Tourist / Mix / Non Tourist 彙總",
+                )
                 st.dataframe(_bundle.get("nature_summary_df", pd.DataFrame()), width="stretch", hide_index=True)
 
             with _atab_nm:
-                st.markdown("##### Shop Nature × MCH2 寬度對比")
                 _nm_df = _bundle.get("nature_mch2_df", pd.DataFrame())
+                render_table_guide_card(
+                    "Shop Nature × MCH2 寬度對比",
+                    sheet_name="Shop Nature × MCH2",
+                    granularity="每行 ＝ 1 個 Shop Nature × MCH2 組合",
+                    audience="品類主管比較各區店舖在各中類的 SKU 寬度",
+                    scope_text=f"預覽前 300 列／共 {len(_nm_df):,} 列（完整見 Excel）" if len(_nm_df) > 300 else f"共 {len(_nm_df):,} 列",
+                )
                 st.dataframe(_nm_df.head(300), width="stretch", hide_index=True)
-                if len(_nm_df) > 300:
-                    st.caption(f"僅預覽前 300 列，完整 {len(_nm_df):,} 列見匯出 Excel。")
 
             with _atab_reg:
-                st.markdown("##### 區域／Nature限定 SKU（單一 Nature 佔銷售 ≥ 80%，按其他 Nature 錯配庫存由高至低排序）")
                 _reg_df = _bundle.get("regional_sku_df", pd.DataFrame())
+                render_table_guide_card(
+                    "區域／Nature限定 SKU 與其他 Nature 錯配庫存",
+                    sheet_name="區域／Nature限定 SKU",
+                    granularity="每行 ＝ 1 個單一 Nature 佔銷 ≥ 80% 的 SKU",
+                    audience="管理層／採購收縮鋪貨範圍而非全線淘汰",
+                    scope_text=f"共 {len(_reg_df):,} 個 SKU（錯配庫存成本合計 ${float(_ast.get('regional_misalloc_stock_cm', 0.0)):,.0f}）",
+                )
                 st.dataframe(_reg_df.head(300), width="stretch", hide_index=True)
-                st.caption(f"共 {len(_reg_df):,} 個單一 Nature 集中 SKU（其他 Nature 現有庫存成本合計 ${float(_ast.get('regional_misalloc_stock_cm', 0.0)):,.0f}）。")
 
             with _atab1:
                 st.markdown("##### ① Private Label vs 非 Private Label 總覽")
@@ -8734,7 +9052,8 @@ else:
     </div>
     """, unsafe_allow_html=True)
 
-# 8. 底部頁尾資訊
+# 8. 同步最終工作狀態與底部頁尾資訊
+_sync_live_chrome()
 st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 st.markdown(
     '<div style="text-align: center; color: #64748b; font-size: 0.8rem; padding: 10px 0;">'

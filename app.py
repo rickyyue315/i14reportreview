@@ -89,48 +89,48 @@ html, body, [class*="css"] {
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 
-/* 專業漸層 Header Banner (淺色高質感) */
+/* 專業漸層 Header Banner (淺色精簡高質感，把首屏留給操作與數據) */
 .header-container {
     position: relative;
     overflow: hidden;
-    background: linear-gradient(135deg, #ffffff 0%, #f0f9ff 55%, #e0f2fe 100%);
-    padding: 1.85rem 2.2rem;
-    border-radius: 16px;
+    background: linear-gradient(135deg, #ffffff 0%, #f0f9ff 58%, #e0f2fe 100%);
+    padding: 1.15rem 1.55rem;
+    border-radius: 14px;
     color: #0f172a;
-    margin-bottom: 1.5rem;
-    box-shadow: 0 10px 25px -5px rgba(2, 132, 199, 0.1), 0 4px 10px -2px rgba(15, 23, 42, 0.03);
+    margin-bottom: 0.9rem;
+    box-shadow: 0 6px 18px -6px rgba(2, 132, 199, 0.12), 0 2px 6px -2px rgba(15, 23, 42, 0.03);
     border: 1px solid #bae6fd;
-    border-left: 6px solid #0284c7;
+    border-left: 5px solid #0284c7;
 }
 .header-badge {
     display: inline-block;
     background: rgba(2, 132, 199, 0.1);
     color: #0369a1;
     border: 1px solid rgba(2, 132, 199, 0.22);
-    font-size: 0.72rem;
+    font-size: 0.7rem;
     font-weight: 700;
     letter-spacing: 0.06em;
-    padding: 3px 10px;
+    padding: 2px 9px;
     border-radius: 999px;
-    margin-bottom: 8px;
+    margin-bottom: 5px;
 }
 .header-title {
-    font-size: 1.85rem;
+    font-size: 1.5rem;
     font-weight: 700;
     margin: 0;
     letter-spacing: -0.02em;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     color: #0f172a;
 }
 .header-subtitle {
-    font-size: 0.92rem;
-    color: #334155;
-    margin-top: 8px;
+    font-size: 0.85rem;
+    color: #475569;
+    margin-top: 4px;
     margin-bottom: 0;
     font-weight: 400;
-    line-height: 1.5;
+    line-height: 1.45;
 }
 
 /* 區塊標題橫幅 (取代原跨 markdown 空 div) */
@@ -659,6 +659,353 @@ div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
     padding: 0.6rem 0.9rem;
     margin-bottom: 1rem;
     box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+
+/* ---- 介面改版：動態步驟條狀態（done / active / pending） ---- */
+.steps-bar .step.step-done {
+    background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 100%);
+}
+.steps-bar .step.step-active {
+    background: linear-gradient(180deg, #f0f9ff 0%, #ffffff 100%);
+    box-shadow: inset 0 -3px 0 #0284c7;
+}
+.steps-bar .step.step-pending {
+    opacity: 0.72;
+}
+.steps-bar .step .n.n-done {
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    box-shadow: 0 2px 4px rgba(16, 185, 129, 0.28);
+}
+.steps-bar .step .n.n-pending {
+    background: #cbd5e1;
+    color: #475569;
+    box-shadow: none;
+}
+.steps-bar .step small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ---- 介面改版：側邊欄即時工作狀態卡 ---- */
+.sidebar-ws-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 0.75rem 0.85rem;
+    margin-bottom: 0.6rem;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+.sidebar-ws-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 0.5rem;
+}
+.sidebar-ws-title {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+.sidebar-ws-badge {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+.ws-badge-done { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+.ws-badge-ready { background: #eff6ff; color: #0369a1; border: 1px solid #bae6fd; }
+.ws-badge-idle { background: #f8fafc; color: #475569; border: 1px solid #e2e8f0; }
+.sidebar-ws-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 0.76rem;
+    margin-bottom: 4px;
+    color: #64748b;
+}
+.sidebar-ws-row b {
+    color: #0f172a;
+    font-weight: 600;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 66%;
+}
+.sidebar-ws-row b.mono {
+    font-family: 'JetBrains Mono', 'Inter', monospace;
+    font-size: 0.73rem;
+}
+.sidebar-ws-mem {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed #e2e8f0;
+    font-size: 0.74rem;
+    color: #64748b;
+}
+
+/* ---- 介面改版：單一聚焦模式摘要卡 ---- */
+.mode-summary-card {
+    border: 1px solid #bae6fd;
+    border-left: 5px solid #0284c7;
+    border-radius: 12px;
+    padding: 0.8rem 1.05rem;
+    margin: 0.35rem 0 0.75rem 0;
+    color: #1e293b;
+}
+.mode-summary-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+.mode-summary-name {
+    font-size: 0.94rem;
+    color: #0f172a;
+    vertical-align: middle;
+}
+.mode-summary-sheet {
+    font-size: 0.78rem;
+    color: #475569;
+    background: rgba(255, 255, 255, 0.82);
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 2px 9px;
+}
+.mode-summary-desc {
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: #1e293b;
+}
+.mode-summary-diff {
+    font-size: 0.79rem;
+    line-height: 1.45;
+    color: #64748b;
+    margin-top: 4px;
+}
+
+/* ---- 介面改版：精簡檔案載入摘要列 ---- */
+.upload-summary-bar {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-left: 5px solid #10b981;
+    border-radius: 12px;
+    padding: 0.75rem 1.05rem;
+    margin: 0.5rem 0 0.65rem 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+}
+.upload-summary-title {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+.upload-summary-meta {
+    font-size: 0.8rem;
+    color: #475569;
+    margin-top: 2px;
+}
+.upload-summary-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+}
+.up-badge {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+}
+.up-badge-ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+.up-badge-info { background: #f0f9ff; color: #0369a1; border-color: #bae6fd; }
+.up-badge-warn { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+.up-badge-neutral { background: #f8fafc; color: #475569; border-color: #e2e8f0; }
+
+/* ---- 介面改版：結果頁置頂「目前檢視狀態列 (Context Bar)」 ---- */
+.ctx-bar {
+    background: #ffffff;
+    border: 1.5px solid #bae6fd;
+    border-left: 5px solid #0284c7;
+    border-radius: 13px;
+    padding: 0.8rem 1.05rem;
+    margin: 0.4rem 0 0.85rem 0;
+    box-shadow: 0 4px 12px -4px rgba(2, 132, 199, 0.12);
+}
+.ctx-bar.ctx-bar-stale {
+    background: #fffbeb;
+    border-color: #f59e0b;
+    box-shadow: 0 4px 12px -4px rgba(217, 119, 6, 0.16);
+}
+.ctx-bar-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 7px;
+}
+.ctx-bar-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.ctx-mode-pill {
+    display: inline-block;
+    color: #ffffff;
+    font-size: 0.8rem;
+    font-weight: 700;
+    padding: 3px 11px;
+    border-radius: 999px;
+}
+.ctx-stale-pill {
+    display: inline-block;
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #f59e0b;
+    font-size: 0.76rem;
+    font-weight: 700;
+    padding: 2px 10px;
+    border-radius: 999px;
+}
+.ctx-time {
+    font-size: 0.76rem;
+    color: #64748b;
+    font-family: 'JetBrains Mono', 'Inter', monospace;
+}
+.ctx-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.ctx-chip {
+    display: inline-block;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: #334155;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    border-radius: 7px;
+    padding: 2px 9px;
+}
+.ctx-chip-file {
+    background: #f0f9ff;
+    color: #0369a1;
+    border-color: #bae6fd;
+}
+.ctx-chip-warn {
+    background: #fffbeb;
+    color: #b45309;
+    border-color: #fde68a;
+}
+.ctx-stale-note {
+    margin-top: 8px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: #fef3c7;
+    border: 1px solid #fcd34d;
+    color: #92400e;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+/* ---- 介面改版：次要影響範圍單列 ---- */
+.sec-stats-strip {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 0.55rem 0.95rem;
+    margin: 0.65rem 0 0.2rem 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+    font-size: 0.8rem;
+    color: #475569;
+}
+.sec-stat-lead {
+    font-weight: 700;
+    color: #64748b;
+}
+.sec-stat-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+}
+.sec-stat-item b {
+    color: #0f172a;
+    font-family: 'JetBrains Mono', 'Inter', monospace;
+    font-weight: 700;
+}
+
+/* ---- 介面改版：結果分頁「👁️ 你正在看什麼」表格導讀卡 ---- */
+.table-guide-card {
+    background: linear-gradient(90deg, #f0f9ff 0%, #f8fafc 100%);
+    border: 1px solid #bae6fd;
+    border-left: 4px solid #0284c7;
+    border-radius: 11px;
+    padding: 0.7rem 0.95rem;
+    margin: 0.25rem 0 0.75rem 0;
+}
+.tguide-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+.tguide-title {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+.tguide-sheet {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #0369a1;
+    background: #ffffff;
+    border: 1px solid #bae6fd;
+    border-radius: 999px;
+    padding: 2px 10px;
+}
+.tguide-meta {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    font-size: 0.79rem;
+    color: #475569;
+}
+@media (max-width: 900px) {
+    .tguide-meta { grid-template-columns: 1fr; gap: 4px; }
+}
+.tguide-meta b {
+    color: #0f172a;
+}
+.tguide-meta b.tguide-scope {
+    color: #0369a1;
+}
+.tguide-note {
+    margin-top: 5px;
+    padding-top: 5px;
+    border-top: 1px dashed #cbd5e1;
+    font-size: 0.78rem;
+    color: #475569;
+    line-height: 1.45;
 }
 </style>
 """, unsafe_allow_html=True)
