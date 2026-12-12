@@ -2593,7 +2593,7 @@ def generate_excel_smart_transfer(
             },
             {
                 "path": "assets/smart_transfer_examples.png",
-                "section": "⑦ 看圖秒懂範例 2：斷貨集中銷售前後變化 ＋ 先同區再跨區（澳門不調往香港）",
+                "section": "⑦ 看圖秒懂範例 2：斷貨集中銷售前後變化 ＋ 先同 OM 再跨 OM（澳門不調往香港）",
                 "width_px": 920,
             },
             {

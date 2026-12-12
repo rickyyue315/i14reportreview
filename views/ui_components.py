@@ -186,7 +186,7 @@ MODE_CATALOG: dict[str, dict[str, str]] = {
         "category": CAT_TRANSFER,
         "tag": "🟢 派貨型 · 清 ND（不分 OM）",
         "desc": "派貨型轉貨：選出轉出店舖後，把已停補 (ND) 但仍有庫存的貨品集中派給全線有銷量的 RF 店舖（不限 OM）。",
-        "diff": "不分 OM；若只想補同一營運區內真正有缺口的 RF 店舖，請改用「ND 清貨轉貨(同 OM)」。",
+        "diff": "不分 OM；若只想補同一個 OM 內真正有缺口的 RF 店舖，請改用「ND 清貨轉貨(同 OM)」。",
         "first_sheet": "說明 → 轉貨單 → SKU 轉貨彙總",
         "req_cols": "共用必要欄位 ＋ Site Code、RP Type（必要）、Sold Qty (P90D)、Shop Stock Qty (CM)。",
         "keywords": "nd 停補 轉貨 派貨",
@@ -195,7 +195,7 @@ MODE_CATALOG: dict[str, dict[str, str]] = {
     "ND 清貨轉貨(同 OM) (轉貨模式)": {
         "category": CAT_TRANSFER,
         "tag": "🟣 需求型 · 同 OM 清 ND 補缺",
-        "desc": "補缺型轉貨：清走指定店舖的已停補 (ND) 庫存，只補「同一營運區 (同 OM)」內有安全庫存缺口的常規店舖，避免跨區調貨。",
+        "desc": "補缺型轉貨：清走指定店舖的已停補 (ND) 庫存，只補「同一個 OM」內有安全庫存缺口的常規店舖，避免跨 OM 調貨。",
         "diff": "接收店必須有缺口；若是退倉／換季必須強制清空全店 SKU，請改用「強制清貨（全 SKU）」。",
         "first_sheet": "說明 → 轉貨單（或合併轉貨單）→ 接收店舖彙總",
         "req_cols": "共用必要欄位 ＋ Site Code、RP Type、Sold Qty (P90D)、Shop Stock Qty (CM)、Adj. Safety Stock（OM 選填）。",

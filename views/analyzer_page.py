@@ -359,7 +359,7 @@ _TRANSFER_MODE_THEME = {
         "text_dark": "#9a3412",
         "shadow": "rgba(245, 158, 11, 0.36)",
         "purpose": "清走「90 日完全無賣出」的積壓貨品",
-        "when": "想把滯銷舊貨全數調去全線賣得最好的店舖（不限營運區）",
+        "when": "想把滯銷舊貨全數調去全線賣得最好的店舖（不限 OM）",
         "how": "您只需選出「轉出店舖」，系統會自動把該店 90 日零銷貨品（不包括新上架貨品）集中派給全線銷量最高的店舖。",
     },
     "ND SKU with Stock Review(轉貨模式)": {
@@ -371,19 +371,19 @@ _TRANSFER_MODE_THEME = {
         "text_dark": "#065f46",
         "shadow": "rgba(16, 185, 129, 0.34)",
         "purpose": "清走「已停補 (ND)」但仍有庫存的貨品",
-        "when": "某店舖已停補某款貨品，想把餘貨全數派給全線仍有正常補貨 (RF) 且有銷量的店舖（不限營運區）",
+        "when": "某店舖已停補某款貨品，想把餘貨全數派給全線仍有正常補貨 (RF) 且有銷量的店舖（不限 OM）",
         "how": "您只需選出「轉出店舖」，系統會把該店所有 ND 庫存（不論有否銷量）按銷量集中派給全線 RF 店舖。",
     },
     "ND 清貨轉貨(同 OM) (轉貨模式)": {
-        "short": "🟣 同區 (同 OM) 清 ND 補缺",
+        "short": "🟣 同 OM 清 ND 補缺",
         "accent": "#7c3aed",
         "border": "#8b5cf6",
         "bg_light": "linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)",
         "bg_active": "linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)",
         "text_dark": "#5b21b6",
         "shadow": "rgba(139, 92, 246, 0.34)",
-        "purpose": "只在同一營運區 (同 OM) 內，用停補貨品 (ND) 補缺貨店",
-        "when": "不想跨區長途調貨，只想把「已停補 (ND)」的貨優先補給同一區 (同 OM) 內正在缺貨的店舖",
+        "purpose": "只在同一個 OM 內，用停補貨品 (ND) 補缺貨店",
+        "when": "不想跨 OM 協調調貨，只想把「已停補 (ND)」的貨優先補給同一個 OM 內正在缺貨的店舖",
         "how": "系統只會把選定店舖的 ND 貨品，配對給同一 OM 內有安全庫存缺口的店舖（緊急缺貨優先）。",
     },
     "強制清貨（全 SKU） (轉貨模式)": {
@@ -744,7 +744,7 @@ def _nd_clear_site_selector(df_input, shop_natures, scope, *, prefix,
             st.warning("⚠️ 讀取後沒有符合「停補 (ND) 且有庫存」的店舖，無法轉貨。")
         return []
     _plain = (
-        f"共有 {len(_cand):,} 間店舖有可轉出的貨品。選出店舖後，系統只會把貨品配對給「同一營運區 (同 OM)」內正在缺貨的常規店舖。"
+        f"共有 {len(_cand):,} 間店舖有可轉出的貨品。選出店舖後，系統只會把貨品配對給「同一個 OM」內正在缺貨的常規店舖。"
     )
     _tech = (
         "已選店舖只計入其 ND 且有庫存的列，轉出數量為全數；"
@@ -2488,7 +2488,7 @@ if uploaded_file is not None:
                 "label": "全線雙向平衡",
                 "btn_title": "🔁 全線雙向平衡",
                 "btn_sub": "雙向 ＋ 同OM優先 ＋ 防碎單",
-                "desc": "允許跨區雙向調貨，開啟大來源優先、單筆 ≥2 件、RF 來源保留 3 件及同 OM 優先，減少拆單與跨區協調。",
+                "desc": "允許雙向調貨，開啟大來源優先、單筆 ≥2 件、RF 來源保留 3 件及同 OM 優先，減少拆單與跨 OM 協調。",
                 "ttd": 14, "d001": 100, "sd": (10, 9, 7),
                 "bidir": True, "nd_priority": True, "sales_reb": False,
                 "urgent": True, "pool_nd_ex": False, "real_supply": True, "return_d001": False,
@@ -2867,7 +2867,7 @@ if uploaded_file is not None:
             same_om_first = st.checkbox(
                 "🤝 同 OM 優先，不足才跨 OM 補足（不限OM 分配先由同 OM 店舖消化）",
                 key="hy_same_om_first",
-                help="預設關閉：不限OM 分配直接跨區按 Nature 池順序取貨。開啟後先在全部來源池內抽取同 OM 店舖，不足才由跨 OM 店舖補足，一張單同時減少跨區協調又不浪費貨源。",
+                help="預設關閉：不限OM 分配直接不限 OM 按 Nature 池順序取貨。開啟後先在全部來源池內抽取同 OM 店舖，不足才由跨 OM 店舖補足，一張單同時減少跨 OM 協調又不浪費貨源。",
             )
             _hy_opt_cols = st.columns(3)
             with _hy_opt_cols[0]:
@@ -3201,7 +3201,7 @@ if uploaded_file is not None:
                     "調貨 Review Safety Stock（同OM）",
                     sheet_name="調貨 Review Safety Stock (同OM)",
                     granularity="每行 ＝ 1 間店舖 × 1 個 SKU（來源須與需求同 OM）",
-                    audience="區經理／採購對比同區調貨方案",
+                    audience="OM／採購對比同 OM 調貨方案",
                     scope_text=f"共 {len(diagnosis_om):,} 列（Safety 建議不受 OM 限制影響）" if diagnosis_om is not None else "無資料",
                 )
                 if diagnosis_om is not None and not diagnosis_om.empty:
@@ -5234,7 +5234,7 @@ if uploaded_file is not None:
                 st.stop()
             if _resolve_column_name("OM", set(df_input.columns)) is None:
                 st.warning(
-                    "⚠️ 來源檔案沒有「OM」欄位：無法按營運區分組，全部店舖會視為同一個 OM 配對；如要嚴格限制同區調貨，請補回 OM 欄。"
+                    "⚠️ 來源檔案沒有「OM」欄位：無法按 OM 分組，全部店舖會視為同一個 OM 配對；如要嚴格限制同 OM 調貨，請補回 OM 欄。"
                 )
             _render_transfer_mode_guide(_NDCLR_MODE)
             st.markdown("#### 🧹 步驟一：選擇清貨範圍（預設只清零銷量貨品）")
@@ -5322,7 +5322,7 @@ if uploaded_file is not None:
                 index=0,
                 horizontal=True,
                 key="ndclr_receiver_limit_mode",
-                help="「不限」（預設）：只要同區有缺貨店即可接收，每間最多收到剛好補足安全庫存。\n"
+                help="「不限」（預設）：只要同一個 OM 有缺貨店即可接收，每間最多收到剛好補足安全庫存。\n"
                      "「最多 2 間」：只配缺口最大的 2 間，減少分箱但可能無法全數清完。\n"
                      "「最多 2 間（優化版）」：同樣限 2 間，但每間可多收至需求的 2 倍，讓貨品更易清完。",
             )
@@ -5378,14 +5378,14 @@ if uploaded_file is not None:
                 index=0,
                 horizontal=True,
                 key="fclr_match_scope",
-                help="「同一個 OM」（預設）：只調給同一營運區內的常規 (RF) 店舖，節省跨區物流。\n"
+                help="「同一個 OM」（預設）：只調給同一個 OM 內的常規 (RF) 店舖，減少跨 OM 協調。\n"
                      "「跨 OM」：全港常規 (RF) 店舖皆可接收，清貨最徹底，請先確認物流安排。",
             )
             _fclr_scope = _fclr_scope_options[_fclr_scope_choice]
             st.caption(
-                "目前設定 → 只調給同一營運區 (同 OM) 的常規店舖。"
+                "目前設定 → 只調給同一個 OM 的常規店舖。"
                 if _fclr_scope == "om" else
-                "目前設定 → 全港跨區調貨（不限 OM），清貨最徹底。"
+                "目前設定 → 跨 OM 調貨（不限 OM），清貨最徹底。"
             )
             _fclr_sites = _force_clear_site_selector(
                 df_input,
@@ -7757,7 +7757,7 @@ if uploaded_file is not None:
                     "SKU 情景分流與同／跨 OM 對比總表",
                     sheet_name="SKU 情景與對比總表",
                     granularity="每行 ＝ 1 個 SKU（含套用情景與兩套方案件數對比）",
-                    audience="採購／營運檢視個別 SKU 的分流邏輯與跨區效益",
+                    audience="採購／營運檢視個別 SKU 的分流邏輯與跨 OM 效益",
                     scope_text=f"篩選後 {len(_view_sku_cmp):,} / {len(_sku_cmp_df):,} 個 SKU（預覽前 500 筆；完整見 Excel）",
                 )
                 st.dataframe(_view_sku_cmp.head(500), width="stretch", hide_index=True)
@@ -7768,7 +7768,7 @@ if uploaded_file is not None:
                     "轉貨單（純同 OM 版）",
                     sheet_name="轉貨單（同OM版）",
                     granularity="每行 ＝ 1 筆同 OM 轉出店 → 接收店配對",
-                    audience="店務／物流執行不跨區調撥",
+                    audience="店務／物流執行同 OM 調撥",
                     scope_text=f"預覽前 500 行／共 {len(_same_df):,} 行（完整見 Excel）",
                 )
                 st.dataframe(_same_df.head(500), width="stretch", hide_index=True)
@@ -7792,7 +7792,7 @@ if uploaded_file is not None:
                     "轉貨單（跨 OM 版・同 OM 優先）",
                     sheet_name="轉貨單（跨OM版-同OM優先）",
                     granularity="每行 ＝ 1 筆轉出店 → 接收店配對（標註同OM優先／跨OM補足）",
-                    audience="店務／物流執行跨區補足方案",
+                    audience="店務／物流執行跨 OM 補足方案",
                     scope_text=f"階段：{_stage_pick}（篩選後 {len(_view_cross):,} / {len(_cross_df):,} 行；預覽前 500 行）",
                 )
                 st.dataframe(_view_cross.head(500), width="stretch", hide_index=True)
@@ -7800,10 +7800,10 @@ if uploaded_file is not None:
             with _stab5:
                 _delta_df = _sb.get("plan_cross_delta_df", pd.DataFrame())
                 render_table_guide_card(
-                    "跨 OM 純增量明細（僅含 Phase 2 跨區單）",
+                    "跨 OM 純增量明細（僅含 Phase 2 跨 OM 單）",
                     sheet_name="跨OM增量明細",
                     granularity="每行 ＝ 1 筆跨 OM 調撥配對",
-                    audience="營運主管快速審批額外跨區調貨單",
+                    audience="營運主管快速審批額外跨 OM 調貨單",
                     scope_text=f"共 {len(_delta_df):,} 行（預覽前 500 行）",
                 )
                 st.dataframe(_delta_df.head(500), width="stretch", hide_index=True)
@@ -7982,7 +7982,7 @@ if uploaded_file is not None:
                     f"SKU 級 Summary（按 {_sc_dim_txt} 分組）",
                     sheet_name="Summary",
                     granularity="每行 ＝ 1 個 SKU 全線彙總",
-                    audience="採購／管理層檢視存貨偏重與跨區調貨量",
+                    audience="採購／管理層檢視存貨偏重與跨 Nature 調貨量",
                     scope_text=f"共 {len(summary_df):,} 個 SKU（按 Brand / SKU 排序）" if summary_df is not None else "無資料",
                 )
                 if summary_df is not None and not summary_df.empty:

@@ -206,7 +206,7 @@ def render_smart_transfer_guide_streamlit(
     st_module.markdown(
         """
 ---
-### 3️⃣ 看圖秒懂範例 2：「斷貨集中銷售」與「先同區再跨區・澳門不調往香港」
+### 3️⃣ 看圖秒懂範例 2：「斷貨集中銷售」與「先同 OM 再跨 OM・澳門不調往香港」
         """
     )
     if SMART_GUIDE_IMG_EXAMPLES.exists():

@@ -219,7 +219,7 @@ MODE_QUICK_INFO = {
         "accent": "accent-amber",
         "pill_class": "pill-amber",
         "tag": "需求型 · 同 OM 清 ND 補缺",
-        "when": "清理指定店舖的 ND 庫存，並只補貨給「同一個 OM」內真正有 Safety 缺口（含在途計算）的 RF 店舖，避免跨區調貨。",
+        "when": "清理指定店舖的 ND 庫存，並只補貨給「同一個 OM」內真正有 Safety 缺口（含在途計算）的 RF 店舖，避免跨 OM 調貨。",
         "diff": "接收店必須有缺口（否則保留原店）；若是退倉／換季必須強行清空全店 SKU，請改用「強制清貨（全 SKU）」。",
         "input_tip": "預設「只清無銷量 ND」；可切換「全部 ND」、勾選 RF 過剩作來源、設定每來源最多接收店數及合併轉貨單。",
         "first_sheet": "說明 → 轉貨單（或合併轉貨單）→ 接收店舖彙總",
@@ -366,7 +366,7 @@ _CMP_TRANSFER_4 = """
 </table>
 </div>
 <div class="usage-pick">
-    <div class="usage-pick-row"><b>快速選擇</b><span>① 純清死貨／ND、有賣就分 → <b>P90D 0 Sales／ND SKU with Stock（轉貨模式）</b>　② 清 ND 但只補同區缺貨 → <b>ND 清貨轉貨(同 OM)</b>　③ 退倉／換季強制清空 → <b>強制清貨（全 SKU）</b></span></div>
+    <div class="usage-pick-row"><b>快速選擇</b><span>① 純清死貨／ND、有賣就分 → <b>P90D 0 Sales／ND SKU with Stock（轉貨模式）</b>　② 清 ND 但只補同 OM 缺貨 → <b>ND 清貨轉貨(同 OM)</b>　③ 退倉／換季強制清空 → <b>強制清貨（全 SKU）</b></span></div>
     <div class="usage-pick-row"><b>自動調撥</b><span>若不想手動勾選轉出店，而是由系統按 <b>Tourist 缺貨＋D001 偏低</b> 自動找出需要調貨的 SKU → 請用 <b>Stock Checking</b>（單向調撥）或 <b>Safety Stock x NetStock Review</b>（調貨＋Safety 雙重審查）。</span></div>
     <div class="usage-pick-row warn"><b>留意</b><span>「強制清貨」不要求接收店有缺口，個別店舖可能收到高於 Safety 的貨；且 RF 來源只轉出 Safety 以上，要連 Safety 一併清走須先轉為 ND。</span></div>
 </div>
