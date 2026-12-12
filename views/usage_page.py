@@ -2,6 +2,11 @@
 import html
 import streamlit as st
 from version import __version__
+from transformer import (
+    get_smart_examples_df,
+    get_smart_formula_df,
+    get_smart_params_guide_df,
+)
 from views.usage_guide_data import CATEGORY_OPTIONS, MODE_QUICK_INFO, TASK_GROUPS
 
 # 1. 頁首橫幅
@@ -454,6 +459,50 @@ MODES = [
 6. 轉出與接收均套用側邊欄的 Shop Nature 篩選；MCH 篩選於執行前設定，被排除分類的列既不轉出也不接收
 7. 「Site Code × SKU」重複列一律停止計算，請先修正來源資料
      """),
+    ("🔵 智能情景調撥 (轉貨模式)",
+     """
+- 參考 KiLo Reallocation 並善用 I14 倉庫／在途欄位：**無須手動勾選轉出店**，系統按每個 SKU 的 `D001 Net Stock Qty (CM)`（與自訂門檻比較，預設 0 件）自動分流三大情景，並一次同步計算「純同 OM」與「跨 OM（同 OM 優先）」對照方案
+- **共用基礎量（每列 `Site Code × SKU`，已自動扣減 `Shop Blocked Qty (CM)`）**：
+  - 可用淨庫存 $N = \\max(0,\\ \\text{Shop Stock Qty (CM)} - \\text{Shop Blocked Qty (CM)})$
+  - 在途庫存 $P = \\text{Shop On Order PO Qty (CM)} + \\text{Shop Pending Receive (±7 days)}$
+  - 總可用庫存 $A = N + P$；日均銷量 $r = \\text{Sold Qty (P90D)} \\div 90$（可切換近月口徑）；現時周轉天數 $T = A \\div r$
+- **情景 1（D001 有貨 — 嚴守 Safety 均衡調撥）**：均衡水位 $D_{\\text{eq}} = \\min(D_{\\text{target}},\\ \\sum A_i / \\sum r_i)$（預設 14 日）；ND 全數轉出；RF 低銷多貨店以「總可用庫存（淨＋在途）」計入底線，保留 $\\max(\\text{Safety}_i, \\lceil r_i \\times D_{\\text{eq}} \\rceil)$、可轉出 $\\max(0, \\min(A_i - \\text{保留底線}, N_i))$，**調後總可用庫存嚴格 $\\ge \\text{Safety}_i$** 防觸發自動返貨；接收端以水位拉平法平均分配
+- **情景 2（D001 無貨 — 破 Safety 均衡調撥）**：池內均衡水位 $D_{\\text{eq}} = \\min(30\\text{ 日},\\ \\sum A_i / \\sum r_i)$；倉庫無返貨來源，解除 Safety 硬鎖，ND 與 0 銷 RF（非新品）預設全數轉出；有銷量低銷 RF 店（$T_i > D_{\\text{eq}} \\times 1.2$）保留 $\\max(2\\text{ 件保底}, \\lceil r_i \\times D_{\\text{eq}} \\rceil)$，其餘以水位拉平法平均分配給緊張高銷店
+- **情景 3（D001 無貨 — 集中銷售調撥）**：ND 與無銷售 RF 店全數轉出；低銷 RF 店依「標準集中」（預設：極低銷 $\\le 2$ 件全出、一般低銷按 `floor(Safety×50%)` 與 7 日銷量較小值保留）或「極致集中」盡量轉出，按 `transfer_rules` 階梯集中配予高銷量 RF 店舖（可開 `Tourist → Mix → Non Tourist` 優先與單店上限）
+- **雙軌同時計算（同 OM 優先）**：方案 A＝純 Phase 1（同 OM）；方案 B＝100% 沿用方案 A 作 Phase 1（`同OM優先`）＋ Phase 2 以剩餘可轉出補足同 OM 缺口（`跨OM補足`）
+- **硬性區域與安全守衛**：限制澳門 `HD*` 不去香港（`HA*`／`HB*`／`HC*`）且 `Windy` 來源僅限 `Windy` 內部流轉；最高銷量 RF 店不轉出；ND 與 0 銷店不接收；同一 SKU 內不兼任轉出與接收；後處理消除單件與餘 1 件（情景 1 帶 Cap Guard 零違規）
+- 輸出 9 張工作表：說明（內嵌 3 張教學圖解）、方案對比摘要（含 OM 互調矩陣）、SKU 情景與對比總表、轉貨單（同OM版）、轉貨單（跨OM版-同OM優先）、跨OM增量明細、店舖彙總、MCH1 分類彙總、待跟進清單
+     """,
+     """
+1. `Site Code`、`SKU`、`Sold Qty (P90D)`、`Shop Stock Qty (CM)`、`RP Type`、`Adj. Safety Stock` 為必要欄位；`D001 Net Stock Qty (CM)` 缺欄時一律視為 0 件並列 warning
+2. 情景 1 採用「在途庫存計入底線」口徑（`可用淨庫存 + Shop On Order PO Qty (CM) + Shop Pending Receive − 轉出量 ≥ Safety Stock`），且實際轉出量絕不超過可用淨庫存
+3. `Shop Blocked Qty (CM)` 已自動由淨庫存扣減，防止把已安排退貨的貨列入調撥
+4. 請同時檢視「待跟進清單」：列出情景 1 中仍為 RF 的 90 日零銷店（建議先轉 ND 再清貨）與 D001 無貨但有在途 PO 的 SKU
+5. 「Site Code × SKU」重複列一律停止計算，請先修正來源資料
+     """,
+     (
+         {
+             "path": "assets/smart_transfer_overview.png",
+             "inline": True,
+             "first": True,
+             "caption": "🖼️ **圖一：智能情景調撥總流程與核心公式圖解** — 一圖看懂共用基礎量、D001 自動分流三大情景、雙軌同 OM 優先與五大硬性營運守衛。",
+         },
+         {
+             "path": "assets/smart_transfer_waterfill.png",
+             "inline": True,
+             "caption": "🖼️ **圖二：水位拉平（平均分配）視覺對比** — 左圖展示情景 1「在途計入底線防返貨＋平均分配」，右圖展示情景 2「D001 無貨破 Safety 留 2 件保底」多釋放 4 倍貨源。",
+         },
+         {
+             "path": "assets/smart_transfer_examples.png",
+             "inline": True,
+             "caption": "🖼️ **圖三：四大實戰計算範例速查卡（100% 虛擬示範數據）** — 涵蓋情景 1、情景 2、情景 3（標準集中）與雙軌同跨 OM＋澳門 HD 邊界守衛。",
+         },
+         {
+             "path": "assets/smart_transfer_ai_decision.png",
+             "inline": True,
+             "caption": "🖼️ **圖四：OpenRouter AI Decision Model 決策原理與「資料不外洩」架構圖** — 詳解嚴格白名單脫敏（不傳 SKU／品牌／店名／金額）、自動英文化提問、免費失效自動備援（google/gemini-decision-1）及與本機規則的分工邊界。",
+         },
+     )),
     ("🔄 Stock Checking（調貨檢查）",
      """
 - 觸發條件：該 SKU 的 **Tourist 加總 TurnDay**（各 Tourist 店 Shop Stock Qty (CM) 加總 ÷ Shop Monthly Sold Qty (P90D) 加總 × 30.5，與 Summary 同一準則）< 14 日（UI 可調）**且** D001 Net Stock Qty (CM) < 100 件（UI 可調）**且** Mix / Non Tourist 至少一個 Nature 的加總 TurnDay ≥ 14 日（有貨可調）→ 標示「需要調貨」；加總 TurnDay ≥ 門檻一律無須調貨；RP Type＝ND 店舖不作調入需求方（仍可作來源；空白或其他值按可補貨處理並列警告）
@@ -689,6 +738,13 @@ else:
                     st.markdown("#### ⚙️ 核心計算規則")
                     st.markdown(_rules)
                 _render_figures(_figures_of(_extra, first=False))
+                if _label == "🔵 智能情景調撥 (轉貨模式)":
+                    st.markdown("#### 📐 核心公式速查表")
+                    st.dataframe(get_smart_formula_df(), width="stretch", hide_index=True)
+                    st.markdown("#### 💡 五大實戰虛擬範例對照表（100% 虛擬示範數據）")
+                    st.dataframe(get_smart_examples_df(), width="stretch", hide_index=True)
+                    st.markdown("#### 🎚️ 常用參數調校影響對照")
+                    st.dataframe(get_smart_params_guide_df(), width="stretch", hide_index=True)
             with _t_cols:
                 if _info.get("required_cols"):
                     st.markdown(_info["required_cols"])
@@ -737,6 +793,7 @@ with st.expander("ℹ️ 共用資料處理規則（Shop Blocked Qty 扣減、LL
         <li>✅ <b>P90D 0 Sales Review(轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／Sold Qty (P90D)／Shop Stock Qty (CM)；Item_Shop 缺欄時 Shop Name 留空並列 warning)</span></li>
         <li>✅ <b>ND SKU with Stock Review(轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／RP Type／Sold Qty (P90D)／Shop Stock Qty (CM)；RP Type 缺失即停止；Item_Shop 缺欄時 Shop Name 留空並列 warning)</span></li>
         <li>✅ <b>強制清貨（全 SKU） (轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／Sold Qty (P90D)／Shop Stock Qty (CM)／RP Type／Adj. Safety Stock；OM 選填)</span></li>
+        <li>✅ <b>智能情景調撥 (轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／Sold Qty (P90D)／Shop Stock Qty (CM)／RP Type／Adj. Safety Stock；建議含 D001 Net Stock Qty (CM)／OM／在途 PO 及 Pending)</span></li>
         <li>✅ <b>ND 清貨轉貨(同 OM) (轉貨模式)</b> <span style="color:#0369a1;font-size:0.84em">(Site Code／SKU／RP Type／Sold Qty (P90D)／Shop Stock Qty (CM)／Adj. Safety Stock 或 Safety Stock (現時)；RP Type 或 Safety 缺失即停止；OM 為選填，缺欄時全部店舖視為同一組並列 warning)</span></li>
         <li>✅ <b>Safety Stock 月度變化分析</b> <span style="color:#0369a1;font-size:0.84em">(MONTH／YEAR（尾部欄位，恆為必要）／Site Code／Adj. Safety Stock／RP Type／Sold Qty (CM - MTD)／Net Sales (CM - MTD)／Shop Stock Qty (CM))</span></li>
         <li>✅ <b>店舖精簡SKU模式</b> <span style="color:#0369a1;font-size:0.84em">(Sold Qty (P90D)／Shop Stock Qty (LLM)、(LM) 或 (CM) 至少一個；三者同時缺失才停止；金額口徑須 Net Sales (M-2)／(M-1)／(CM - MTD)，缺欄時只出件數判定並列 warning；Top 比例可選 70%／80%)</span></li>

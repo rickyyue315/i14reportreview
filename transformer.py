@@ -553,6 +553,11 @@ from modes.transfer_nd_clear import *  # noqa: F401,F403
 # ─── 強制清貨（全 SKU）：E 家族強制清貨清單，實作位於 modes/transfer_force_clear.py（墊片 re-export）───
 from modes.transfer_force_clear import *  # noqa: F401,F403
 
+# ─── 智能情景調撥 (轉貨模式)：按 D001 存量自動分流三大情景並同步對比同／跨 OM，實作位於 modes/transfer_smart.py ───
+from modes.transfer_smart import *  # noqa: F401,F403
+from modes.smart_transfer_guide import *  # noqa: F401,F403
+from modes.openrouter_decisions import *  # noqa: F401,F403
+
 
 # ─── RAW 明細轉化：實作已遷至 modes/raw_convert.py（墊片 re-export）───
 from modes.raw_convert import *  # noqa: F401,F403

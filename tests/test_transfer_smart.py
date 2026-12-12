@@ -1,0 +1,606 @@
+# -*- coding: utf-8 -*-
+"""智能情景調撥模式（modes/transfer_smart.py）完整單元測試。"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import openpyxl
+import pandas as pd
+import pytest
+
+from transformer import (
+    SMART_SCENARIO_S1,
+    SMART_SCENARIO_S2,
+    SMART_SCENARIO_S3,
+    SMART_TRANSFER_MODE_NAME,
+    generate_excel_smart_transfer,
+    parse_priority_sites,
+    transform_smart_transfer,
+)
+
+
+def _make_df(rows: list[dict]) -> pd.DataFrame:
+    defaults = {
+        "Buyer": "101 - Alice",
+        "Brand": "BRAND_A",
+        "SKU": "100000000001",
+        "Shop Stock Status": "Normal",
+        "Item_Shop": "",
+        "Adj. MCH1": "01 - SKINCARE",
+        "MCH2": "0101 - SERUM",
+        "Supply Source": "Warehouse",
+        "Site Code": "HA01",
+        "OM": "IVY",
+        "Shop Nature": "Tourist",
+        "RP Type": "RF",
+        "Adj. Safety Stock": 5,
+        "D001 Net Stock Qty (CM)": 0,
+        "D001 On Order PO Qty (CM)": 0,
+        "Shop Stock Qty (LLM)": 5,
+        "Shop Stock Qty (LM)": 5,
+        "Shop Stock Qty (CM)": 5,
+        "Shop Blocked Qty (CM)": 0,
+        "Shop On Order PO Qty (CM)": 0,
+        "Shop Pending Receive (±7 days)": 0,
+        "Sold Qty (P90D)": 9,
+        "Sold Qty (M-1)": 3,
+        "Sold Qty (CM - MTD)": 1,
+        "Launch Date": "20240101",
+    }
+    records = []
+    for r in rows:
+        rec = {**defaults, **r}
+        if not rec["Item_Shop"]:
+            rec["Item_Shop"] = f"({rec['Brand']}) {rec['SKU']}-TEST ITEM{rec['Site Code']}-店{rec['Site Code']}"
+        records.append(rec)
+    return pd.DataFrame(records)
+
+
+# ─── 情景 1：D001 有貨 — 嚴守 Safety（在途計入底線）＋ 水位拉平 ───────────────
+
+def test_s1_respects_safety_with_in_transit_floor():
+    """情景 1：在途庫存計入底線，調後 (淨庫存 + 在途) 嚴格 >= Safety，且不超過淨庫存。"""
+    df = _make_df([
+        # 來源 A：淨 5 + 在途 4 = 總可用 9，Safety 6，低銷（90日賣 3 -> 14日需求 1）
+        # 可轉出 = min(9 - 6, 5) = 3；調後淨 2 + 在途 4 = 6 == Safety（不觸發返貨）
+        {
+            "Site Code": "HA01", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 50,
+            "Shop Stock Qty (CM)": 5, "Shop Pending Receive (±7 days)": 4,
+            "Adj. Safety Stock": 6, "Sold Qty (P90D)": 3,
+        },
+        # 接收 B：淨 0，Safety 6，高銷（90日賣 90 -> 日均 1.0）
+        {
+            "Site Code": "HA02", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 50,
+            "Shop Stock Qty (CM)": 0, "Shop Pending Receive (±7 days)": 0,
+            "Adj. Safety Stock": 6, "Sold Qty (P90D)": 90,
+        },
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="auto", d001_threshold=0)
+    st = bundle["stats"]
+    assert st["s1_skus"] == 1
+    assert st["s1_safety_violations"] == 0
+    same_df = bundle["plan_same_om_df"]
+    assert len(same_df) == 1
+    row = same_df.iloc[0]
+    assert row["套用情景"] == SMART_SCENARIO_S1
+    assert int(row["轉貨數量 (件)"]) == 3
+    assert int(row["轉出店淨庫存 (調後)"]) == 2
+    assert int(row["轉出店總可用庫存 (調後)"]) == 6
+    assert int(row["轉出店總可用庫存 (調後)"]) >= int(row["轉出店 Safety Stock (現時)"])
+
+
+def test_s1_never_dips_below_safety_even_with_post_processing():
+    """情景 1：即使轉後剩 1 件，後處理也不可因 +1 而令總可用庫存低於 Safety。"""
+    df = _make_df([
+        # 淨 6，Safety 4 -> 最多轉 2（調後剩 4 >= 4）；不可 +1 轉 3！
+        {
+            "Site Code": "HA01", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 100,
+            "Shop Stock Qty (CM)": 6, "Adj. Safety Stock": 4, "Sold Qty (P90D)": 2,
+        },
+        # 淨 3，Safety 2 -> 最多轉 1（調後剩 2 >= 2）；不可 +1 轉 2！
+        {
+            "Site Code": "HA03", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 100,
+            "Shop Stock Qty (CM)": 3, "Adj. Safety Stock": 2, "Sold Qty (P90D)": 0,
+        },
+        # 接收：緊急 0 貨高銷
+        {
+            "Site Code": "HA02", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 100,
+            "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 10, "Sold Qty (P90D)": 180,
+        },
+    ])
+    bundle, _ = transform_smart_transfer(df, avoid_single_piece=True, avoid_one_remainder=True)
+    assert bundle["stats"]["s1_safety_violations"] == 0
+    cross = bundle["plan_cross_om_df"]
+    for _, r in cross.iterrows():
+        if r["轉出店 RP Type"] == "RF":
+            assert int(r["轉出店總可用庫存 (調後)"]) >= int(r["轉出店 Safety Stock (現時)"])
+    # 90 日真零銷 RF 店 HA03 應進入待跟進清單提醒轉 ND
+    fup = bundle["followup_df"]
+    assert not fup.empty
+    assert "HA03" in set(fup["Site Code"])
+
+
+def test_s1_water_filling_balanced_allocation():
+    """情景 1／2 水位拉平平均分配：兩間同等緊急缺貨店各收 5 件，而非 10 + 0。"""
+    df = _make_df([
+        # 來源：淨 15，Safety 5 -> 可轉出 10 件
+        {
+            "Site Code": "HA01", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 30,
+            "Shop Stock Qty (CM)": 15, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 3,
+        },
+        # 接收 1 與 2：同等銷量 90、皆 0 庫存、皆需求 14 件
+        {
+            "Site Code": "HA02", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 30,
+            "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 14, "Sold Qty (P90D)": 90,
+        },
+        {
+            "Site Code": "HA03", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 30,
+            "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 14, "Sold Qty (P90D)": 90,
+        },
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s1")
+    same = bundle["plan_same_om_df"].set_index("接收 Site Code")["轉貨數量 (件)"].to_dict()
+    assert same == {"HA02": 5, "HA03": 5}
+
+
+# ─── 情景 2：D001 無貨 — 破 Safety 均衡調撥（預設低銷留 2 件）────────────────
+
+def test_s2_breaks_safety_and_keeps_default_2_pieces():
+    """情景 2：D001 無貨時可跌破 Safety Stock，但有銷量低銷店預設保留 2 件。"""
+    df = _make_df([
+        # 低銷店：淨 10，Safety 8（若情景 1 只能轉 2；情景 2 破 Safety 但留 2 件 -> 最多轉 8 件！）
+        {
+            "Site Code": "HA01", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 0, "D001 On Order PO Qty (CM)": 20,
+            "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 8, "Sold Qty (P90D)": 9,
+        },
+        # 高銷 0 貨店（同 OM）
+        {
+            "Site Code": "HA02", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 0, "D001 On Order PO Qty (CM)": 20,
+            "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 10, "Sold Qty (P90D)": 90,
+        },
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="auto", oos_strategy="balance", d001_threshold=0)
+    st = bundle["stats"]
+    assert st["s2_skus"] == 1
+    same = bundle["plan_same_om_df"]
+    assert len(same) == 1
+    row = same.iloc[0]
+    assert row["套用情景"] == SMART_SCENARIO_S2
+    assert int(row["轉貨數量 (件)"]) == 8  # 10 - 2 = 8，成功突破 Safety=8！
+    assert int(row["轉出店淨庫存 (調後)"]) == 2  # 嚴守預設 2 件陳列保底
+    # D001 無貨但有在途 PO 應在待跟進清單提示
+    assert any(bundle["followup_df"]["提醒類別"] == "D001無貨但有在途PO")
+
+
+# ─── 情景 3：D001 無貨 — 集中銷售（預設標準集中）──────────────────────────────
+
+def test_s3_standard_concentration_zero_all_out_and_low_sales_trimmed():
+    """情景 3 標準集中：無銷全數轉出、極低銷全出、一般低銷按 Safety×50% 與 7 日銷量較小值保留，集中予高銷店。"""
+    df = _make_df([
+        # 零銷 RF（非新品）-> 全出 5 件
+        {
+            "Site Code": "HA01", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 5,
+            "Adj. Safety Stock": 6, "Sold Qty (P90D)": 0,
+        },
+        # 極低銷 RF（銷量 2 <= 2）-> 全出 4 件
+        {
+            "Site Code": "HA02", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 4,
+            "Adj. Safety Stock": 6, "Sold Qty (P90D)": 2,
+        },
+        # 一般低銷 RF（銷量 9 -> 7日需求 1，Safety 6 -> 50% 為 3，取較小 1）-> 保留 1 件，轉出 6 件
+        {
+            "Site Code": "HA03", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 7,
+            "Adj. Safety Stock": 6, "Sold Qty (P90D)": 9,
+        },
+        # 高銷店 1（接收主力）
+        {
+            "Site Code": "HB01", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 2,
+            "Adj. Safety Stock": 12, "Sold Qty (P90D)": 180,
+        },
+        # 高銷店 2（接收主力）
+        {
+            "Site Code": "HB02", "OM": "IVY", "RP Type": "RF",
+            "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 1,
+            "Adj. Safety Stock": 10, "Sold Qty (P90D)": 120,
+        },
+    ])
+    bundle, _ = transform_smart_transfer(
+        df,
+        run_mode="auto",
+        oos_strategy="concentrate",
+        s3_intensity="standard",
+        s3_receiver_mode=2,
+        avoid_one_remainder=False,
+    )
+    st = bundle["stats"]
+    assert st["s3_skus"] == 1
+    same = bundle["plan_same_om_df"]
+    out_by_site = same.groupby("轉出 Site Code")["轉貨數量 (件)"].sum().to_dict()
+    assert out_by_site["HA01"] == 5  # 零銷全清
+    assert out_by_site["HA02"] == 4  # 極低銷全清
+    assert out_by_site["HA03"] == 6  # 一般低銷保留 1 件，轉出 6 件
+    assert set(same["接收 Site Code"].unique()) == {"HB01", "HB02"}
+
+
+# ─── D001 自訂門檻與同檔多情景自動分流 ────────────────────────────────────────
+
+def test_d001_custom_threshold_and_auto_routing():
+    """同一檔案內 SKU1 (D001=15) 與 SKU2 (D001=5)：門檻 0 時兩者皆 S1；門檻 10 時 SKU2 自動切為 S2。"""
+    df = _make_df([
+        {"SKU": "100000000001", "Site Code": "HA01", "D001 Net Stock Qty (CM)": 15, "Shop Stock Qty (CM)": 12, "Adj. Safety Stock": 8, "Sold Qty (P90D)": 3},
+        {"SKU": "100000000001", "Site Code": "HA02", "D001 Net Stock Qty (CM)": 15, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 8, "Sold Qty (P90D)": 90},
+        {"SKU": "100000000002", "Site Code": "HA01", "D001 Net Stock Qty (CM)": 5, "Shop Stock Qty (CM)": 12, "Adj. Safety Stock": 8, "Sold Qty (P90D)": 3},
+        {"SKU": "100000000002", "Site Code": "HA02", "D001 Net Stock Qty (CM)": 5, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 8, "Sold Qty (P90D)": 90},
+    ])
+    b0, _ = transform_smart_transfer(df, run_mode="auto", d001_threshold=0)
+    assert b0["stats"]["s1_skus"] == 2
+    assert b0["stats"]["s2_skus"] == 0
+
+    b10, _ = transform_smart_transfer(df, run_mode="auto", oos_strategy="balance", d001_threshold=10)
+    assert b10["stats"]["s1_skus"] == 1
+    assert b10["stats"]["s2_skus"] == 1
+    sku_map = dict(zip(b10["sku_compare_df"]["SKU"], b10["sku_compare_df"]["套用情景"]))
+    assert sku_map["100000000001"] == SMART_SCENARIO_S1
+    assert sku_map["100000000002"] == SMART_SCENARIO_S2
+
+
+# ─── 同 OM vs 跨 OM（同 OM 優先）雙軌同時計算 ────────────────────────────────
+
+def test_dual_track_same_om_first_exact_additivity():
+    """跨 OM 版 Phase 1 必與純同 OM 版完全一致，Phase 2 只補足同 OM 缺口。"""
+    df = _make_df([
+        # OM=IVY 有過剩 10 件（ND 全出）
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "ND", "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        # OM=IVY 需求店：只缺 4 件（均衡 14 日 -> 4）
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 4, "Sold Qty (P90D)": 25},
+        # OM=EVA 缺貨店：缺 6 件（同 OM 無來源，只能靠跨 OM Phase 2 救）
+        {"Site Code": "HB01", "OM": "EVA", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 6, "Sold Qty (P90D)": 38},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s1", avoid_one_remainder=False)
+    same = bundle["plan_same_om_df"]
+    cross = bundle["plan_cross_om_df"]
+    delta = bundle["plan_cross_delta_df"]
+
+    # Phase 1 先滿足同 OM（IVY HA01 -> HA02 4 件）
+    assert len(same) == 1
+    assert same.iloc[0]["接收 Site Code"] == "HA02"
+    assert int(same.iloc[0]["轉貨數量 (件)"]) == 4
+
+    # 跨 OM 版 Phase 1 必須與純同 OM 版完全一致
+    cross_p1 = cross[cross["調撥階段"] == "同OM優先"].reset_index(drop=True)
+    pd.testing.assert_frame_equal(same[["轉出 Site Code", "接收 Site Code", "轉貨數量 (件)"]],
+                                  cross_p1[["轉出 Site Code", "接收 Site Code", "轉貨數量 (件)"]])
+
+    # Phase 2 用剩餘 6 件跨 OM 補足 EVA HB01
+    assert len(delta) == 1
+    assert delta.iloc[0]["轉出 Site Code"] == "HA01"
+    assert delta.iloc[0]["接收 Site Code"] == "HB01"
+    assert int(delta.iloc[0]["轉貨數量 (件)"]) == 6
+
+    st = bundle["stats"]
+    assert st["same_om_qty"] + st["cross_delta_qty"] == st["cross_om_qty"]
+    assert st["same_om_qty"] == 4
+    assert st["cross_delta_qty"] == 6
+    assert st["cross_om_qty"] == 10
+
+
+# ─── 澳門 HD / Windy 不去香港硬性限制 ─────────────────────────────────────────
+
+def test_hd_and_windy_blocked_from_transferring_to_hk():
+    """澳門 HD 店舖與 Windy 來源不可調往香港（HA／HB／HC），但可在 Windy 內部互調。"""
+    df = _make_df([
+        # 澳門 HD02（Windy）有 20 件 ND 過剩
+        {"Site Code": "HD02", "OM": "Windy", "RP Type": "ND", "Shop Stock Qty (CM)": 20, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        # 澳門 HD03（Windy）缺 5 件（同 OM 應獲補 5 件）
+        {"Site Code": "HD03", "OM": "Windy", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 30},
+        # 香港 HA02（IVY）缺 15 件（絕對不可收到 HD02 的剩餘 15 件！）
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 15, "Sold Qty (P90D)": 90},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s2", avoid_one_remainder=False)
+    cross = bundle["plan_cross_om_df"]
+    delta = bundle["plan_cross_delta_df"]
+    assert len(cross) == 1
+    assert cross.iloc[0]["轉出 Site Code"] == "HD02"
+    assert cross.iloc[0]["接收 Site Code"] == "HD03"
+    assert delta.empty  # 跨往香港完全被攔截！
+
+
+# ─── 共用守衛：Shop Blocked 扣減、重複停止、關注優先店、近月口徑 ─────────────
+
+def test_blocked_qty_deducted_and_duplicate_raises():
+    """Shop Blocked Qty (CM) 先扣減；Site Code × SKU 重複即拋出 ValueError。"""
+    df = _make_df([
+        # 帳面 10 件但 Blocked 8 件 -> 真實可用僅 2 件（ND 全出只能轉 2 件）
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "ND", "Shop Stock Qty (CM)": 10, "Shop Blocked Qty (CM)": 8, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 8, "Sold Qty (P90D)": 90},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s2")
+    assert bundle["stats"]["same_om_qty"] == 2
+
+    df_dup = pd.concat([df, df.iloc[[0]]], ignore_index=True)
+    with pytest.raises(ValueError, match="重複列"):
+        transform_smart_transfer(df_dup)
+
+
+def test_priority_sites_protected_from_source_and_boosted_as_receiver():
+    """關注優先店舖不作轉出，且在供不應求時優先獲滿額分配。"""
+    assert parse_priority_sites("ha01, HB02\nhc03") == {"HA01", "HB02", "HC03"}
+    df = _make_df([
+        # HA01 本屬低銷多貨，但列入關注優先店 -> 不可轉出
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 15, "Adj. Safety Stock": 4, "Sold Qty (P90D)": 3},
+        # HA04 正常來源（ND 6 件）
+        {"Site Code": "HA04", "OM": "IVY", "RP Type": "ND", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 6, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        # HA02 關注優先接收店（缺 6 件，銷量低於 HA03 但因關注應先拿滿）
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 6, "Sold Qty (P90D)": 45},
+        # HA03 一般接收店
+        {"Site Code": "HA03", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 10, "Sold Qty (P90D)": 90},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s2", priority_sites="HA01, HA02")
+    same = bundle["plan_same_om_df"]
+    assert "HA01" not in set(same["轉出 Site Code"])
+    assert same.set_index("接收 Site Code")["轉貨數量 (件)"].to_dict().get("HA02", 0) == 6
+
+
+def test_recent_sales_basis_and_excel_export_9_sheets():
+    """切換近月銷量口徑並驗證 Excel 匯出含完整 9 張工作表。"""
+    df = _make_df([
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "ND", "Shop Stock Qty (CM)": 8, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0, "Sold Qty (M-1)": 0, "Sold Qty (CM - MTD)": 0},
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 4, "Sold Qty (P90D)": 10, "Sold Qty (M-1)": 20, "Sold Qty (CM - MTD)": 10},
+        {"Site Code": "HB01", "OM": "EVA", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 4, "Sold Qty (P90D)": 10, "Sold Qty (M-1)": 20, "Sold Qty (CM - MTD)": 10},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s2", sales_basis="recent", ref_date="2026-12-15")
+    assert bundle["stats"]["sales_basis"] == "recent"
+    assert bundle["stats"]["sales_days"] == 45  # 11月 30 日 + 12月 15 日
+
+    buf = generate_excel_smart_transfer(bundle)
+    wb = openpyxl.load_workbook(buf)
+    expected_sheets = [
+        "說明",
+        "方案對比摘要",
+        "SKU 情景與對比總表",
+        "轉貨單（同OM版）",
+        "轉貨單（跨OM版-同OM優先）",
+        "跨OM增量明細",
+        "店舖彙總",
+        "MCH1 分類彙總",
+        "待跟進清單",
+    ]
+    assert wb.sheetnames == expected_sheets
+    assert wb.properties.title == SMART_TRANSFER_MODE_NAME
+
+
+def test_smoke_on_real_i14_sample_excel():
+    """使用倉庫現有真實 I14 樣本檔跑通全流程與 Excel 匯出。"""
+    sample = Path(__file__).resolve().parents[1] / "By SKUxShop_110940603001_Blocked SKU_24Nov2026.xlsx"
+    if not sample.exists():
+        pytest.skip("真實樣本檔不存在")
+    df_real = pd.read_excel(sample, sheet_name="Export")
+    bundle, warnings = transform_smart_transfer(df_real, run_mode="auto", oos_strategy="balance")
+    assert bundle["stats"]["total_skus"] >= 1
+    assert bundle["stats"]["s1_safety_violations"] == 0
+    buf = generate_excel_smart_transfer(bundle)
+    assert len(buf.getvalue()) > 1000
+
+
+def test_smart_transfer_guide_assets_tables_and_excel_embedded_images():
+    """驗證 3 張教學圖檔存在、教學表齊全，且匯出 Excel 的「說明」頁實際嵌入 3 張圖解。"""
+    from transformer import (
+        SMART_GUIDE_IMG_AI,
+        SMART_GUIDE_IMG_EXAMPLES,
+        SMART_GUIDE_IMG_OVERVIEW,
+        SMART_GUIDE_IMG_WATERFILL,
+        get_smart_examples_df,
+        get_smart_formula_df,
+        get_smart_params_guide_df,
+    )
+
+    for img_path in (
+        SMART_GUIDE_IMG_OVERVIEW,
+        SMART_GUIDE_IMG_WATERFILL,
+        SMART_GUIDE_IMG_EXAMPLES,
+        SMART_GUIDE_IMG_AI,
+    ):
+        assert img_path.exists()
+        assert img_path.stat().st_size > 10_000
+
+    assert len(get_smart_formula_df()) >= 8
+    assert len(get_smart_examples_df()) == 5
+    assert len(get_smart_params_guide_df()) >= 5
+
+    df = _make_df([
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "ND", "Shop Stock Qty (CM)": 6, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 6, "Sold Qty (P90D)": 90},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s2")
+    buf = generate_excel_smart_transfer(bundle)
+    wb = openpyxl.load_workbook(buf)
+    assert len(wb["說明"]._images) == 4
+
+
+# ─── OpenRouter AI Decision Model（脫敏、自動英文化、信心閘門、免費失效備援）──
+
+def test_openrouter_deidentification_strips_all_sensitive_fields():
+    """嚴格驗證送往 OpenRouter 的 state 不含任何 SKU／品牌／商品名稱／店舖／OM／金額。"""
+    import json
+    from transformer import (
+        DEIDENTIFIED_ALLOWED_KEYS,
+        build_deidentified_sku_state,
+        build_english_decision_questions,
+    )
+
+    state = build_deidentified_sku_state(
+        item_index=7,
+        item_status="Discontinued",
+        mch1="06 - HEALTH & FITNESS",
+        d001_net=0,
+        d001_po=0,
+        rf_rows=[
+            {"site": "HA15", "om_key": "IVY", "net_stock": 10, "total_avail": 10, "sales": 90.0, "daily_sales": 1.0, "is_new": False},
+            {"site": "HB29", "om_key": "QUEENIE", "net_stock": 0, "total_avail": 0, "sales": 45.0, "daily_sales": 0.5, "is_new": False},
+        ],
+        nd_rows=[
+            {"site": "HA20", "om_key": "QUEENIE", "net_stock": 5, "total_avail": 5, "sales": 0.0, "daily_sales": 0.0, "is_new": False},
+        ],
+        m2_total=60.0,
+        m1_total=30.0,
+        mtd_total=10.0,
+    )
+    assert set(state.keys()) <= DEIDENTIFIED_ALLOWED_KEYS
+    dumped = json.dumps(state)
+    for secret in ("HA15", "HB29", "HA20", "IVY", "QUEENIE", "110940603001", "Alice", "BRAND_A"):
+        assert secret not in dumped
+    assert state["item_ref"] == "ITEM_0007"
+    assert state["item_status"] == "discontinued_or_clearance"
+    assert state["category_bucket"] == "health_and_fitness"
+    assert state["sales_trend_3m"] == "declining"
+
+    qs = build_english_decision_questions()
+    assert set(qs.keys()) == {"oos_strategy", "concentrate_intensity", "recommend_cross_om"}
+    assert qs["oos_strategy"]["type"] == "choice"
+    assert qs["recommend_cross_om"]["type"] == "noul"
+
+
+def test_openrouter_ai_high_and_low_confidence_routing_and_s1_skipped():
+    """高信心採納 AI 情景切換、低信心保留預設待覆核，且 D001 有貨 SKU 不浪費 AI 呼叫。"""
+    df = _make_df([
+        # SKU 1：D001=50（有貨）-> 走情景 1，絕不呼叫 AI
+        {"SKU": "100000000001", "Site Code": "HA01", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 50, "Shop Stock Qty (CM)": 15, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 3},
+        {"SKU": "100000000001", "Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 50, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 8, "Sold Qty (P90D)": 90},
+        # SKU 2：D001=0（高信心 AI 判定 concentrate -> 切為情景 3）
+        {"SKU": "100000000002", "Site Code": "HA01", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 8, "Adj. Safety Stock": 6, "Sold Qty (P90D)": 0},
+        {"SKU": "100000000002", "Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 1, "Adj. Safety Stock": 10, "Sold Qty (P90D)": 120},
+        # SKU 3：D001=0（低信心 0.55 < 0.70 -> 維持預設 balance 情景 2，標註待覆核）
+        {"SKU": "100000000003", "Site Code": "HA01", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 8, "Sold Qty (P90D)": 9},
+        {"SKU": "100000000003", "Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 10, "Sold Qty (P90D)": 90},
+    ])
+
+    called_states = []
+
+    def _fake_openrouter(*, api_key, model, state, questions, deny_data_collection, timeout_sec):
+        called_states.append(state)
+        # SKU 2 有 zero_sales_stores_with_stock == 1 -> 高信心選 concentrate
+        if state["zero_sales_stores_with_stock"] > 0:
+            return {
+                "model": model,
+                "usage": {"prompt_tokens": 410},
+                "answers": {
+                    "oos_strategy": {"type": "choice", "choice": "concentrate", "confidence": 0.91},
+                    "concentrate_intensity": {"type": "choice", "choice": "standard", "confidence": 0.85},
+                    "recommend_cross_om": {"type": "noul", "noul": 0.82, "confidence": 0.82},
+                },
+            }
+        # SKU 3 低信心 -> 不應覆寫預設 balance
+        return {
+            "model": model,
+            "usage": {"prompt_tokens": 400},
+            "answers": {
+                "oos_strategy": {"type": "choice", "choice": "concentrate", "confidence": 0.55},
+                "concentrate_intensity": {"type": "choice", "choice": "standard", "confidence": 0.60},
+                "recommend_cross_om": {"type": "noul", "noul": 0.30, "confidence": 0.70},
+            },
+        }
+
+    bundle, _ = transform_smart_transfer(
+        df,
+        run_mode="auto",
+        oos_strategy="balance",
+        ai_enabled=True,
+        ai_model="typesafe/jev-1.14",
+        ai_confidence_threshold=0.70,
+        ai_api_key="sk-or-test-key",
+        ai_request_fn=_fake_openrouter,
+    )
+    assert len(called_states) == 2  # SKU 1（D001 有貨）完全不呼叫 AI！
+    ai_st = bundle["stats"]["ai"]
+    assert ai_st["evaluated_skus"] == 2
+    assert ai_st["applied_skus"] == 1
+    assert ai_st["low_confidence_skus"] == 1
+
+    sku_df = bundle["sku_compare_df"].set_index("SKU")
+    assert sku_df.loc["100000000001", "套用情景"] == SMART_SCENARIO_S1
+    assert sku_df.loc["100000000001", "決策來源"] == "本機規則"
+    assert sku_df.loc["100000000002", "套用情景"] == SMART_SCENARIO_S3
+    assert "AI高信心採納" in sku_df.loc["100000000002", "決策來源"]
+    assert sku_df.loc["100000000003", "套用情景"] == SMART_SCENARIO_S2
+    assert "AI低信心待覆核" in sku_df.loc["100000000003", "決策來源"]
+
+
+def test_openrouter_free_model_auto_fallback_to_gemini_decision_1():
+    """免費模型 perplexity/pplx-decider-v1.3:free 遇 429 失效時，自動改用 google/gemini-decision-1。"""
+    import urllib.error
+    from transformer import DECISION_MODEL_FALLBACK, DECISION_MODEL_FREE_DEFAULT
+
+    df = _make_df([
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 8, "Adj. Safety Stock": 6, "Sold Qty (P90D)": 0},
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 1, "Adj. Safety Stock": 10, "Sold Qty (P90D)": 120},
+    ])
+    tried_models = []
+
+    def _fake_with_429(*, api_key, model, state, questions, deny_data_collection, timeout_sec):
+        tried_models.append(model)
+        if model == DECISION_MODEL_FREE_DEFAULT:
+            raise urllib.error.HTTPError(
+                url="https://openrouter.ai/api/alpha/decisions",
+                code=429,
+                msg="Rate limit exceeded",
+                hdrs=None,
+                fp=None,
+            )
+        return {
+            "model": model,
+            "usage": {"prompt_tokens": 420},
+            "answers": {
+                "oos_strategy": {"type": "choice", "choice": "concentrate", "confidence": 0.88},
+                "concentrate_intensity": {"type": "choice", "choice": "standard", "confidence": 0.80},
+                "recommend_cross_om": {"type": "noul", "noul": 0.75, "confidence": 0.75},
+            },
+        }
+
+    bundle, warns = transform_smart_transfer(
+        df,
+        run_mode="auto",
+        oos_strategy="balance",
+        ai_enabled=True,
+        ai_model=DECISION_MODEL_FREE_DEFAULT,
+        ai_fallback_model=DECISION_MODEL_FALLBACK,
+        ai_api_key="sk-or-test-key",
+        ai_request_fn=_fake_with_429,
+    )
+    assert tried_models == [DECISION_MODEL_FREE_DEFAULT, DECISION_MODEL_FALLBACK]
+    ai_st = bundle["stats"]["ai"]
+    assert ai_st["fallback_triggered"] is True
+    assert ai_st["models_used"].get(DECISION_MODEL_FALLBACK) == 1
+    assert any("自動切換備援模型" in w for w in warns)
+    assert bundle["sku_compare_df"].iloc[0]["套用情景"] == SMART_SCENARIO_S3
+
+
+def test_openrouter_missing_api_key_gracefully_falls_back_to_rules(monkeypatch):
+    """未設 API Key 時不中斷，發提示並無縫退回本機預設規則。"""
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    df = _make_df([
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "ND", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 8, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 6, "Sold Qty (P90D)": 90},
+    ])
+    bundle, warns = transform_smart_transfer(
+        df,
+        run_mode="auto",
+        oos_strategy="balance",
+        ai_enabled=True,
+        ai_api_key="",
+    )
+    assert bundle["stats"]["same_om_qty"] > 0
+    assert any("OPENROUTER_API_KEY" in w for w in warns)

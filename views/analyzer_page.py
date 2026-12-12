@@ -63,6 +63,17 @@ from transformer import (
     clear_scope_label, clear_receiver_limit_label, clear_receiver_cap_label,
     transform_force_clear_transfer, generate_excel_force_clear_transfer,
     build_force_clear_candidates, force_scope_label, force_capacity_label,
+    SMART_TRANSFER_MODE_NAME,
+    SMART_RUN_MODE_LABELS, SMART_OOS_STRATEGY_LABELS,
+    SMART_S3_INTENSITY_LABELS, SMART_SALES_BASIS_LABELS,
+    SMART_SCENARIO_S1, SMART_SCENARIO_S2, SMART_SCENARIO_S3,
+    smart_run_mode_label, smart_oos_strategy_label,
+    smart_s3_intensity_label, smart_sales_basis_label,
+    transform_smart_transfer, generate_excel_smart_transfer,
+    render_smart_transfer_guide_streamlit,
+    DECISION_MODEL_FREE_DEFAULT, DECISION_MODEL_FALLBACK,
+    DECISION_MODEL_OPTIONS, DECISION_MODEL_LABELS, DECISION_MODEL_CUSTOM,
+    has_openrouter_api_key,
     _clean_dataframe, _cached_safe_sku_series, _safe_numeric,
     _SHOP_BLOCKED_QTY_COLUMN, shop_blocked_qty_summary,
     count_valid_source_rows,
@@ -344,7 +355,7 @@ st.markdown("""
     <div class="step"><span class="n">4</span><b>執行並下載</b><small>儀表板預覽＋一鍵匯出</small></div>
 </div>
 """, unsafe_allow_html=True)
-mode_options = ["Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "Shop Nature SKU結構分析", "NDRF 月份對比", "Safety Stock Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM) (轉貨模式)", "強制清貨（全 SKU） (轉貨模式)", "Stock Checking", "Safety Stock x NetStock Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
+mode_options = ["Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "Shop Nature SKU結構分析", "NDRF 月份對比", "Safety Stock Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM) (轉貨模式)", "強制清貨（全 SKU） (轉貨模式)", SMART_TRANSFER_MODE_NAME, "Stock Checking", "Safety Stock x NetStock Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
 
 _TRANSFER_MODE_THEME = {
     "P90D 0 Sales Review(轉貨模式)": {
@@ -395,6 +406,18 @@ _TRANSFER_MODE_THEME = {
         "when": "需要把某間店舖的貨品強制清走（停補貨品全清、常規補貨貨品只保留安全庫存，接收店不必缺貨）",
         "how": "選出要清貨的店舖後，系統會盡量把貨清出至其他有容量的常規店舖（預設同 OM，可改跨 OM）。",
     },
+    SMART_TRANSFER_MODE_NAME: {
+        "short": "🔵 智能情景調撥（D001 自動分流）",
+        "accent": "#0284c7",
+        "border": "#0ea5e9",
+        "bg_light": "linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%)",
+        "bg_active": "linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%)",
+        "text_dark": "#075985",
+        "shadow": "rgba(14, 165, 233, 0.34)",
+        "purpose": "按 D001 有無貨自動分流三大情景，同步對比「同 OM」與「跨 OM（同 OM 優先）」",
+        "when": "想按倉庫 D001 有貨／無貨自動做平均分配或集中銷售，並一次比較不跨 OM 與跨 OM（同 OM 優先）的調撥成效",
+        "how": "無須手動勾選轉出店，系統按 D001 存量自動切分情景 1（守 Safety 均衡）、情景 2（破 Safety 均衡）及情景 3（集中銷售），同步產出兩套方案對照（澳門 HD 限制不跨往香港）。",
+    },
 }
 
 _transfer_pill_css_rules = []
@@ -439,7 +462,7 @@ st.markdown(f"""
 }}
 .transfer-compare-grid {{
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     gap: 8px;
     margin: 0.4rem 0 0.9rem 0;
 }}
@@ -492,7 +515,7 @@ st.markdown(f"""
 
 st.markdown("""
 <div class="mode-category-grid">
-    <div class="mode-cat-chip"><b>🔄 調貨與補貨（4 款轉貨模式已用亮色標註）</b>Stock Checking · Safety Stock x NetStock Review · <span class="transfer-pill-badge" style="background:#fef3c7;color:#9a3412;border:1px solid #f59e0b;">🟠 P90D 0 Sales(轉貨)</span><span class="transfer-pill-badge" style="background:#d1fae5;color:#065f46;border:1px solid #10b981;">🟢 ND SKU(轉貨)</span><span class="transfer-pill-badge" style="background:#ede9fe;color:#5b21b6;border:1px solid #8b5cf6;">🟣 ND 清貨(同 OM)</span><span class="transfer-pill-badge" style="background:#ffe4e6;color:#9f1239;border:1px solid #f43f5e;">🔴 強制清貨(全 SKU)</span></div>
+    <div class="mode-cat-chip"><b>🔄 調貨與補貨（5 款轉貨模式已用亮色標註）</b>Stock Checking · Safety Stock x NetStock Review · <span class="transfer-pill-badge" style="background:#fef3c7;color:#9a3412;border:1px solid #f59e0b;">🟠 P90D 0 Sales(轉貨)</span><span class="transfer-pill-badge" style="background:#d1fae5;color:#065f46;border:1px solid #10b981;">🟢 ND SKU(轉貨)</span><span class="transfer-pill-badge" style="background:#ede9fe;color:#5b21b6;border:1px solid #8b5cf6;">🟣 ND 清貨(同 OM)</span><span class="transfer-pill-badge" style="background:#ffe4e6;color:#9f1239;border:1px solid #f43f5e;">🔴 強制清貨(全 SKU)</span><span class="transfer-pill-badge" style="background:#e0f2fe;color:#075985;border:1px solid #0ea5e9;">🔵 智能情景調撥</span></div>
     <div class="mode-cat-chip"><b>🔒 安全庫存</b>Safety Stock Review · Safety Stock 月度變化分析</div>
     <div class="mode-cat-chip"><b>📦 庫存健康</b>Overstock · OOS · Stock Impact · 90 日零銷售 · P90D 0 Sales</div>
     <div class="mode-cat-chip"><b>✂️ 商品與對比</b>Carry SKU · SKU 精簡 · 店舖精簡 · Shop Nature SKU結構 · NDRF 月份對比 · RAW 明細轉化（含／不含 Value）</div>
@@ -516,6 +539,7 @@ MODE_DESCRIPTIONS = {
     "P90D 0 Sales Review(轉貨模式)": "派貨型轉貨：選出轉出店舖後，把 90 日零銷積壓貨品（非新上架貨品）集中派給全線銷量最高且有正常補貨的店舖（不限營運區）。",
     "ND SKU with Stock Review(轉貨模式)": "派貨型轉貨：選出轉出店舖後，把已停補 (ND) 但仍有庫存的貨品集中派給全線有銷量的常規補貨 (RF) 店舖（不限營運區）；若只想補同一營運區缺口，請改用「ND 清貨轉貨(同 OM)」。",
     "強制清貨（全 SKU） (轉貨模式)": "退倉／換季強制清空：停補貨品 (ND) 全清、常規貨品 (RF) 只留安全庫存，接收店不必有缺口（預設同 OM，可切換為跨 OM）。",
+    SMART_TRANSFER_MODE_NAME: "智能情景調撥：按 D001 有貨／無貨自動分流三大情景（守 Safety 均衡、破 Safety 均衡、集中銷售），一次同時輸出「純同 OM」與「跨 OM（同 OM 優先）」對比方案（限制澳門 HD 不去香港）。",
     "ND 清貨轉貨(同 OM) (轉貨模式)": "補缺型轉貨：清走指定店舖的已停補 (ND) 庫存（預設只清零銷量，可切換全部 ND），只補「同一營運區 (同 OM)」內有安全庫存缺口的常規店舖，避免跨區調貨。",
     "Stock Checking": "自動偵測遊客區（Tourist）缺貨且 D001 偏低的 SKU，由 Non Tourist → Mix 單向調撥補足；若要同時審查 Safety 或比較同 OM／不限 OM，請用「Safety Stock x NetStock Review」。",
     "Safety Stock x NetStock Review": "以調貨事件同時審查 Safety Stock 設定，並並列「不限 OM」與「同 OM」兩套調貨明細（支援雙向調貨、ND 優先、銷量再平衡與退 D001）。",
@@ -523,7 +547,7 @@ MODE_DESCRIPTIONS = {
     "RAW 明細轉化": "純清理來源檔（剔除合計與 Marketing）並由 Item_Shop 解析出 SKU Desc 與 Shop Name，保留全部欄位（含 Value 金額欄）。",
     "RAW 明細轉化 (不含 Value)": "與「RAW 明細轉化」相同，但自動刪除所有欄名含 Value 的金額欄（Valuation Class 保留），方便轉發前線。",
 }
-current_mode = st.radio("🎯 選擇分析模式（4 款亮色標註為轉貨／清貨專用模式）", mode_options, horizontal=True, index=0, key="mode_selector")
+current_mode = st.radio("🎯 選擇分析模式（5 款亮色標註為轉貨／清貨專用模式）", mode_options, horizontal=True, index=0, key="mode_selector")
 _active_tm = _TRANSFER_MODE_THEME.get(current_mode)
 if _active_tm:
     st.markdown(
@@ -607,6 +631,7 @@ _OP90DT_MODE = "P90D 0 Sales Review(轉貨模式)"
 _NDTR_MODE = "ND SKU with Stock Review(轉貨模式)"
 _NDCLR_MODE = "ND 清貨轉貨(同 OM) (轉貨模式)"
 _FCLR_MODE = "強制清貨（全 SKU） (轉貨模式)"
+_SMART_TR_MODE = SMART_TRANSFER_MODE_NAME
 _RAW_CONVERT_MODE = "RAW 明細轉化"
 _RAW_CONVERT_NO_VALUE_MODE = "RAW 明細轉化 (不含 Value)"
 _RAW_CONVERT_MODES = (_RAW_CONVERT_MODE, _RAW_CONVERT_NO_VALUE_MODE)
@@ -623,12 +648,17 @@ def _render_transfer_mode_guide(mode_key: str) -> None:
     _tm = _TRANSFER_MODE_THEME.get(mode_key)
     if not _tm:
         return
+    _next_hint = (
+        "請設定下方情景與門檻參數（無須手動勾選轉出店），再按底部的藍色「執行報表轉換與分析」按鈕。"
+        if mode_key == _SMART_TR_MODE else
+        "請依序完成下方步驟（<b>務必先選擇「轉出店舖」</b>），再按底部的藍色「執行報表轉換與分析」按鈕。"
+    )
     st.markdown(
         f'<div class="transfer-guide-box" style="background:{_tm["bg_light"]};border:1.5px solid {_tm["border"]};border-left:6px solid {_tm["accent"]};">'
         f'<div class="transfer-guide-title" style="color:{_tm["text_dark"]};">{_tm["short"]} — 操作指引</div>'
         f'<div class="transfer-guide-row"><b>📌 適合情況：</b>{_tm["when"]}</div>'
         f'<div class="transfer-guide-row"><b>⚙️ 運作方式：</b>{_tm["how"]}</div>'
-        f'<div class="transfer-guide-row"><b>👉 下一步：</b>請依序完成下方步驟（<b>務必先選擇「轉出店舖」</b>），再按底部的藍色「執行報表轉換與分析」按鈕。</div>'
+        f'<div class="transfer-guide-row"><b>👉 下一步：</b>{_next_hint}</div>'
         f'</div>',
         unsafe_allow_html=True,
     )
@@ -1165,6 +1195,7 @@ MODE_KEYS = {
     "ND SKU with Stock Review(轉貨模式)": {"prefix": "ndtr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
     _FCLR_MODE: {"prefix": "fclr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
     _NDCLR_MODE: {"prefix": "ndclr_", "processed": False, "candidates": None, "candidates_key": None, "mch_options": None, "mch_key": None, "mch_breakdown": None, "plan_df": None, "out_shop_df": None, "in_shop_df": None, "sku_df": None, "mch_df": None, "stats": None, "excel_data": None, "warnings": []},
+    _SMART_TR_MODE: {"prefix": "smarttr_", "processed": False, "mch_options": None, "mch_key": None, "bundle": None, "excel_data": None, "warnings": []},
     "Stock Checking": {"prefix": "stock_chk_", "processed": False, "summary_df": None, "raw_df": None, "stats": None, "excel_data": None, "warnings": []},
     "Safety Stock x NetStock Review": {"prefix": "hybrid_", "processed": False, "raw_df": None, "sc_summary": None, "diagnosis": None, "diagnosis_om": None, "diag_summary": None, "stats": None, "excel_data": None, "params": None, "warnings": []},
     "Safety Stock 月度變化分析": {"prefix": "safm_", "processed": False, "change_df": None, "mch1_df": None, "sst_df": None, "cross_df": None, "shop_df": None, "raw_df": None, "stats": None, "excel_data": None, "warnings": []},
@@ -4883,6 +4914,30 @@ if uploaded_file is not None:
         _fclr_sites = []
         _fclr_scope = "om"
         _fclr_mch1_filter = None
+        _smart_run_mode = "auto"
+        _smart_oos_strategy = "balance"
+        _smart_d001_threshold = 0
+        _smart_target_days = 14
+        _smart_balance_cap_days = 30
+        _smart_s2_min_keep = 2
+        _smart_s2_zero_keep = 0
+        _smart_s3_intensity = "standard"
+        _smart_s3_receiver_mode = "auto"
+        _smart_s3_nature_priority = False
+        _smart_s3_cap_enabled = True
+        _smart_sales_basis = "p90d"
+        _smart_protect_new = True
+        _smart_max_recv = None
+        _smart_avoid_single = True
+        _smart_avoid_rem1 = True
+        _smart_priority_sites_text = ""
+        _smart_mch1_filter = None
+        _smart_ai_enabled = False
+        _smart_ai_model = DECISION_MODEL_FREE_DEFAULT
+        _smart_ai_fallback_model = DECISION_MODEL_FALLBACK
+        _smart_ai_conf = 0.70
+        _smart_ai_max_skus = 100
+        _smart_ai_api_key = ""
         _ndclr_receiver_mult = 2.0
         _assort_data_date = None
         _assort_new_sku_days = 90
@@ -5307,11 +5362,267 @@ if uploaded_file is not None:
                 "若所有接收店已達上限，未能清出的貨品會留在原店並於報表註明。"
             )
 
+        if mode == _SMART_TR_MODE:
+            _smart_missing = [
+                c for c in ("Site Code", "SKU", "Sold Qty (P90D)", "Shop Stock Qty (CM)", "RP Type")
+                if c not in df_input.columns
+            ]
+            if "Adj. Safety Stock" not in df_input.columns and "Safety Stock (現時)" not in df_input.columns:
+                _smart_missing.append("Adj. Safety Stock")
+            if _smart_missing:
+                st.error(
+                    f"❌ 來源檔案缺少必要欄位：{'、'.join(_smart_missing)}。"
+                    "智能情景調撥需要店舖、SKU、RP Type、銷量、庫存與 Safety Stock 欄位才能執行。"
+                )
+            _render_transfer_mode_guide(_SMART_TR_MODE)
+            with st.expander("📘 教學與範例：點擊查看核心公式、流程圖解與 5 個實戰虛擬範例", expanded=False):
+                render_smart_transfer_guide_streamlit(st)
+            st.markdown("#### 🎯 步驟一：選擇情景分流方式與 D001 門檻")
+            _sc1, _sc2, _sc3 = st.columns([2, 2, 1])
+            with _sc1:
+                _run_label_to_code = {v: k for k, v in SMART_RUN_MODE_LABELS.items()}
+                _run_choice = st.selectbox(
+                    "運行方式",
+                    options=list(_run_label_to_code.keys()),
+                    index=0,
+                    key="smart_run_mode",
+                    help="預設「全自動情景分流」：同一個檔案內按各 SKU 的 D001 淨庫存自動切換情景 1（有貨）與情景 2／3（無貨）；亦可鎖定單一情景作試算。",
+                )
+                _smart_run_mode = _run_label_to_code[_run_choice]
+            with _sc2:
+                _oos_label_to_code = {v: k for k, v in SMART_OOS_STRATEGY_LABELS.items()}
+                _oos_choice = st.selectbox(
+                    "D001 無貨時策略（自動分流適用）",
+                    options=list(_oos_label_to_code.keys()),
+                    index=0,
+                    key="smart_oos_strategy",
+                    disabled=(_smart_run_mode != "auto"),
+                    help="當 SKU 的 D001 淨庫存 ≤ 門檻時，選擇要「平均分配（情景 2）」還是「集中銷售（情景 3）」。",
+                )
+                _smart_oos_strategy = _oos_label_to_code[_oos_choice]
+            with _sc3:
+                _smart_d001_threshold = int(st.number_input(
+                    "D001 有貨門檻 (件)",
+                    min_value=0,
+                    max_value=500,
+                    value=0,
+                    step=1,
+                    key="smart_d001_threshold",
+                    help="預設 0：D001 Net Stock Qty (CM) > 0 視為有貨，= 0 視為無貨；可調高（例如 10 件）把低倉存 SKU 一併視為無貨。",
+                ))
+
+            st.caption(
+                f"📌 系統將**自動同步計算**「方案 A：純同 OM」與「方案 B：跨 OM（同 OM 優先）」作直接對比；"
+                f"澳門 `HD`／`Windy` 固定受限不跨往香港（`HA`／`HB`／`HC`）；情景 1 調後「淨庫存＋在途」嚴守不低於 Safety Stock。"
+            )
+
+            st.markdown("#### ⚙️ 步驟二：三大情景細項參數")
+            _p1, _p2, _p3 = st.columns(3)
+            with _p1:
+                st.markdown("**情景 1：D001 有貨（守 Safety 均衡）**")
+                _smart_target_days = int(st.slider(
+                    "目標均衡周轉天數 (日)",
+                    min_value=7,
+                    max_value=30,
+                    value=14,
+                    step=1,
+                    key="smart_target_days",
+                    help="接收店按此天數上限與 Safety Stock 取大值作均衡目標；來源店調後總可用庫存（淨＋在途）絕不低於 Safety。",
+                ))
+            with _p2:
+                st.markdown("**情景 2：D001 無貨（破 Safety 均衡）**")
+                _smart_s2_min_keep = int(st.number_input(
+                    "有銷量低銷店最低保底 (件)",
+                    min_value=0,
+                    max_value=5,
+                    value=2,
+                    step=1,
+                    key="smart_s2_min_keep",
+                    help="倉庫無貨打破 Safety 調出時，有銷量低銷店最少保留此陳列件數（預設 2 件）。",
+                ))
+                _smart_balance_cap_days = int(st.slider(
+                    "池內均衡水位上限 (日)",
+                    min_value=14,
+                    max_value=60,
+                    value=30,
+                    step=1,
+                    key="smart_balance_cap_days",
+                    help="避免滯銷 SKU 過度移動的周轉水位封頂。",
+                ))
+            with _p3:
+                st.markdown("**情景 3：D001 無貨（集中銷售）**")
+                _s3_int_map = {v: k for k, v in SMART_S3_INTENSITY_LABELS.items()}
+                _s3_int_choice = st.selectbox(
+                    "集中強度",
+                    options=list(_s3_int_map.keys()),
+                    index=0,
+                    key="smart_s3_intensity",
+                    help="預設「標準集中」：無銷全出，低銷按 Safety×50% 與 7 日銷量較小值保留；「極致集中」則除 Top 高銷店外一律盡量清出。",
+                )
+                _smart_s3_intensity = _s3_int_map[_s3_int_choice]
+                _s3_rcv_opts = {
+                    "按件數自動集中（推薦：transfer_rules 階梯）": "auto",
+                    "固定集中 Top 3 高銷店": 3,
+                    "固定集中 Top 5 高銷店": 5,
+                    "不限店數（全數高銷 RF 按比例）": None,
+                }
+                _s3_rcv_choice = st.selectbox(
+                    "接收店集中方式",
+                    options=list(_s3_rcv_opts.keys()),
+                    index=0,
+                    key="smart_s3_receiver_mode",
+                )
+                _smart_s3_receiver_mode = _s3_rcv_opts[_s3_rcv_choice]
+                _smart_s3_nature_priority = st.checkbox(
+                    "優先 Tourist → Mix → Non Tourist",
+                    value=False,
+                    key="smart_s3_nature_priority",
+                )
+                _smart_s3_cap_enabled = st.checkbox(
+                    "啟用單店接收上限（max(Safety×2, 30日銷量, 3)）",
+                    value=True,
+                    key="smart_s3_cap_enabled",
+                )
+
+            _smart_mch1_filter = _transfer_mch_filter(
+                df_input,
+                selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
+                prefix="smarttr_",
+                step_label="步驟三",
+            )
+
+            with st.expander("🤖 步驟三 B：OpenRouter AI Decision Model 情景路由（選用・預設關閉）", expanded=False):
+                st.caption(
+                    "🔒 **資料不外洩設計**：系統會自動脫敏並轉成英文發問，**絕不傳送** SKU 編號、品牌、商品名稱、Buyer、店舖名、OM 或任何金額／成本；"
+                    "AI 只負責為「D001 無貨」SKU 建議情景 2（平均）或情景 3（集中），所有算數與守衛 100% 由本機程式碼執行。"
+                )
+                _smart_ai_enabled = st.checkbox(
+                    "啟用 OpenRouter AI Decision Model（僅於「全自動情景分流」對 D001 無貨 SKU 生效）",
+                    value=False,
+                    key="smart_ai_enabled",
+                    disabled=(_smart_run_mode != "auto"),
+                )
+                if _smart_ai_enabled:
+                    _has_env_key = has_openrouter_api_key()
+                    if _has_env_key:
+                        st.success("✅ 已自動偵測到系統設定之 `OPENROUTER_API_KEY`（Streamlit Secrets／Render 環境變數）。")
+                    else:
+                        st.info("ℹ️ 尚未偵測到環境變數或 Streamlit Secrets 中的 `OPENROUTER_API_KEY`，可於下方臨時填入測試（不會儲存至磁碟）。")
+
+                    _aic1, _aic2 = st.columns([2, 1])
+                    with _aic1:
+                        _m_label_to_id = {DECISION_MODEL_LABELS[m]: m for m in DECISION_MODEL_OPTIONS}
+                        _m_choice = st.selectbox(
+                            "選擇 OpenRouter Decision Model",
+                            options=list(_m_label_to_id.keys()),
+                            index=0,
+                            key="smart_ai_model_pick",
+                        )
+                        _picked_id = _m_label_to_id[_m_choice]
+                        if _picked_id == DECISION_MODEL_CUSTOM:
+                            _smart_ai_model = st.text_input(
+                                "輸入自訂 OpenRouter Decision Model ID",
+                                value="typesafe/jev-1.14",
+                                placeholder="例如：typesafe/jev-1.14 或 perplexity/pplx-decider-v1.3",
+                                key="smart_ai_custom_model",
+                            ).strip() or DECISION_MODEL_FREE_DEFAULT
+                        else:
+                            _smart_ai_model = _picked_id
+                    with _aic2:
+                        _auto_fb = st.checkbox(
+                            "免費失效自動改用 google/gemini-decision-1",
+                            value=True,
+                            key="smart_ai_auto_fallback",
+                            help="當免費模型遇 429 限速、額度用罄或失效時，自動切換至 google/gemini-decision-1；若仍失敗則無縫降級回本機規則。",
+                        )
+                        _smart_ai_fallback_model = DECISION_MODEL_FALLBACK if _auto_fb else None
+
+                    _aic3, _aic4, _aic5 = st.columns(3)
+                    with _aic3:
+                        _smart_ai_conf = st.slider(
+                            "高信心採納門檻 (%)",
+                            min_value=50,
+                            max_value=95,
+                            value=70,
+                            step=5,
+                            key="smart_ai_conf_pct",
+                            help="Confidence 達此門檻才自動切換該 SKU 情景；低於門檻則保留原設定並標示「AI低信心待覆核」。",
+                        ) / 100.0
+                    with _aic4:
+                        _smart_ai_max_skus = int(st.number_input(
+                            "單次最多評分 SKU 數",
+                            min_value=5,
+                            max_value=1000,
+                            value=100,
+                            step=10,
+                            key="smart_ai_max_skus",
+                            help="只針對 D001 無貨且有供需的最高影響 SKU 呼叫 AI，超出上限的 SKU 沿用預設策略。",
+                        ))
+                    with _aic5:
+                        _smart_ai_api_key = st.text_input(
+                            "臨時 OpenRouter API Key（選填）",
+                            value="",
+                            type="password",
+                            placeholder="已設 Secrets／Render 時請留空",
+                            key="smart_ai_api_key_override",
+                        )
+
+            with st.expander("🛠️ 步驟四：進階設定（銷量口徑、關注優先店舖、後處理優化）", expanded=False):
+                _adv1, _adv2 = st.columns(2)
+                with _adv1:
+                    _sb_map = {v: k for k, v in SMART_SALES_BASIS_LABELS.items()}
+                    _sb_choice = st.radio(
+                        "銷量計算口徑",
+                        options=list(_sb_map.keys()),
+                        index=0,
+                        key="smart_sales_basis",
+                    )
+                    _smart_sales_basis = _sb_map[_sb_choice]
+                    _smart_s2_zero_keep = int(st.number_input(
+                        "情景 2 零銷售 RF 店保留件數 (件)",
+                        min_value=0,
+                        max_value=2,
+                        value=0,
+                        step=1,
+                        key="smart_s2_zero_keep",
+                    ))
+                    _max_recv_opts = {"不限": None, "最多 2 間": 2, "最多 3 間": 3, "最多 5 間": 5}
+                    _max_recv_choice = st.selectbox(
+                        "每間來源店每個 SKU 最多配對接收店數",
+                        options=list(_max_recv_opts.keys()),
+                        index=0,
+                        key="smart_max_recv",
+                    )
+                    _smart_max_recv = _max_recv_opts[_max_recv_choice]
+                with _adv2:
+                    _smart_priority_sites_text = st.text_area(
+                        "⭐ 關注優先店舖（選填，不作轉出且優先接收）",
+                        value="",
+                        height=88,
+                        placeholder="輸入或貼上 Site Code，以換行、逗號或空格分隔，例如：HA15, HB29, HB97",
+                        key="smart_priority_sites_text",
+                    )
+                    _smart_protect_new = st.checkbox(
+                        "保護 90 天內上市新品（不作 0 銷售全數轉出）",
+                        value=True,
+                        key="smart_protect_new",
+                    )
+                    _smart_avoid_single = st.checkbox(
+                        "後處理：盡量消除 1 件零碎轉貨行（帶 Safety 保護）",
+                        value=True,
+                        key="smart_avoid_single",
+                    )
+                    _smart_avoid_rem1 = st.checkbox(
+                        "後處理：盡量避免來源調後剩 1 件（情景 1 絕不低於 Safety）",
+                        value=True,
+                        key="smart_avoid_rem1",
+                    )
+
         _is_overstock_mode = (mode == "Overstock Review")
         _is_carry_mode = (mode == "Carry SKU Review")
         # Modes that don't use the Shop Nature Rate sliders (no Safety Qty calculation):
         # Carry SKU Review, SKU 精簡 Review, NDRF 月份對比 (pivot/comparison only).
-        _skip_rates_mode = _is_carry_mode or (mode == "SKU 精簡 Review") or (mode in (_SHOP_SIMPLIFY_MODE, _SHOP_SIMPLIFY_SITE_MODE, _SKU_ASSORTMENT_MODE)) or (mode == "NDRF 月份對比") or (mode == "Stock Checking") or (mode == "P90D 0 Sales Review(Shop回覆)") or (mode == "P90D 0 Sales Review(個別店舖)") or (mode == _OP90DT_MODE) or (mode == _NDTR_MODE) or (mode == _NDCLR_MODE) or (mode == _FCLR_MODE) or (mode == "Safety Stock 月度變化分析") or (mode in _RAW_CONVERT_MODES)
+        _skip_rates_mode = _is_carry_mode or (mode == "SKU 精簡 Review") or (mode in (_SHOP_SIMPLIFY_MODE, _SHOP_SIMPLIFY_SITE_MODE, _SKU_ASSORTMENT_MODE)) or (mode == "NDRF 月份對比") or (mode == "Stock Checking") or (mode == "P90D 0 Sales Review(Shop回覆)") or (mode == "P90D 0 Sales Review(個別店舖)") or (mode == _OP90DT_MODE) or (mode == _NDTR_MODE) or (mode == _NDCLR_MODE) or (mode == _FCLR_MODE) or (mode == _SMART_TR_MODE) or (mode == "Safety Stock 月度變化分析") or (mode in _RAW_CONVERT_MODES)
 
         if not _skip_rates_mode:
             _tourist_default = 30 if _is_overstock_mode else 50
@@ -5642,6 +5953,46 @@ if uploaded_file is not None:
                     st.session_state.fclr_stats = _stats
                     st.session_state.fclr_excel_data = buf
                     st.session_state.fclr_warnings = _warnings
+                elif mode == _SMART_TR_MODE:
+                    _smart_bundle, _warnings = transform_smart_transfer(
+                        df_input,
+                        run_mode=_smart_run_mode,
+                        oos_strategy=_smart_oos_strategy,
+                        d001_threshold=_smart_d001_threshold,
+                        target_days=_smart_target_days,
+                        balance_cap_days=_smart_balance_cap_days,
+                        s2_min_keep=_smart_s2_min_keep,
+                        s2_zero_sales_keep=_smart_s2_zero_keep,
+                        s3_intensity=_smart_s3_intensity,
+                        s3_receiver_mode=_smart_s3_receiver_mode,
+                        s3_nature_priority=_smart_s3_nature_priority,
+                        s3_cap_enabled=_smart_s3_cap_enabled,
+                        sales_basis=_smart_sales_basis,
+                        protect_new_product=_smart_protect_new,
+                        max_receive_sites_per_source=_smart_max_recv,
+                        avoid_single_piece=_smart_avoid_single,
+                        avoid_one_remainder=_smart_avoid_rem1,
+                        priority_sites=_smart_priority_sites_text,
+                        shop_natures=selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
+                        mch1_filter=_smart_mch1_filter,
+                        ai_enabled=_smart_ai_enabled,
+                        ai_model=_smart_ai_model,
+                        ai_fallback_model=_smart_ai_fallback_model,
+                        ai_confidence_threshold=_smart_ai_conf,
+                        ai_max_skus=_smart_ai_max_skus,
+                        ai_api_key=_smart_ai_api_key or None,
+                        progress_callback=_cb_transform,
+                    )
+                    buf = generate_excel_smart_transfer(
+                        _smart_bundle,
+                        nature_label="全部" if set(selected_shop_natures) == set(SHOP_NATURE_OPTIONS) else "、".join(selected_shop_natures),
+                        mch_filter_label="全部（未排除）" if _smart_mch1_filter is None else "已排除部分分類",
+                        progress_callback=_cb_excel,
+                    )
+                    st.session_state.smarttr_processed = True
+                    st.session_state.smarttr_bundle = _smart_bundle
+                    st.session_state.smarttr_excel_data = buf
+                    st.session_state.smarttr_warnings = _warnings
                 elif mode == "Stock Checking":
                     raw_df, summary_df, _stats, _warnings = transform_stock_checking(
                         df_input,
@@ -6955,6 +7306,175 @@ if uploaded_file is not None:
             _render_transfer_results(_NDCLR_MODE)
         if mode == _FCLR_MODE and st.session_state.fclr_processed:
             _render_transfer_results(_FCLR_MODE)
+
+        if mode == _SMART_TR_MODE and st.session_state.smarttr_processed:
+            _sb = st.session_state.smarttr_bundle or {}
+            _sst = _sb.get("stats") or {}
+            _sexcel = st.session_state.smarttr_excel_data
+            _swarns = st.session_state.smarttr_warnings or []
+
+            st.markdown('<div class="section-banner"><h3>🔵 智能情景調撥分析摘要（同 OM vs 跨 OM 同 OM 優先對比）</h3></div>', unsafe_allow_html=True)
+            _top_download_button(_sexcel, "I14 智能情景調撥", "dl_top_smarttr")
+            if _swarns:
+                with st.expander(f"⚠️ 執行提示與警告（{len(_swarns)} 項）", expanded=False):
+                    for _w in _swarns:
+                        st.warning(_w)
+
+            st.caption(
+                f"🎯 運行方式：{smart_run_mode_label(_sst.get('run_mode'))} ｜ "
+                f"D001 門檻：> {int(_sst.get('d001_threshold', 0)):,} 件為有貨 ｜ "
+                f"本次 SKU 分佈：情景 1（{int(_sst.get('s1_skus', 0)):,}）・"
+                f"情景 2（{int(_sst.get('s2_skus', 0)):,}）・"
+                f"情景 3（{int(_sst.get('s3_skus', 0)):,}）｜ "
+                f"澳門 HD／Windy 已限制不跨往香港"
+            )
+            _ai_st = _sst.get("ai") or {}
+            if _ai_st.get("enabled"):
+                _ai_usd = float(_ai_st.get("estimated_cost_usd", 0.0))
+                _ai_hkd = _ai_usd * 7.8
+                st.info(
+                    f"🤖 **OpenRouter AI Decision Model 已啟用**｜首選：`{_ai_st.get('requested_model', '')}`"
+                    + (f"（⚠️ 已觸發自動備援：`{_ai_st.get('fallback_model', '')}`）" if _ai_st.get("fallback_triggered") else "")
+                    + f"｜已評分 **{int(_ai_st.get('evaluated_skus', 0)):,}** SKU（高信心採納 **{int(_ai_st.get('applied_skus', 0)):,}**・低信心待覆核 **{int(_ai_st.get('low_confidence_skus', 0)):,}**）"
+                    + f"｜Input Tokens：`{int(_ai_st.get('total_prompt_tokens', 0)):,}`（估算 **US${_ai_usd:.4f} / HK${_ai_hkd:.2f}**）"
+                )
+
+            def _scard(title, val, desc, color):
+                st.markdown(f"""
+                <div class="metric-card" style="border-left-color: {color};">
+                    <div class="metric-title">{title}</div>
+                    <div class="metric-value" style="color: {color};">{val}</div>
+                    <div class="metric-desc">{desc}</div>
+                </div>
+                """, unsafe_allow_html=True)
+
+            _r1 = st.columns(4)
+            with _r1[0]:
+                _scard("方案 A：純同 OM 調撥（件）", f"{int(_sst.get('same_om_qty', 0)):,}",
+                       f"共 {int(_sst.get('same_om_lines', 0)):,} 筆單｜滿足率 {float(_sst.get('same_om_fulfill_rate', 0.0))*100:.1f}%", "#0284c7")
+            with _r1[1]:
+                _scard("方案 B：跨 OM 合計（件）", f"{int(_sst.get('cross_om_qty', 0)):,}",
+                       f"共 {int(_sst.get('cross_om_lines', 0)):,} 筆單｜滿足率 {float(_sst.get('cross_om_fulfill_rate', 0.0))*100:.1f}%", "#10b981")
+            with _r1[2]:
+                _delta_pct = (float(_sst.get("cross_om_fulfill_rate", 0.0)) - float(_sst.get("same_om_fulfill_rate", 0.0))) * 100
+                _scard("跨 OM 純增量（件）", f"+{int(_sst.get('cross_delta_qty', 0)):,}",
+                       f"額外 {int(_sst.get('cross_delta_lines', 0)):,} 筆跨組單｜滿足率 +{_delta_pct:.1f}pp", "#7c3aed")
+            with _r1[3]:
+                _scard("救回 0 庫存緊急店（次）",
+                       f"{int(_sst.get('same_om_rescued_zero', 0)):,} → {int(_sst.get('cross_om_rescued_zero', 0)):,}",
+                       f"跨 OM 多救 {int(_sst.get('cross_om_rescued_zero', 0)) - int(_sst.get('same_om_rescued_zero', 0)):,} 次緊急缺貨", "#f59e0b")
+
+            _r2 = st.columns(4)
+            with _r2[0]:
+                _scard("有調撥 SKU 數（同→跨）",
+                       f"{int(_sst.get('same_om_skus', 0)):,} → {int(_sst.get('cross_om_skus', 0)):,}",
+                       f"全檔共 {int(_sst.get('total_skus', 0)):,} 個 SKU", "#06b6d4")
+            with _r2[1]:
+                _scard("總需求／總可轉出（件）",
+                       f"{int(_sst.get('total_need_qty', 0)):,} ／ {int(_sst.get('total_supply_qty', 0)):,}",
+                       "依各 SKU 情景規則識別之全池供需", "#3b82f6")
+            with _r2[2]:
+                _v_cnt = int(_sst.get("s1_safety_violations", 0))
+                _scard("情景 1 防返貨合規檢查",
+                       "0 違規（100% 合規）" if _v_cnt == 0 else f"{_v_cnt} 違規",
+                       "調後「淨庫存＋在途」嚴守 ≥ Safety", "#16a34a" if _v_cnt == 0 else "#dc2626")
+            with _r2[3]:
+                _scard("待跟進風險／建議（筆）", f"{int(_sst.get('followup_count', 0)):,}",
+                       "情景 1 零銷 RF 轉 ND 建議與 D001 在途 PO 提醒", "#ea580c")
+
+            _stab1, _stab2, _stab3, _stab4, _stab5, _stab6, _stab7, _stab8 = st.tabs([
+                "⚖️ 方案對比摘要 & OM 矩陣",
+                "📦 SKU 情景與對比總表",
+                "📋 轉貨單（同OM版）",
+                "🌐 轉貨單（跨OM版-同OM優先）",
+                "🔀 跨OM增量明細",
+                "🏪 店舖彙總 & MCH1",
+                "⚠️ 待跟進清單",
+                "📘 邏輯圖解與範例教學",
+            ])
+
+            with _stab1:
+                st.markdown("##### ① 方案 A（純同 OM）vs 方案 B（跨 OM・同 OM 優先）核心對照")
+                st.dataframe(_sb.get("compare_df", pd.DataFrame()), width="stretch", hide_index=True)
+                st.markdown("##### ② OM 互調矩陣（跨 OM 版・單位：件｜橫列＝轉出 OM、直欄＝接收 OM）")
+                st.dataframe(_sb.get("om_matrix_df", pd.DataFrame()), width="stretch", hide_index=True)
+
+            with _stab2:
+                _sku_cmp_df = _sb.get("sku_compare_df", pd.DataFrame())
+                _sf1, _sf2 = st.columns(2)
+                with _sf1:
+                    _scen_opts = [SMART_SCENARIO_S1, SMART_SCENARIO_S2, SMART_SCENARIO_S3]
+                    _scen_pick = st.multiselect("篩選套用情景", options=_scen_opts, default=_scen_opts, key="smart_filter_scen")
+                with _sf2:
+                    _only_cross_gain = st.checkbox("只看「有跨 OM 增量」的 SKU", value=False, key="smart_filter_cross_only")
+                _view_sku_cmp = _sku_cmp_df
+                if not _view_sku_cmp.empty:
+                    if _scen_pick:
+                        _view_sku_cmp = _view_sku_cmp[_view_sku_cmp["套用情景"].isin(_scen_pick)]
+                    if _only_cross_gain:
+                        _view_sku_cmp = _view_sku_cmp[_view_sku_cmp["跨OM增量 (件)"] > 0]
+                st.dataframe(_view_sku_cmp.head(500), width="stretch", hide_index=True)
+                st.caption(f"篩選後共 {len(_view_sku_cmp):,} 個 SKU（預覽前 500 筆；完整 {len(_sku_cmp_df):,} 筆見 Excel）。")
+
+            with _stab3:
+                _same_df = _sb.get("plan_same_om_df", pd.DataFrame())
+                st.dataframe(_same_df.head(500), width="stretch", hide_index=True)
+                st.caption(f"純同 OM 轉貨單共 {len(_same_df):,} 行（預覽前 500 行；完整明細見 Excel）。")
+
+            with _stab4:
+                _cross_df = _sb.get("plan_cross_om_df", pd.DataFrame())
+                _stage_pick = st.radio(
+                    "篩選調撥階段",
+                    options=["全部（同OM優先＋跨OM補足）", "只看同OM優先", "只看跨OM補足"],
+                    index=0,
+                    horizontal=True,
+                    key="smart_cross_stage_filter",
+                )
+                _view_cross = _cross_df
+                if not _view_cross.empty:
+                    if _stage_pick == "只看同OM優先":
+                        _view_cross = _view_cross[_view_cross["調撥階段"] == "同OM優先"]
+                    elif _stage_pick == "只看跨OM補足":
+                        _view_cross = _view_cross[_view_cross["調撥階段"] == "跨OM補足"]
+                st.dataframe(_view_cross.head(500), width="stretch", hide_index=True)
+                st.caption(f"篩選後共 {len(_view_cross):,} 行（預覽前 500 行；完整 {len(_cross_df):,} 行見 Excel）。")
+
+            with _stab5:
+                _delta_df = _sb.get("plan_cross_delta_df", pd.DataFrame())
+                st.dataframe(_delta_df.head(500), width="stretch", hide_index=True)
+                st.caption(f"跨 OM 增量明細共 {len(_delta_df):,} 行（僅含 Phase 2 跨組單，方便審批）。")
+
+            with _stab6:
+                st.markdown("##### ① 各店舖彙總（含情景 1 低於 Safety 違規檢查）")
+                st.dataframe(_sb.get("shop_summary_df", pd.DataFrame()), width="stretch", hide_index=True)
+                st.markdown("##### ② MCH1 分類彙總")
+                st.dataframe(_sb.get("mch_summary_df", pd.DataFrame()), width="stretch", hide_index=True)
+
+            with _stab7:
+                _fup_df = _sb.get("followup_df", pd.DataFrame())
+                st.dataframe(_fup_df.head(500), width="stretch", hide_index=True)
+                if _fup_df.empty:
+                    st.success("本次分析無需額外跟進的風險或轉 ND 提醒。")
+
+            with _stab8:
+                render_smart_transfer_guide_streamlit(
+                    st,
+                    d001_threshold=int(_sst.get("d001_threshold", 0)),
+                    target_days=int(_sst.get("target_days", 14)),
+                    s2_min_keep=int(_sst.get("s2_min_keep", 2)),
+                )
+
+            st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
+            _hk_smart = datetime.now(ZoneInfo("Asia/Hong_Kong")).strftime("%Y%m%d_%H%M")
+            st.download_button(
+                label="📥 下載智能情景調撥完整對比報表 (.xlsx)",
+                data=_sexcel,
+                file_name=f"I14 智能情景調撥_{_hk_smart}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                type="primary",
+                width="stretch",
+                key="dl_bottom_smarttr",
+            )
 
         if mode == "Stock Checking" and st.session_state.stock_chk_processed:
             raw_df = st.session_state.stock_chk_raw_df
