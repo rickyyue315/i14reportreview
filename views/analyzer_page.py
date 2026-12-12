@@ -5377,112 +5377,244 @@ if uploaded_file is not None:
             _render_transfer_mode_guide(_SMART_TR_MODE)
             with st.expander("📘 教學與範例：點擊查看核心公式、流程圖解與 5 個實戰虛擬範例", expanded=False):
                 render_smart_transfer_guide_streamlit(st)
-            st.markdown("#### 🎯 步驟一：選擇情景分流方式與 D001 門檻")
-            _sc1, _sc2, _sc3 = st.columns([2, 2, 1])
-            with _sc1:
-                _run_label_to_code = {v: k for k, v in SMART_RUN_MODE_LABELS.items()}
-                _run_choice = st.selectbox(
-                    "運行方式",
-                    options=list(_run_label_to_code.keys()),
-                    index=0,
-                    key="smart_run_mode",
-                    help="預設「全自動情景分流」：同一個檔案內按各 SKU 的 D001 淨庫存自動切換情景 1（有貨）與情景 2／3（無貨）；亦可鎖定單一情景作試算。",
-                )
-                _smart_run_mode = _run_label_to_code[_run_choice]
-            with _sc2:
-                _oos_label_to_code = {v: k for k, v in SMART_OOS_STRATEGY_LABELS.items()}
-                _oos_choice = st.selectbox(
-                    "D001 無貨時策略（自動分流適用）",
-                    options=list(_oos_label_to_code.keys()),
-                    index=0,
-                    key="smart_oos_strategy",
-                    disabled=(_smart_run_mode != "auto"),
-                    help="當 SKU 的 D001 淨庫存 ≤ 門檻時，選擇要「平均分配（情景 2）」還是「集中銷售（情景 3）」。",
-                )
-                _smart_oos_strategy = _oos_label_to_code[_oos_choice]
-            with _sc3:
-                _smart_d001_threshold = int(st.number_input(
-                    "D001 有貨門檻 (件)",
-                    min_value=0,
-                    max_value=500,
-                    value=0,
-                    step=1,
-                    key="smart_d001_threshold",
-                    help="預設 0：D001 Net Stock Qty (CM) > 0 視為有貨，= 0 視為無貨；可調高（例如 10 件）把低倉存 SKU 一併視為無貨。",
-                ))
 
-            st.caption(
-                f"📌 系統將**自動同步計算**「方案 A：純同 OM」與「方案 B：跨 OM（同 OM 優先）」作直接對比；"
-                f"澳門 `HD`／`Windy` 固定受限不跨往香港（`HA`／`HB`／`HC`）；情景 1 調後「淨庫存＋在途」嚴守不低於 Safety Stock。"
+            # ── 情境化一鍵預設（讓不懂技術參數的 Buyer 3 秒選好情景）──────────
+            _s3_rcv_opts = {
+                "按件數自動集中（推薦：transfer_rules 階梯）": "auto",
+                "固定集中 Top 3 高銷店": 3,
+                "固定集中 Top 5 高銷店": 5,
+                "不限店數（全數高銷 RF 按比例）": None,
+            }
+            _s3_rcv_val_to_label = {v: k for k, v in _s3_rcv_opts.items()}
+
+            _SMART_UI_PRESETS = {
+                "balanced_auto": {
+                    "title": "🔄 日常智能均衡",
+                    "sub": "有貨守 Safety · 無貨平均分",
+                    "desc": "最常用！D001 有貨時嚴守 Safety 絕不觸發自動返貨；D001 無貨時自動打破 Safety 並留 2 件保底，把緊張店舖水位拉平。",
+                    "plain_rule": "D001 有貨 → 守 Safety 均衡（14 日）｜D001 無貨 → 破 Safety 平均分配（低銷留 2 件保底）",
+                    "run_mode": "auto",
+                    "oos_strategy": "balance",
+                    "d001_threshold": 0,
+                    "target_days": 14,
+                    "balance_cap_days": 30,
+                    "s2_min_keep": 2,
+                    "s3_intensity": "standard",
+                    "s3_receiver_mode": "auto",
+                    "s3_nature_priority": False,
+                    "s3_cap_enabled": True,
+                },
+                "concentrate_oos": {
+                    "title": "🎯 斷貨集中衝銷",
+                    "sub": "無銷全出 · 集中高銷店",
+                    "desc": "D001 無貨時放棄零散陳列：無銷售店舖全數轉出、低銷店盡量抽調，集中火力補滿高銷主力店（有貨 SKU 仍自動守 Safety）。",
+                    "plain_rule": "D001 有貨 → 守 Safety 均衡｜D001 無貨 → 零銷全出、低銷標準集中，按件數階梯集中給高銷店",
+                    "run_mode": "auto",
+                    "oos_strategy": "concentrate",
+                    "d001_threshold": 0,
+                    "target_days": 14,
+                    "balance_cap_days": 30,
+                    "s2_min_keep": 2,
+                    "s3_intensity": "standard",
+                    "s3_receiver_mode": "auto",
+                    "s3_nature_priority": False,
+                    "s3_cap_enabled": True,
+                },
+                "tourist_priority": {
+                    "title": "🧳 遊客區重點搶貨",
+                    "sub": "低倉存即啟動 · 優先 Tourist",
+                    "desc": "旺季或貨源緊張時（D001 ≤ 10 件即視為低倉存），優先集中支援遊客區（Tourist）→ 混合區（Mix）高銷店，同時避免單店爆倉。",
+                    "plain_rule": "D001 ≤ 10 件即啟動集中支援｜優先 Tourist → Mix → Non Tourist 高銷店（帶單店上限保護）",
+                    "run_mode": "auto",
+                    "oos_strategy": "concentrate",
+                    "d001_threshold": 10,
+                    "target_days": 14,
+                    "balance_cap_days": 30,
+                    "s2_min_keep": 2,
+                    "s3_intensity": "standard",
+                    "s3_receiver_mode": "auto",
+                    "s3_nature_priority": True,
+                    "s3_cap_enabled": True,
+                },
+                "strict_safety": {
+                    "title": "🛡️ 保守防返貨",
+                    "sub": "全場絕不跌破 Safety",
+                    "desc": "倉庫即將大規模到貨或不想任何店舖觸發補貨時使用：全部 SKU 一律嚴守「調後淨庫存＋在途 ≥ Safety」才調出。",
+                    "plain_rule": "全部 SKU 強制守住 Safety 底線（在途計入底線），絕不跌破、0 觸發自動返貨",
+                    "run_mode": "s1",
+                    "oos_strategy": "balance",
+                    "d001_threshold": 0,
+                    "target_days": 14,
+                    "balance_cap_days": 30,
+                    "s2_min_keep": 2,
+                    "s3_intensity": "standard",
+                    "s3_receiver_mode": "auto",
+                    "s3_nature_priority": False,
+                    "s3_cap_enabled": True,
+                },
+                "aggressive_clear": {
+                    "title": "🔥 尾貨極致集中",
+                    "sub": "鎖定 Top 5 店 · 其餘全清",
+                    "desc": "針對停產／斷貨尾貨想大幅收窄陳列店數：只集中保留銷量最高的 5 間主力店（不設單店封頂），其餘非新品店舖盡量清出。",
+                    "plain_rule": "全部 SKU 鎖定 Top 5 高銷店極致集中（不封頂），無銷與非核心店舖盡量清空",
+                    "run_mode": "s3",
+                    "oos_strategy": "concentrate",
+                    "d001_threshold": 0,
+                    "target_days": 14,
+                    "balance_cap_days": 30,
+                    "s2_min_keep": 2,
+                    "s3_intensity": "aggressive",
+                    "s3_receiver_mode": 5,
+                    "s3_nature_priority": False,
+                    "s3_cap_enabled": False,
+                },
+            }
+
+            def _apply_smart_preset(preset_k: str) -> None:
+                _p = _SMART_UI_PRESETS[preset_k]
+                st.session_state["smart_preset_key"] = preset_k
+                st.session_state["smart_run_mode"] = SMART_RUN_MODE_LABELS[_p["run_mode"]]
+                st.session_state["smart_oos_strategy"] = SMART_OOS_STRATEGY_LABELS[_p["oos_strategy"]]
+                st.session_state["smart_d001_threshold"] = int(_p["d001_threshold"])
+                st.session_state["smart_target_days"] = int(_p["target_days"])
+                st.session_state["smart_balance_cap_days"] = int(_p["balance_cap_days"])
+                st.session_state["smart_s2_min_keep"] = int(_p["s2_min_keep"])
+                st.session_state["smart_s3_intensity"] = SMART_S3_INTENSITY_LABELS[_p["s3_intensity"]]
+                st.session_state["smart_s3_receiver_mode"] = _s3_rcv_val_to_label[_p["s3_receiver_mode"]]
+                st.session_state["smart_s3_nature_priority"] = bool(_p["s3_nature_priority"])
+                st.session_state["smart_s3_cap_enabled"] = bool(_p["s3_cap_enabled"])
+
+            _smart_required_widget_keys = (
+                "smart_run_mode", "smart_oos_strategy", "smart_d001_threshold",
+                "smart_target_days", "smart_balance_cap_days", "smart_s2_min_keep",
+                "smart_s3_intensity", "smart_s3_receiver_mode",
+                "smart_s3_nature_priority", "smart_s3_cap_enabled",
             )
+            if (
+                st.session_state.get("smart_preset_key") not in _SMART_UI_PRESETS
+                or any(k not in st.session_state for k in _smart_required_widget_keys)
+            ):
+                _init_pk = st.session_state.get("smart_preset_key")
+                _apply_smart_preset(_init_pk if _init_pk in _SMART_UI_PRESETS else "balanced_auto")
 
-            st.markdown("#### ⚙️ 步驟二：三大情景細項參數")
-            _p1, _p2, _p3 = st.columns(3)
-            with _p1:
-                st.markdown("**情景 1：D001 有貨（守 Safety 均衡）**")
-                _smart_target_days = int(st.slider(
-                    "目標均衡周轉天數 (日)",
-                    min_value=7,
-                    max_value=30,
-                    value=14,
-                    step=1,
-                    key="smart_target_days",
-                    help="接收店按此天數上限與 Safety Stock 取大值作均衡目標；來源店調後總可用庫存（淨＋在途）絕不低於 Safety。",
-                ))
-            with _p2:
-                st.markdown("**情景 2：D001 無貨（破 Safety 均衡）**")
-                _smart_s2_min_keep = int(st.number_input(
-                    "有銷量低銷店最低保底 (件)",
-                    min_value=0,
-                    max_value=5,
-                    value=2,
-                    step=1,
-                    key="smart_s2_min_keep",
-                    help="倉庫無貨打破 Safety 調出時，有銷量低銷店最少保留此陳列件數（預設 2 件）。",
-                ))
-                _smart_balance_cap_days = int(st.slider(
-                    "池內均衡水位上限 (日)",
-                    min_value=14,
-                    max_value=60,
-                    value=30,
-                    step=1,
-                    key="smart_balance_cap_days",
-                    help="避免滯銷 SKU 過度移動的周轉水位封頂。",
-                ))
-            with _p3:
-                st.markdown("**情景 3：D001 無貨（集中銷售）**")
-                _s3_int_map = {v: k for k, v in SMART_S3_INTENSITY_LABELS.items()}
-                _s3_int_choice = st.selectbox(
-                    "集中強度",
-                    options=list(_s3_int_map.keys()),
-                    index=0,
-                    key="smart_s3_intensity",
-                    help="預設「標準集中」：無銷全出，低銷按 Safety×50% 與 7 日銷量較小值保留；「極致集中」則除 Top 高銷店外一律盡量清出。",
+            _cur_smart_preset = st.session_state["smart_preset_key"]
+            with st.container(border=True):
+                st.markdown(
+                    """
+                    <div style="border-left: 4px solid #0284c7; background: #f0f9ff; padding: 10px 14px; border-radius: 8px; margin-bottom: 10px;">
+                        <div style="font-size: 16px; font-weight: 700; color: #075985;">⚡ 步驟一：選擇你的營運情景（一鍵套用，毋須懂技術參數）</div>
+                        <div style="font-size: 13px; color: #0369a1; margin-top: 2px;">
+                            點選最符合目前需要的按鈕，系統即自動填好所有規則；每次執行都會<b>同時計算「純同 OM」與「跨 OM（同 OM 優先）」</b>供直接對比，且澳門 HD 固定不去香港。
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
                 )
-                _smart_s3_intensity = _s3_int_map[_s3_int_choice]
-                _s3_rcv_opts = {
-                    "按件數自動集中（推薦：transfer_rules 階梯）": "auto",
-                    "固定集中 Top 3 高銷店": 3,
-                    "固定集中 Top 5 高銷店": 5,
-                    "不限店數（全數高銷 RF 按比例）": None,
-                }
-                _s3_rcv_choice = st.selectbox(
-                    "接收店集中方式",
-                    options=list(_s3_rcv_opts.keys()),
-                    index=0,
-                    key="smart_s3_receiver_mode",
-                )
-                _smart_s3_receiver_mode = _s3_rcv_opts[_s3_rcv_choice]
-                _smart_s3_nature_priority = st.checkbox(
-                    "優先 Tourist → Mix → Non Tourist",
-                    value=False,
-                    key="smart_s3_nature_priority",
-                )
-                _smart_s3_cap_enabled = st.checkbox(
-                    "啟用單店接收上限（max(Safety×2, 30日銷量, 3)）",
-                    value=True,
-                    key="smart_s3_cap_enabled",
-                )
+                _sp_cols = st.columns(len(_SMART_UI_PRESETS))
+                for _sp_idx, (_sp_k, _sp_cfg) in enumerate(_SMART_UI_PRESETS.items()):
+                    _is_act = (_cur_smart_preset == _sp_k)
+                    _lbl = f"{_sp_cfg['title']}（已選）\n{_sp_cfg['sub']}" if _is_act else f"{_sp_cfg['title']}\n{_sp_cfg['sub']}"
+                    with _sp_cols[_sp_idx]:
+                        st.button(
+                            _lbl,
+                            key=f"smart_preset_btn_{_sp_k}",
+                            type="primary" if _is_act else "secondary",
+                            width="stretch",
+                            on_click=_apply_smart_preset,
+                            args=(_sp_k,),
+                            help=_sp_cfg["desc"],
+                        )
+
+                _act_cfg = _SMART_UI_PRESETS[_cur_smart_preset]
+                _sum_col1, _sum_col2 = st.columns([3, 1.2])
+                with _sum_col1:
+                    st.markdown(
+                        f'<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:9px 12px;margin-top:6px;font-size:0.86rem;line-height:1.55;">'
+                        f'<b>目前情景：</b>{_act_cfg["title"]} — {_act_cfg["plain_rule"]}<br>'
+                        f'<span style="color:#475569;">{_act_cfg["desc"]}</span></div>',
+                        unsafe_allow_html=True,
+                    )
+                with _sum_col2:
+                    _smart_d001_threshold = int(st.number_input(
+                        "D001 剩幾件以下當「無貨」？",
+                        min_value=0,
+                        max_value=500,
+                        step=1,
+                        key="smart_d001_threshold",
+                        help="預設 0（只有 D001 = 0 件才當無貨）；如想把倉存很低的貨（例如 ≤ 10 件）提早視作無貨來破 Safety 或集中銷售，可直接調高此數。",
+                    ))
+
+            with st.expander("⚙️ 步驟二：進階情景微調（已按所選情景自動填好，一般用家無須展開）", expanded=False):
+                st.caption("如需手動覆寫上述情景的個別細節（例如調整均衡天數、低銷最低保底件數或集中上限），可在此微調。")
+                _sc1, _sc2 = st.columns(2)
+                with _sc1:
+                    _run_label_to_code = {v: k for k, v in SMART_RUN_MODE_LABELS.items()}
+                    _run_choice = st.selectbox(
+                        "運行方式",
+                        options=list(_run_label_to_code.keys()),
+                        key="smart_run_mode",
+                        help="預設「全自動情景分流」：按各 SKU 的 D001 淨庫存自動切換情景 1 與無貨情景；亦可鎖定單一情景試算。",
+                    )
+                    _smart_run_mode = _run_label_to_code[_run_choice]
+                with _sc2:
+                    _oos_label_to_code = {v: k for k, v in SMART_OOS_STRATEGY_LABELS.items()}
+                    _oos_choice = st.selectbox(
+                        "D001 無貨時策略（自動分流適用）",
+                        options=list(_oos_label_to_code.keys()),
+                        key="smart_oos_strategy",
+                        disabled=(_smart_run_mode != "auto"),
+                    )
+                    _smart_oos_strategy = _oos_label_to_code[_oos_choice]
+
+                _p1, _p2, _p3 = st.columns(3)
+                with _p1:
+                    st.markdown("**情景 1：D001 有貨（守 Safety）**")
+                    _smart_target_days = int(st.slider(
+                        "目標均衡周轉天數 (日)",
+                        min_value=7,
+                        max_value=30,
+                        step=1,
+                        key="smart_target_days",
+                    ))
+                with _p2:
+                    st.markdown("**情景 2：D001 無貨（平均分配）**")
+                    _smart_s2_min_keep = int(st.number_input(
+                        "有銷量低銷店最低保底 (件)",
+                        min_value=0,
+                        max_value=5,
+                        step=1,
+                        key="smart_s2_min_keep",
+                    ))
+                    _smart_balance_cap_days = int(st.slider(
+                        "池內均衡水位上限 (日)",
+                        min_value=14,
+                        max_value=60,
+                        step=1,
+                        key="smart_balance_cap_days",
+                    ))
+                with _p3:
+                    st.markdown("**情景 3：D001 無貨（集中銷售）**")
+                    _s3_int_map = {v: k for k, v in SMART_S3_INTENSITY_LABELS.items()}
+                    _s3_int_choice = st.selectbox(
+                        "集中強度",
+                        options=list(_s3_int_map.keys()),
+                        key="smart_s3_intensity",
+                    )
+                    _smart_s3_intensity = _s3_int_map[_s3_int_choice]
+                    _s3_rcv_choice = st.selectbox(
+                        "接收店集中方式",
+                        options=list(_s3_rcv_opts.keys()),
+                        key="smart_s3_receiver_mode",
+                    )
+                    _smart_s3_receiver_mode = _s3_rcv_opts[_s3_rcv_choice]
+                    _smart_s3_nature_priority = st.checkbox(
+                        "優先 Tourist → Mix → Non Tourist",
+                        key="smart_s3_nature_priority",
+                    )
+                    _smart_s3_cap_enabled = st.checkbox(
+                        "啟用單店接收上限（max(Safety×2, 30日銷量, 3)）",
+                        key="smart_s3_cap_enabled",
+                    )
 
             _smart_mch1_filter = _transfer_mch_filter(
                 df_input,
@@ -7332,11 +7464,24 @@ if uploaded_file is not None:
             if _ai_st.get("enabled"):
                 _ai_usd = float(_ai_st.get("estimated_cost_usd", 0.0))
                 _ai_hkd = _ai_usd * 7.8
+                _ai_eval_n = int(_ai_st.get("evaluated_skus", 0))
+                _ai_zero_reason = ""
+                if _ai_eval_n == 0:
+                    if int(_sst.get("s2_skus", 0)) == 0 and int(_sst.get("s3_skus", 0)) == 0:
+                        _ai_zero_reason = (
+                            f"\n\nℹ️ **為何評分 0 個 SKU？** 本次檔案全部 {int(_sst.get('total_skus', 0)):,} 個 SKU 的 "
+                            f"`D001 Net Stock` 均高於門檻（{int(_sst.get('d001_threshold', 0)):,} 件），全數進入「情景 1（D001 有貨）」；"
+                            "AI 僅針對 D001 無貨 SKU 判定平均或集中策略，故本次自動略過以節省額度。"
+                            "（如需對低倉存 SKU 啟用 AI，可於上方調高「D001 剩幾件以下當無貨」。）"
+                        )
+                    elif int(_ai_st.get("failed_skus", 0)) > 0:
+                        _ai_zero_reason = "\n\n⚠️ 本次 AI 呼叫失敗（詳見上方警告），已自動降級沿用本機規則。"
                 st.info(
                     f"🤖 **OpenRouter AI Decision Model 已啟用**｜首選：`{_ai_st.get('requested_model', '')}`"
                     + (f"（⚠️ 已觸發自動備援：`{_ai_st.get('fallback_model', '')}`）" if _ai_st.get("fallback_triggered") else "")
-                    + f"｜已評分 **{int(_ai_st.get('evaluated_skus', 0)):,}** SKU（高信心採納 **{int(_ai_st.get('applied_skus', 0)):,}**・低信心待覆核 **{int(_ai_st.get('low_confidence_skus', 0)):,}**）"
-                    + f"｜Input Tokens：`{int(_ai_st.get('total_prompt_tokens', 0)):,}`（估算 **US${_ai_usd:.4f} / HK${_ai_hkd:.2f}**）"
+                    + f"｜已評分 **{_ai_eval_n:,}** SKU（高信心採納 **{int(_ai_st.get('applied_skus', 0)):,}**・低信心待覆核 **{int(_ai_st.get('low_confidence_skus', 0)):,}**）"
+                    + f"｜Input Tokens：`{int(_ai_st.get('total_prompt_tokens', 0)):,}`（估算 **USD {_ai_usd:.4f} / HKD {_ai_hkd:.2f}**）"
+                    + _ai_zero_reason
                 )
 
             def _scard(title, val, desc, color):
