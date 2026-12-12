@@ -407,13 +407,13 @@ _TRANSFER_MODE_THEME = {
         "how": "選出要清貨的店舖後，系統會盡量把貨清出至其他有容量的常規店舖（預設同 OM，可改跨 OM）。",
     },
     SMART_TRANSFER_MODE_NAME: {
-        "short": "🔵 智能情景調撥（D001 自動分流）",
-        "accent": "#0284c7",
-        "border": "#0ea5e9",
-        "bg_light": "linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%)",
-        "bg_active": "linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%)",
-        "text_dark": "#075985",
-        "shadow": "rgba(14, 165, 233, 0.34)",
+        "short": "✨ 智能情景調撥（D001 自動分流）",
+        "accent": "#c026d3",
+        "border": "#d946ef",
+        "bg_light": "linear-gradient(135deg, #fae8ff 0%, #f5d0fe 55%, #fbcfe8 100%)",
+        "bg_active": "linear-gradient(135deg, #e879f9 0%, #c026d3 55%, #db2777 100%)",
+        "text_dark": "#86198f",
+        "shadow": "rgba(217, 70, 239, 0.36)",
         "purpose": "按 D001 有無貨自動分流三大情景，同步對比「同 OM」與「跨 OM（同 OM 優先）」",
         "when": "想按倉庫 D001 有貨／無貨自動做平均分配或集中銷售，並一次比較不跨 OM 與跨 OM（同 OM 優先）的調撥成效",
         "how": "無須手動勾選轉出店，系統按 D001 存量自動切分情景 1（守 Safety 均衡）、情景 2（破 Safety 均衡）及情景 3（集中銷售），同步產出兩套方案對照（澳門 HD 限制不跨往香港）。",
@@ -515,7 +515,7 @@ st.markdown(f"""
 
 st.markdown("""
 <div class="mode-category-grid">
-    <div class="mode-cat-chip"><b>🔄 調貨與補貨（5 款轉貨模式已用亮色標註）</b>Stock Checking · Safety Stock x NetStock Review · <span class="transfer-pill-badge" style="background:#fef3c7;color:#9a3412;border:1px solid #f59e0b;">🟠 P90D 0 Sales(轉貨)</span><span class="transfer-pill-badge" style="background:#d1fae5;color:#065f46;border:1px solid #10b981;">🟢 ND SKU(轉貨)</span><span class="transfer-pill-badge" style="background:#ede9fe;color:#5b21b6;border:1px solid #8b5cf6;">🟣 ND 清貨(同 OM)</span><span class="transfer-pill-badge" style="background:#ffe4e6;color:#9f1239;border:1px solid #f43f5e;">🔴 強制清貨(全 SKU)</span><span class="transfer-pill-badge" style="background:#e0f2fe;color:#075985;border:1px solid #0ea5e9;">🔵 智能情景調撥</span></div>
+    <div class="mode-cat-chip"><b>🔄 調貨與補貨（5 款轉貨模式已用亮色標註）</b>Stock Checking · Safety Stock x NetStock Review · <span class="transfer-pill-badge" style="background:#fef3c7;color:#9a3412;border:1px solid #f59e0b;">🟠 P90D 0 Sales(轉貨)</span><span class="transfer-pill-badge" style="background:#d1fae5;color:#065f46;border:1px solid #10b981;">🟢 ND SKU(轉貨)</span><span class="transfer-pill-badge" style="background:#ede9fe;color:#5b21b6;border:1px solid #8b5cf6;">🟣 ND 清貨(同 OM)</span><span class="transfer-pill-badge" style="background:#ffe4e6;color:#9f1239;border:1px solid #f43f5e;">🔴 強制清貨(全 SKU)</span><span class="transfer-pill-badge" style="background:linear-gradient(135deg,#fae8ff 0%,#fbcfe8 100%);color:#86198f;border:1px solid #d946ef;">✨ 智能情景調撥</span></div>
     <div class="mode-cat-chip"><b>🔒 安全庫存</b>Safety Stock Review · Safety Stock 月度變化分析</div>
     <div class="mode-cat-chip"><b>📦 庫存健康</b>Overstock · OOS · Stock Impact · 90 日零銷售 · P90D 0 Sales</div>
     <div class="mode-cat-chip"><b>✂️ 商品與對比</b>Carry SKU · SKU 精簡 · 店舖精簡 · Shop Nature SKU結構 · NDRF 月份對比 · RAW 明細轉化（含／不含 Value）</div>
@@ -5501,9 +5501,9 @@ if uploaded_file is not None:
             with st.container(border=True):
                 st.markdown(
                     """
-                    <div style="border-left: 4px solid #0284c7; background: #f0f9ff; padding: 10px 14px; border-radius: 8px; margin-bottom: 10px;">
-                        <div style="font-size: 16px; font-weight: 700; color: #075985;">⚡ 步驟一：選擇你的營運情景（一鍵套用，毋須懂技術參數）</div>
-                        <div style="font-size: 13px; color: #0369a1; margin-top: 2px;">
+                    <div style="border-left: 4px solid #c026d3; background: linear-gradient(135deg, #fdf4ff 0%, #fae8ff 100%); padding: 10px 14px; border-radius: 8px; margin-bottom: 10px;">
+                        <div style="font-size: 16px; font-weight: 700; color: #86198f;">⚡ 步驟一：選擇你的營運情景（一鍵套用，毋須懂技術參數）</div>
+                        <div style="font-size: 13px; color: #a21caf; margin-top: 2px;">
                             點選最符合目前需要的按鈕，系統即自動填好所有規則；每次執行都會<b>同時計算「純同 OM」與「跨 OM（同 OM 優先）」</b>供直接對比，且澳門 HD 固定不去香港。
                         </div>
                     </div>
@@ -7445,7 +7445,7 @@ if uploaded_file is not None:
             _sexcel = st.session_state.smarttr_excel_data
             _swarns = st.session_state.smarttr_warnings or []
 
-            st.markdown('<div class="section-banner"><h3>🔵 智能情景調撥分析摘要（同 OM vs 跨 OM 同 OM 優先對比）</h3></div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-banner"><h3>✨ 智能情景調撥分析摘要（同 OM vs 跨 OM 同 OM 優先對比）</h3></div>', unsafe_allow_html=True)
             _top_download_button(_sexcel, "I14 智能情景調撥", "dl_top_smarttr")
             if _swarns:
                 with st.expander(f"⚠️ 執行提示與警告（{len(_swarns)} 項）", expanded=False):

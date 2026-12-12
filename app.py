@@ -568,6 +568,7 @@ div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
 .guide-mode-card.accent-emerald { border-top-color: #059669; }
 .guide-mode-card.accent-violet { border-top-color: #7c3aed; }
 .guide-mode-card.accent-slate { border-top-color: #475569; }
+.guide-mode-card.accent-fuchsia { border-top-color: #c026d3; }
 .guide-card-head {
     display: flex;
     align-items: center;
@@ -593,6 +594,7 @@ div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
 .guide-card-pill.pill-emerald { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
 .guide-card-pill.pill-violet { background: #f5f3ff; color: #5b21b6; border-color: #ddd6fe; }
 .guide-card-pill.pill-slate { background: #f1f5f9; color: #334155; border-color: #cbd5e1; }
+.guide-card-pill.pill-fuchsia { background: #fae8ff; color: #86198f; border-color: #f0abfc; }
 .guide-card-when {
     font-size: 0.84rem;
     color: #1e293b;

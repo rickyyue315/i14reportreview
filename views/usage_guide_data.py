@@ -237,11 +237,11 @@ MODE_QUICK_INFO = {
         "first_sheet": "說明 → 轉貨單 → 轉出店舖彙總",
         "required_cols": "共用必要欄位 + `Site Code`、`SKU`、`Sold Qty (P90D)`、`Shop Stock Qty (CM)`、`RP Type`、`Adj. Safety Stock`（`OM` 選填）。",
     },
-    "🔵 智能情景調撥 (轉貨模式)": {
+    "✨ 智能情景調撥 (轉貨模式)": {
         "mode_name": "智能情景調撥 (轉貨模式)",
         "category": CATEGORY_TRANSFER,
-        "accent": "accent-sky",
-        "pill_class": "pill-sky",
+        "accent": "accent-fuchsia",
+        "pill_class": "pill-fuchsia",
         "tag": "智能分流 · 同步對比同／跨 OM",
         "when": "無須手動挑轉出店，由系統按每個 SKU 的 D001 有貨／無貨自動分流三大情景（守 Safety 均衡、破 Safety 均衡、集中銷售），並一次比較「純同 OM」與「跨 OM（同 OM 優先）」。",
         "diff": "結合 KiLo Reallocation 規則與 I14 倉庫／在途欄位：情景 1 嚴守調後（淨＋在途）≥ Safety 防返貨；情景 2 破 Safety 均衡留 2 件保底；情景 3 零銷全出、低銷標準集中予高銷店；全程限制澳門 HD／Windy 不去香港。",
@@ -525,7 +525,7 @@ TASK_GROUPS = [
         "heading": "🚚 我要做調貨／清貨轉貨（7 個模式）",
         "subtitle": "可選「按 D001 自動分流三大情景並同步對比同／跨 OM」（智能情景調撥）、「手動指定轉出店清貨」（4 個轉貨模式），或「遊客區缺貨自動調撥」（後 2 個）。",
         "mode_labels": [
-            "🔵 智能情景調撥 (轉貨模式)",
+            "✨ 智能情景調撥 (轉貨模式)",
             "🚚 P90D 0 Sales Review(轉貨模式)",
             "🚚 ND SKU with Stock Review(轉貨模式)",
             "🚚 ND 清貨轉貨(同 OM) (轉貨模式)",

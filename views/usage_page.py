@@ -459,7 +459,7 @@ MODES = [
 6. 轉出與接收均套用側邊欄的 Shop Nature 篩選；MCH 篩選於執行前設定，被排除分類的列既不轉出也不接收
 7. 「Site Code × SKU」重複列一律停止計算，請先修正來源資料
      """),
-    ("🔵 智能情景調撥 (轉貨模式)",
+    ("✨ 智能情景調撥 (轉貨模式)",
      """
 - 參考 KiLo Reallocation 並善用 I14 倉庫／在途欄位：**無須手動勾選轉出店**，系統按每個 SKU 的 `D001 Net Stock Qty (CM)`（與自訂門檻比較，預設 0 件）自動分流三大情景，並一次同步計算「純同 OM」與「跨 OM（同 OM 優先）」對照方案
 - **共用基礎量（每列 `Site Code × SKU`，已自動扣減 `Shop Blocked Qty (CM)`）**：
@@ -738,7 +738,7 @@ else:
                     st.markdown("#### ⚙️ 核心計算規則")
                     st.markdown(_rules)
                 _render_figures(_figures_of(_extra, first=False))
-                if _label == "🔵 智能情景調撥 (轉貨模式)":
+                if _label == "✨ 智能情景調撥 (轉貨模式)":
                     st.markdown("#### 📐 核心公式速查表")
                     st.dataframe(get_smart_formula_df(), width="stretch", hide_index=True)
                     st.markdown("#### 💡 五大實戰虛擬範例對照表（100% 虛擬示範數據）")
