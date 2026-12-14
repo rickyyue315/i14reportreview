@@ -121,6 +121,12 @@ def test_analyzer_page_boots_cleanly_with_apptest():
     at.run()
     assert not at.exception, f"啟動異常：{at.exception}"
 
+    # 預設即進入「智能情景調撥 (轉貨模式)」與「調貨與轉貨」分類，並顯示已引入 AI 協助提示
+    assert at.session_state["mode"] == "智能情景調撥 (轉貨模式)"
+    assert at.session_state["ui_mode_category"] == CAT_TRANSFER
+    init_mode_radio = at.radio(key="mode_selector")
+    assert "已引入 AI 協助" in init_mode_radio.options[0]
+
     # 切換分類為「🔒 安全庫存 (2)」並確認模式清單只剩 2 個安全庫存模式
     cat_radio = at.radio(key="ui_mode_cat_radio")
     safety_opt = next(opt for opt in cat_radio.options if "安全庫存" in opt)

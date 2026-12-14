@@ -214,12 +214,12 @@ MODE_CATALOG: dict[str, dict[str, str]] = {
     },
     "智能情景調撥 (轉貨模式)": {
         "category": CAT_TRANSFER,
-        "tag": "✨ 智能分流 · 同步對比同／跨 OM",
-        "desc": "無須手動挑轉出店，按 D001 有貨／無貨自動分流三大情景（守 Safety 均衡、破 Safety 均衡、集中銷售），同步輸出「純同 OM」與「跨 OM（同 OM 優先）」對比。",
-        "diff": "全程限制澳門 HD／Windy 不跨往香港；情景 1 嚴守調後（淨＋在途）≥ Safety 防返貨。",
+        "tag": "✨ 智能分流 · 已引入 AI 協助",
+        "desc": "無須手動挑轉出店，按 D001 有貨／無貨自動分流三大情景（守 Safety 均衡、破 Safety 均衡、集中銷售），已引入 AI 協助情景判斷（選用，全脫敏），同步輸出「純同 OM」與「跨 OM（同 OM 優先）」對比。",
+        "diff": "全程限制澳門 HD／Windy 不跨往香港；情景 1 嚴守調後（淨＋在途）≥ Safety 防返貨；步驟三 B 可開啟 AI 協助判斷 D001 無貨情景。",
         "first_sheet": "方案對比摘要 → SKU 情景與對比總表 → 轉貨單",
         "req_cols": "共用必要欄位 ＋ Site Code、Sold Qty (P90D)、Shop Stock Qty (CM)、RP Type、Adj. Safety Stock（建議含 D001 Net Stock、OM、在途欄）。",
-        "keywords": "智能 情景 調撥 轉貨 d001 om 澳門 ai",
+        "keywords": "智能 情景 調撥 轉貨 d001 om 澳門 ai 預設",
         "accent": "#c026d3",
     },
     "Stock Checking": {
@@ -454,6 +454,7 @@ def render_dynamic_stepper(
 def render_mode_picker(
     mode_options: list[str],
     transfer_theme: dict[str, dict],
+    default_mode: str | None = None,
 ) -> str:
     """兩段式模式選擇器：5 大任務分類＋關鍵字快搜＋單一聚焦摘要卡。
 
@@ -461,10 +462,11 @@ def render_mode_picker(
     """
     counts = count_modes_by_category(mode_options)
 
-    # 確保 active_mode 有效
+    # 確保 active_mode 有效（未設定時優先套用 default_mode）
+    fallback_mode = default_mode if default_mode in mode_options else mode_options[0]
     cur_saved = st.session_state.get("ui_active_mode")
     if cur_saved not in mode_options:
-        cur_saved = st.session_state.get("mode") if st.session_state.get("mode") in mode_options else mode_options[0]
+        cur_saved = st.session_state.get("mode") if st.session_state.get("mode") in mode_options else fallback_mode
         st.session_state["ui_active_mode"] = cur_saved
 
     # 初始化分類選擇（預設為當前模式所屬分類，讓畫面一開始只看 2–8 個模式）
@@ -478,7 +480,7 @@ def render_mode_picker(
     # 頂部橫列：分類膠囊 + 關鍵字搜尋框
     c_left, c_right = st.columns([3.2, 1.3], vertical_alignment="bottom")
     with c_left:
-        saved_cat_id = st.session_state.get("ui_mode_category", CAT_HEALTH)
+        saved_cat_id = st.session_state.get("ui_mode_category", get_category_for_mode(fallback_mode))
         default_cat_idx = next(
             (i for i, c in enumerate(MODE_CATEGORIES) if c["id"] == saved_cat_id),
             0,

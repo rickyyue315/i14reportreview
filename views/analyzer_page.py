@@ -347,7 +347,7 @@ st.markdown(f"""
 _stepper_ph = st.empty()
 
 # 3. 模式清單與 5 款轉貨模式視覺主題
-mode_options = ["Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "Shop Nature SKU結構分析", "NDRF 月份對比", "Safety Stock Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM) (轉貨模式)", "強制清貨（全 SKU） (轉貨模式)", SMART_TRANSFER_MODE_NAME, "Stock Checking", "Safety Stock x NetStock Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
+mode_options = [SMART_TRANSFER_MODE_NAME, "Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "Shop Nature SKU結構分析", "NDRF 月份對比", "Safety Stock Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM) (轉貨模式)", "強制清貨（全 SKU） (轉貨模式)", "Stock Checking", "Safety Stock x NetStock Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
 
 _TRANSFER_MODE_THEME = {
     "P90D 0 Sales Review(轉貨模式)": {
@@ -399,16 +399,16 @@ _TRANSFER_MODE_THEME = {
         "how": "選出要清貨的店舖後，系統會盡量把貨清出至其他有容量的常規店舖（預設同 OM，可改跨 OM）。",
     },
     SMART_TRANSFER_MODE_NAME: {
-        "short": "✨ 智能情景調撥（D001 自動分流）",
+        "short": "✨ 智能情景調撥（D001 自動分流 · 已引入 AI 協助）",
         "accent": "#c026d3",
         "border": "#d946ef",
         "bg_light": "linear-gradient(135deg, #fae8ff 0%, #f5d0fe 55%, #fbcfe8 100%)",
         "bg_active": "linear-gradient(135deg, #e879f9 0%, #c026d3 55%, #db2777 100%)",
         "text_dark": "#86198f",
         "shadow": "rgba(217, 70, 239, 0.36)",
-        "purpose": "按 D001 有無貨自動分流三大情景，同步對比「同 OM」與「跨 OM（同 OM 優先）」",
-        "when": "想按倉庫 D001 有貨／無貨自動做平均分配或集中銷售，並一次比較不跨 OM 與跨 OM（同 OM 優先）的調撥成效",
-        "how": "無須手動勾選轉出店，系統按 D001 存量自動切分情景 1（守 Safety 均衡）、情景 2（破 Safety 均衡）及情景 3（集中銷售），同步產出兩套方案對照（澳門 HD 限制不跨往香港）。",
+        "purpose": "按 D001 有無貨自動分流三大情景（已引入 AI 協助），同步對比「同 OM」與「跨 OM（同 OM 優先）」",
+        "when": "想按倉庫 D001 有貨／無貨自動做平均分配或集中銷售（已引入 AI 協助為 D001 無貨 SKU 建議合適情景），並一次比較不跨 OM 與跨 OM（同 OM 優先）的調撥成效",
+        "how": "無須手動勾選轉出店，系統按 D001 存量自動切分情景 1（守 Safety 均衡）、情景 2（破 Safety 均衡）及情景 3（集中銷售），並可於步驟三 B 啟用 AI Decision Model 協助判斷 D001 無貨情景（全脫敏，算數與守衛 100% 由本機執行），同步產出兩套方案對照（澳門 HD 限制不跨往香港）。",
     },
 }
 
@@ -470,7 +470,11 @@ _has_any_prev_result = any(
 )
 
 with st.expander("🎯 步驟 1：選擇分析模式（點此展開切換）", expanded=not _has_any_prev_result):
-    current_mode = render_mode_picker(mode_options, _TRANSFER_MODE_THEME)
+    current_mode = render_mode_picker(
+        mode_options,
+        _TRANSFER_MODE_THEME,
+        default_mode=SMART_TRANSFER_MODE_NAME,
+    )
 
 # 3a. 分類維度選項（Safety Stock x NetStock Review／Stock Checking／Safety Stock Review 共用）
 _DIMENSION_OPTIONS = {
