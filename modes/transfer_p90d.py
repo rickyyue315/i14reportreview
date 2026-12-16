@@ -26,6 +26,10 @@
   對轉出與接收兩側同時生效；報表另附 MCH1 分類彙總（按 Adj. MCH1）。
 - 資料粒度：「Site Code × SKU」重複列一律停止計算（重複列會重複計算庫存與銷售），
   與調貨段（Safety Stock x NetStock Review）同一準則。
+- 目標轉走件數（可選，``target_out_qty``）：可按「Site Code × SKU」或只按 SKU（已選轉出店舖合計）
+  指定轉走件數（例如現有 10 件、只轉走 4 件）；未指定者維持全數轉出，目標高於可轉出庫存時
+  以庫存為上限，目標 0 即不轉出。SKU 合計目標按各店可轉出庫存比例分配（最大餘數法）；
+  同一 SKU 同時有店舖層與 SKU 合計目標時，先套用店舖層目標，再以 SKU 合計封頂。
 
 ``nd_mode=True`` 時改為 ND SKU with Stock Review(轉貨模式) 的判定（轉出＝RP Type＝ND 且有庫存、
 接收＝RP Type＝RF 且 Sold Qty (P90D) > 0），分配、配對與彙總沿用同一引擎；
@@ -35,6 +39,7 @@ ND 模式不看銷售記錄，不受此準則約束）。
 只引用 modes.common，不引用其他模式模組，避免循環引用。
 """
 import math
+import unicodedata
 from io import BytesIO
 
 import numpy as np
@@ -64,6 +69,7 @@ __all__ = [
     "build_transfer_candidates",
     "build_mch_options",
     "build_mch_breakdown",
+    "parse_target_out_file",
     "receiver_limit_label",
     "transform_p90d_transfer",
     "generate_excel_p90d_transfer",
@@ -112,6 +118,19 @@ _TRANSFER_PLAN_COLUMNS = [
     "接收店 Shop Nature", "接收店 OM", "接收店 Sold Qty (P90D)", "接收店銷售佔比 (同 SKU)",
     "接收店同 SKU 分配總量 (件)", "接收店 Shop Stock Qty (CM) 調前", "接收店 14 日需求 (件)",
 ]
+
+# ND 模式轉貨單另附轉出店調前庫存與目標轉走件數（供核對「現有 10 件、只轉 4 件」）
+_TRANSFER_ND_PLAN_COLUMNS = _TRANSFER_PLAN_COLUMNS[:3] + [
+    "轉出店 Shop Stock Qty (CM) 調前", "轉出店目標轉走件數 (件)",
+] + _TRANSFER_PLAN_COLUMNS[3:]
+
+# 目標轉走件數（可選）：
+#   引擎／介面共用介面欄名：Site Code（選填；留空＝已選轉出店舖合計）、SKU、目標轉走件數
+_TRANSFER_TARGET_COLUMN = "目標轉走件數"
+_TRANSFER_TARGET_OUT_COLUMNS = ["Site Code", "SKU", _TRANSFER_TARGET_COLUMN]
+_TRANSFER_TARGET_SKIP_TOKENS = (
+    "total", "grand total", "sum", "subtotal", "總計", "合計", "小計", "applied filters",
+)
 
 _TRANSFER_OUT_COLUMNS = [
     "Site Code", "Shop Name", "Shop Nature", "OM",
@@ -239,6 +258,8 @@ _TRANSFER_PLAN_STYLES = {
     "轉出 Site Code": (_TRANSFER_PLAN_HEAD_OUT, _TRANSFER_PLAN_TINT_OUT),
     "轉出 Shop Name": (_TRANSFER_PLAN_HEAD_OUT, _TRANSFER_PLAN_TINT_OUT),
     "轉出店 Sold Qty (P90D)": (_TRANSFER_PLAN_HEAD_OUT, _TRANSFER_PLAN_TINT_OUT),
+    "轉出店 Shop Stock Qty (CM) 調前": (_TRANSFER_PLAN_HEAD_OUT, _TRANSFER_PLAN_TINT_OUT),
+    "轉出店目標轉走件數 (件)": (_TRANSFER_PLAN_HEAD_OUT, _TRANSFER_PLAN_TINT_OUT),
     "轉貨數量 (件)": (_TRANSFER_PLAN_HEAD_OUT, _TRANSFER_PLAN_TINT_OUT),
     "接收 Site Code": (_TRANSFER_PLAN_HEAD_IN, _TRANSFER_PLAN_TINT_IN),
     "接收 Shop Name": (_TRANSFER_PLAN_HEAD_IN, _TRANSFER_PLAN_TINT_IN),
@@ -539,14 +560,416 @@ def _normalize_sites(values) -> set[str]:
     return out
 
 
-def _empty_transfer(warnings: list[str], receiver_limit: int | str | None = None, receiver_cap: bool = False):
+# ─── 目標轉走件數（可選）：正規化、套用與上載清單讀取 ───
+
+def _target_col_key(name) -> str:
+    """欄名比對鍵：全形轉半形、去空白與常見標點、轉小寫。"""
+    s = unicodedata.normalize("NFKC", str(name)).strip().lower()
+    for ch in " \t\r\n()（）[]【】{}_-／/\\:：.,，、":
+        s = s.replace(ch, "")
+    return s
+
+
+_TRANSFER_TARGET_ALIASES = {
+    "Site Code": (
+        "site code", "sitecode", "轉出 site code", "轉出sitecode", "轉出店舖", "轉出店",
+        "店舖", "店舖編號", "shop code", "site",
+    ),
+    "SKU": ("sku", "貨品編號", "貨號", "item code", "item"),
+    _TRANSFER_TARGET_COLUMN: (
+        "目標轉走件數", "目標轉出件數", "目標件數", "轉走件數", "轉出件數",
+        "目標轉走", "目標轉出", "target out qty", "target qty", "target quantity",
+    ),
+}
+_TARGET_KEY_LOOKUP: dict[str, str] = {}
+for _tgt_name, _tgt_aliases in _TRANSFER_TARGET_ALIASES.items():
+    for _alias in (_tgt_name,) + tuple(_tgt_aliases):
+        _TARGET_KEY_LOOKUP.setdefault(_target_col_key(_alias), _tgt_name)
+
+
+def _normalize_target_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    """把目標清單（上載檔或 DataFrame）的欄名對應到系統欄名。
+
+    回傳只含 `Site Code`（可能為空字串）、`SKU`、`目標轉走件數` 的 DataFrame；
+    缺少必要欄位時拋 ValueError（訊息列出已識別欄位）。
+    """
+    mapping: dict = {}
+    used: set[str] = set()
+    for col in frame.columns:
+        target = _TARGET_KEY_LOOKUP.get(_target_col_key(col))
+        if target and target not in used:
+            mapping[col] = target
+            used.add(target)
+    out = frame[list(mapping)].rename(columns=mapping)
+    missing = [c for c in ("SKU", _TRANSFER_TARGET_COLUMN) if c not in out.columns]
+    if missing:
+        raise ValueError(
+            "找不到必要欄位：" + "、".join(missing)
+            + "（已識別：" + ("、".join(str(c) for c in out.columns) or "無") + "）"
+        )
+    if "Site Code" not in out.columns:
+        out = out.assign(**{"Site Code": ""})
+    return out[_TRANSFER_TARGET_OUT_COLUMNS]
+
+
+def _target_qty_number(value, sku: str = "", strict: bool = True) -> int | None:
+    """把目標轉走件數轉為整數：空白回傳 None；非數字／負數依 ``strict`` 拋 ValueError 或回傳 None。
+
+    容許千分位逗號；小數四捨五入至整數件。
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        if strict:
+            raise ValueError(f"目標轉走件數必須為 0 或正整數（SKU {sku}：{value!r}）")
+        return None
+    try:
+        if not isinstance(value, str) and pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(value, str):
+        txt = unicodedata.normalize("NFKC", value).strip().replace(",", "")
+        if txt == "" or txt.lower() in ("nan", "none", "-", "—"):
+            return None
+        try:
+            num = float(txt)
+        except ValueError as exc:
+            if strict:
+                raise ValueError(f"目標轉走件數必須為 0 或正整數（SKU {sku}：{value!r}）") from exc
+            return None
+    else:
+        try:
+            num = float(value)
+        except (TypeError, ValueError) as exc:
+            if strict:
+                raise ValueError(f"目標轉走件數必須為 0 或正整數（SKU {sku}：{value!r}）") from exc
+            return None
+    if math.isnan(num):
+        return None
+    if math.isinf(num):
+        if strict:
+            raise ValueError(f"目標轉走件數必須為 0 或正整數（SKU {sku}：{value!r}）")
+        return None
+    qty = int(round(num))
+    if qty < 0 and strict:
+        raise ValueError(f"目標轉走件數不可為負數（SKU {sku}：{value!r}）")
+    return qty
+
+
+def _normalize_target_out_qty(target_out_qty) -> tuple[dict[tuple[str, str], int], dict[str, int]]:
+    """正規化目標轉走件數，回傳 ``(site_map, sku_map)``。
+
+    ``target_out_qty`` 接受：
+    - ``None``：不指定；
+    - ``DataFrame``：欄位含 SKU、目標轉走件數，Site Code 選填（留空＝已選轉出店舖合計）；
+    - ``dict``：key 為 ``(site, sku)``（店舖層）、``sku``（SKU 合計）或 ``(sku,)``；
+    - 序列：每項 ``(site, sku, qty)`` 或 ``(sku, qty)``。
+
+    SKU 以 ``_safe_sku`` 正規化（與來源檔 ``_sku`` 同一口徑）；空白 SKU／空白件數略過；
+    非數字或負數拋 ValueError；重複者以最後一筆為準。
+    """
+    site_map: dict[tuple[str, str], int] = {}
+    sku_map: dict[str, int] = {}
+    if target_out_qty is None:
+        return site_map, sku_map
+
+    def _clean_sku(raw) -> str:
+        try:
+            if raw is None or pd.isna(raw):
+                return ""
+        except (TypeError, ValueError):
+            pass
+        txt = str(raw).strip()
+        if not txt or txt.lower() in ("nan", "none"):
+            return ""
+        try:
+            return str(_safe_sku(raw)).strip()
+        except Exception:
+            return txt
+
+    def _clean_site(raw) -> str:
+        try:
+            if raw is None or pd.isna(raw):
+                return ""
+        except (TypeError, ValueError):
+            pass
+        txt = str(raw).strip()
+        return "" if txt.lower() in ("nan", "none") else txt
+
+    def _apply(site_raw, sku_raw, qty_raw) -> None:
+        sku = _clean_sku(sku_raw)
+        try:
+            blank_qty = qty_raw is None or (not isinstance(qty_raw, str) and pd.isna(qty_raw))
+        except (TypeError, ValueError):
+            blank_qty = False
+        if not sku:
+            return
+        if blank_qty:
+            return
+        if isinstance(qty_raw, str) and qty_raw.strip() == "":
+            return
+        qty = _target_qty_number(qty_raw, sku=sku, strict=True)
+        if qty is None:
+            return
+        site = _clean_site(site_raw)
+        if site:
+            site_map[(site, sku)] = int(qty)
+        else:
+            sku_map[sku] = int(qty)
+
+    if isinstance(target_out_qty, pd.DataFrame):
+        if target_out_qty.empty:
+            return site_map, sku_map
+        frame = _normalize_target_columns(target_out_qty)
+        for _, row in frame.iterrows():
+            _apply(row.get("Site Code", ""), row.get("SKU"), row.get(_TRANSFER_TARGET_COLUMN))
+        return site_map, sku_map
+
+    if isinstance(target_out_qty, dict):
+        for key, val in target_out_qty.items():
+            if isinstance(key, (tuple, list)):
+                if len(key) == 2:
+                    _apply(key[0], key[1], val)
+                elif len(key) == 1:
+                    _apply("", key[0], val)
+                else:
+                    raise ValueError("目標轉走件數的 key 必須為 SKU 或 (Site Code, SKU)。")
+            else:
+                _apply("", key, val)
+        return site_map, sku_map
+
+    for item in target_out_qty:
+        try:
+            parts = tuple(item)
+        except TypeError as exc:
+            raise ValueError("目標轉走件數的每項必須為 (SKU, 件數) 或 (Site Code, SKU, 件數)。") from exc
+        if len(parts) == 3:
+            _apply(parts[0], parts[1], parts[2])
+        elif len(parts) == 2:
+            _apply("", parts[0], parts[1])
+        else:
+            raise ValueError("目標轉走件數的每項必須為 (SKU, 件數) 或 (Site Code, SKU, 件數)。")
+    return site_map, sku_map
+
+
+def _apply_target_out_qty(out_agg: pd.DataFrame,
+                          site_map: dict[tuple[str, str], int],
+                          sku_map: dict[str, int]) -> tuple[pd.DataFrame, list[str]]:
+    """把目標轉走件數套用到 ``out_agg``（每個 _sku × _site 一列，qty＝可轉出庫存）。
+
+    先套用店舖層目標（min(庫存, 目標)，視為該店指定轉走量），再套用 SKU 合計目標：
+    合計目標低於當時可轉出合計時，先保留店舖層目標，餘額按未指定店舖的可轉出量比例
+    （最大餘數法，上限為該店可轉出量）分配；若合計目標連店舖層目標合計也不夠，
+    才按店舖層目標的比例把兩者一併收窄。目標高於可轉出量時以庫存為上限。
+    回傳 (套用後的 DataFrame，警告清單)；``out_agg`` 的 ``qty`` 欄改為有效轉走件數。
+    """
+    work = out_agg.reset_index(drop=True).copy()
+    work["_sku"] = work["_sku"].astype(str)
+    work["_site"] = work["_site"].astype(str)
+    qty_arr = work["qty"].astype(float).to_numpy(copy=True)
+    index_of: dict[tuple[str, str], int] = {
+        (site, sku): i for i, (site, sku) in enumerate(zip(work["_site"], work["_sku"]))
+    }
+    over: list[str] = []
+    unknown: list[str] = []
+    explicit_idx: set[int] = set()
+
+    for (site, sku), target in sorted(site_map.items()):
+        idx = index_of.get((site, sku))
+        if idx is None:
+            unknown.append(f"{site} / SKU {sku}")
+            continue
+        cur = float(qty_arr[idx])
+        if target > cur:
+            over.append(f"{site} / SKU {sku}（目標 {target}、可轉出 {int(round(cur))}）")
+            qty_arr[idx] = cur
+        else:
+            qty_arr[idx] = float(target)
+        explicit_idx.add(idx)
+
+    sku_indices: dict[str, list[int]] = {}
+    for i, sku in enumerate(work["_sku"]):
+        sku_indices.setdefault(sku, []).append(i)
+    for sku, target in sorted(sku_map.items()):
+        idxs = sku_indices.get(sku)
+        if not idxs:
+            unknown.append(f"SKU {sku}")
+            continue
+        avail = [max(float(qty_arr[i]), 0.0) for i in idxs]
+        cur_total = int(round(sum(avail)))
+        if target > cur_total:
+            over.append(f"SKU {sku}（目標 {target}、可轉出 {cur_total}）")
+            continue
+        if target == cur_total or cur_total <= 0:
+            continue
+        explicit = [i for i in idxs if i in explicit_idx]
+        unspecified = [i for i in idxs if i not in explicit_idx]
+        keep_total = int(round(sum(max(float(qty_arr[i]), 0.0) for i in explicit)))
+        if target < keep_total:
+            # 合計目標比店舖層目標合計更嚴格：按店舖層目標比例收窄，未指定店舖一律不轉
+            keep_idx = [i for i in explicit if float(qty_arr[i]) > 0]
+            caps = [int(round(float(qty_arr[i]))) for i in keep_idx]
+            alloc, _unalloc = _allocate_with_caps(int(target), [float(c) for c in caps], caps)
+            for i in explicit:
+                qty_arr[i] = 0.0
+            for i, a in zip(keep_idx, alloc):
+                qty_arr[i] = float(a)
+            for i in unspecified:
+                qty_arr[i] = 0.0
+        else:
+            # 保留店舖層目標，餘額按未指定店舖的可轉出量比例分配；未指定店舖全收時照舊全數轉走
+            need = int(target) - keep_total
+            unspec_avail = [max(float(qty_arr[i]), 0.0) for i in unspecified]
+            if need <= 0 or not unspec_avail:
+                for i in unspecified:
+                    qty_arr[i] = 0.0
+            else:
+                caps = [int(round(a)) for a in unspec_avail]
+                alloc, _unalloc = _allocate_with_caps(int(need), unspec_avail, caps)
+                for i, a in zip(unspecified, alloc):
+                    qty_arr[i] = float(a)
+
+    work["qty"] = qty_arr
+    warnings: list[str] = []
+    if over:
+        warnings.append(
+            f"目標轉走件數：有 {len(over)} 項目標高於現有可轉出庫存，已按可轉出庫存為上限"
+            f"（例：{'、'.join(over[:3])}）。"
+        )
+    if unknown:
+        warnings.append(
+            f"目標轉走件數：有 {len(unknown)} 項在已選轉出店舖找不到對應的可轉出列"
+            f"（店舖／SKU 不符或不符合轉出條件），已忽略（例：{'、'.join(unknown[:3])}）。"
+        )
+    return work, warnings
+
+
+def parse_target_out_file(data, filename=""):
+    """讀取目標轉走清單（.xlsx／.csv），回傳 (正規化 DataFrame, 警告清單)。
+
+    欄位：``SKU``（必要）、``目標轉走件數``（必要）、``Site Code``（選填；填寫＝只限該店該 SKU，
+    留空＝已選轉出店舖合計）。支援欄名別字（例如「目標轉出件數」「轉出件數」）。
+    - ``.xlsx``：逐個工作表尋找具備必要欄位的一頁；``.csv``：依次試 UTF-8、UTF-8-SIG、Big5。
+    - 空白 SKU／合計列、未填件數的列略過；非數字件數略過並列警告；負數視為 0；
+      重複的「Site Code × SKU」以最後一筆為準。
+    """
+    if data is None:
+        raise ValueError("沒有收到檔案內容。")
+    raw_bytes = data if isinstance(data, (bytes, bytearray)) else bytes(data)
+    name = str(filename or "").lower()
+    candidates: list[pd.DataFrame] = []
+    if name.endswith(".csv") or name.endswith(".txt"):
+        for enc in ("utf-8", "utf-8-sig", "big5"):
+            try:
+                candidates = [pd.read_csv(BytesIO(raw_bytes), encoding=enc, header=0)]
+                break
+            except (UnicodeDecodeError, LookupError):
+                continue
+            except Exception as exc:
+                raise ValueError(f"CSV 讀取失敗：{exc}") from exc
+        if not candidates:
+            raise ValueError("CSV 編碼無法辨識（已試 UTF-8 與 Big5）。")
+    else:
+        try:
+            book = pd.ExcelFile(BytesIO(raw_bytes))
+        except Exception as exc:
+            raise ValueError(f"Excel 讀取失敗：{exc}") from exc
+        try:
+            candidates = [book.parse(sheet) for sheet in book.sheet_names]
+        finally:
+            book.close()
+
+    best: pd.DataFrame | None = None
+    first_error: str | None = None
+    for frame in candidates:
+        if frame is None or frame.empty:
+            continue
+        try:
+            best = _normalize_target_columns(frame)
+            break
+        except ValueError as exc:
+            if first_error is None:
+                first_error = str(exc)
+    if best is None:
+        raise ValueError(first_error or "檔案沒有可讀的資料列。")
+
+    warnings: list[str] = []
+    rows: list[dict] = []
+    n_junk = 0
+    n_blank = 0
+    n_bad = 0
+    n_neg = 0
+    for site_raw, sku_raw, qty_raw in zip(best["Site Code"], best["SKU"], best[_TRANSFER_TARGET_COLUMN]):
+        sku_txt = "" if (sku_raw is None or (not isinstance(sku_raw, str) and pd.isna(sku_raw))) else str(sku_raw).strip()
+        low = sku_txt.lower()
+        if (not sku_txt or low in ("nan", "none") or low in _TRANSFER_TARGET_SKIP_TOKENS
+                or low.startswith("applied filters")):
+            n_junk += 1
+            continue
+        try:
+            sku_norm = str(_safe_sku(sku_raw)).strip()
+        except Exception:
+            sku_norm = sku_txt
+        if not sku_norm:
+            n_junk += 1
+            continue
+        site_txt = "" if (site_raw is None or (not isinstance(site_raw, str) and pd.isna(site_raw))) else str(site_raw).strip()
+        if site_txt.lower() in ("nan", "none"):
+            site_txt = ""
+        try:
+            qty = _target_qty_number(qty_raw, sku=sku_norm, strict=False)
+        except ValueError:
+            qty = None
+        if qty is None:
+            try:
+                if qty_raw is None or (not isinstance(qty_raw, str) and pd.isna(qty_raw)) or str(qty_raw).strip() == "":
+                    n_blank += 1
+                else:
+                    n_bad += 1
+            except (TypeError, ValueError):
+                n_bad += 1
+            continue
+        if qty < 0:
+            n_neg += 1
+            qty = 0
+        rows.append({"Site Code": site_txt, "SKU": sku_norm, _TRANSFER_TARGET_COLUMN: int(qty)})
+
+    if n_junk:
+        warnings.append(f"已略過 {n_junk:,} 列空白 SKU、合計或註腳列。")
+    if n_blank:
+        warnings.append(f"有 {n_blank:,} 列未填目標轉走件數，已略過（該等 SKU 照舊全數轉走）。")
+    if n_bad:
+        warnings.append(f"有 {n_bad:,} 列目標轉走件數不是數字，已略過。")
+    if n_neg:
+        warnings.append(f"有 {n_neg:,} 列目標轉走件數為負數，已視為 0（不轉走）。")
+
+    out = pd.DataFrame(rows, columns=_TRANSFER_TARGET_OUT_COLUMNS)
+    if not out.empty:
+        dup = out.duplicated(["Site Code", "SKU"], keep="last")
+        dup_n = int(dup.sum())
+        if dup_n:
+            out = out[~dup].reset_index(drop=True)
+            warnings.append(f"有 {dup_n:,} 列重複的「Site Code × SKU」目標，以最後一筆為準。")
+    if out.empty:
+        warnings.append("清單沒有可用的目標轉走件數列（空白 SKU、未填件數或格式不符）。")
+    return out, warnings
+
+
+def _empty_transfer(warnings: list[str], receiver_limit: int | str | None = None,
+                    receiver_cap: bool = False, nd_mode: bool = False,
+                    extra_stats: dict | None = None):
     stats = {
         "out_sites": 0, "out_skus": 0, "out_qty": 0, "in_sites": 0,
         "plan_lines": 0, "alloc_qty": 0, "unalloc_qty": 0, "unalloc_skus": 0,
         "receiver_limit": receiver_limit, "receiver_cap": bool(receiver_cap),
+        "target_out_enabled": False, "target_out_instructions": 0,
+        "target_out_before_qty": 0, "target_out_reduced": 0,
     }
+    stats.update(extra_stats or {})
+    plan_columns = _TRANSFER_ND_PLAN_COLUMNS if nd_mode else _TRANSFER_PLAN_COLUMNS
     return (
-        pd.DataFrame(columns=_TRANSFER_PLAN_COLUMNS),
+        pd.DataFrame(columns=plan_columns),
         pd.DataFrame(columns=_TRANSFER_OUT_COLUMNS),
         pd.DataFrame(columns=_TRANSFER_IN_COLUMNS),
         pd.DataFrame(columns=_TRANSFER_SKU_COLUMNS),
@@ -674,6 +1097,7 @@ def transform_p90d_transfer(
     nd_mode: bool = False,
     receiver_limit: int | str | None = None,
     receiver_cap: bool = False,
+    target_out_qty=None,
 ):
     """依指定轉出店舖產生轉貨計畫。
 
@@ -699,6 +1123,12 @@ def transform_p90d_transfer(
     接收＝同 SKU、非轉出店舖、RP Type＝RF 且 Sold Qty (P90D) > 0 的列；
     ``RP Type`` 為必要欄位，非 RF／ND 的值一律不納入轉出與接收。
 
+    ``target_out_qty``（可選）為目標轉走件數：可傳 DataFrame（欄位 Site Code〔選填〕、
+    SKU、目標轉走件數）、dict（key 為 ``(site, sku)`` 或 ``sku``）或序列；未指定者
+    維持全數轉出，目標高於可轉出庫存時以庫存為上限，目標 0 即不轉出；SKU 合計目標
+    （Site Code 留空）按各店可轉出庫存比例分配。ND 模式的轉貨單另附「轉出店 Shop Stock
+    Qty (CM) 調前」與「轉出店目標轉走件數 (件)」欄供核對。
+
     P90D 模式（``nd_mode=False``）的轉出另受 90 日有貨準則與新品除外約束
     （LM／LLM 欄存在時須 > 0、Launch Date 90 天內新品排除，欄不存在時不生效）；
     接收店於 ``RP Type`` 欄存在時排除 RP Type＝ND 的店舖。
@@ -712,12 +1142,29 @@ def transform_p90d_transfer(
         raise ValueError("請至少選擇一間轉出店舖。")
     receiver_limit = _validate_receiver_limit(receiver_limit)
     receiver_cap = bool(receiver_cap)
+    _target_site_map, _target_sku_map = _normalize_target_out_qty(target_out_qty)
+    _target_enabled = bool(_target_site_map or _target_sku_map)
+    _target_instructions = len(_target_site_map) + len(_target_sku_map)
+    _target_before_qty = 0
+    _target_reduced = 0
+
+    def _empty_now():
+        return _empty_transfer(
+            warnings, receiver_limit=receiver_limit, receiver_cap=receiver_cap, nd_mode=nd_mode,
+            extra_stats={
+                "target_out_enabled": _target_enabled,
+                "target_out_instructions": _target_instructions,
+                "target_out_before_qty": int(_target_before_qty),
+                "target_out_reduced": int(_target_reduced),
+            },
+        )
+
     base, warnings, _colmeta = _prepare_transfer_base(df_input, shop_natures=shop_natures,
                                                       progress_callback=progress_callback,
                                                       require_rp=nd_mode)
     if base.empty:
         warnings.append("過濾後無有效資料列，沒有可轉貨的記錄。")
-        return _empty_transfer(warnings, receiver_limit=receiver_limit, receiver_cap=receiver_cap)
+        return _empty_now()
     _filtered = _apply_mch_filter(base, mch1_filter=mch1_filter)
     _mch_note = _mch_excluded_warning(base, _filtered)
     if _mch_note:
@@ -725,7 +1172,7 @@ def transform_p90d_transfer(
     base = _filtered
     if base.empty:
         warnings.append("MCH 篩選後無有效資料列，本次沒有轉出。")
-        return _empty_transfer(warnings, receiver_limit=receiver_limit, receiver_cap=receiver_cap)
+        return _empty_now()
 
     if progress_callback:
         progress_callback(0.25, "辨識轉出與接收店舖...")
@@ -765,13 +1212,27 @@ def transform_p90d_transfer(
         warnings.append(f"{_out_missing_txt}：{'、'.join(missing_sites)}")
     if out_rows.empty:
         warnings.append(_out_empty_txt)
-        return _empty_transfer(warnings, receiver_limit=receiver_limit, receiver_cap=receiver_cap)
+        return _empty_now()
 
     out_agg = out_rows.groupby(["_sku", "_site"], sort=True).agg(
         qty=("_stock", "sum"),
+        stock=("_stock", "sum"),
         sales=("_sales", "sum"),
         **{"Adj. MCH1": ("Adj. MCH1", _first_nonblank), "Supply Source": ("Supply Source", _first_nonblank)},
     ).reset_index()
+    _target_before_qty = int(round(out_agg["qty"].sum()))
+    if _target_enabled:
+        if progress_callback:
+            progress_callback(0.35, "套用目標轉走件數...")
+        out_agg, _target_warnings = _apply_target_out_qty(out_agg, _target_site_map, _target_sku_map)
+        warnings.extend(_target_warnings)
+        out_agg = out_agg[out_agg["qty"] > 0].reset_index(drop=True)
+        _target_reduced = max(_target_before_qty - int(round(out_agg["qty"].sum())) if not out_agg.empty else _target_before_qty, 0)
+        if out_agg.empty:
+            warnings.append(
+                "目標轉走件數套用後，已選轉出店舖沒有可轉出的件數（目標均為 0 或沒有對應列），本次沒有轉出。"
+            )
+            return _empty_now()
     in_agg = in_rows.groupby(["_sku", "_site"], sort=True).agg(
         sales=("_sales", "sum"), stock=("_stock", "sum")
     ).reset_index()
@@ -806,6 +1267,8 @@ def transform_p90d_transfer(
             (site, int(round(q)), float(s))
             for site, q, s in zip(sku_out["_site"], sku_out["qty"], sku_out["sales"])
         ]
+        src_stock = {site: float(st) for site, st in zip(sku_out["_site"], sku_out["stock"])}
+        src_target = {site: int(round(q)) for site, q, _ in sources}
         total = sum(q for _, q, _ in sources)
         all_pool = sorted(in_map.get(sku, []))
         _is_balanced = _is_balanced_receiver(receiver_limit)
@@ -899,6 +1362,8 @@ def transform_p90d_transfer(
                 "轉出 Site Code": from_site,
                 "轉出 Shop Name": meta.get(from_site, {}).get("name", ""),
                 "轉出店 Sold Qty (P90D)": int(round(src_sales.get(from_site, 0.0))),
+                "轉出店 Shop Stock Qty (CM) 調前": int(round(src_stock.get(from_site, 0.0))),
+                "轉出店目標轉走件數 (件)": int(src_target.get(from_site, 0)),
                 "接收 Site Code": to_site,
                 "接收 Shop Name": meta.get(to_site, {}).get("name", ""),
                 "Brand": info.get("Brand", ""),
@@ -947,7 +1412,8 @@ def transform_p90d_transfer(
 
     if progress_callback:
         progress_callback(0.7, "建立轉貨單與彙總表...")
-    plan_df = pd.DataFrame(plan_rows, columns=_TRANSFER_PLAN_COLUMNS)
+    plan_columns = _TRANSFER_ND_PLAN_COLUMNS if nd_mode else _TRANSFER_PLAN_COLUMNS
+    plan_df = pd.DataFrame(plan_rows, columns=plan_columns)
     if not plan_df.empty:
         plan_df = plan_df.sort_values(["轉出 Site Code", "Brand", "SKU", "接收 Site Code"], kind="stable").reset_index(drop=True)
 
@@ -1035,6 +1501,10 @@ def transform_p90d_transfer(
         "unalloc_skus": unalloc_skus,
         "receiver_limit": receiver_limit,
         "receiver_cap": receiver_cap,
+        "target_out_enabled": _target_enabled,
+        "target_out_instructions": _target_instructions,
+        "target_out_before_qty": int(_target_before_qty),
+        "target_out_reduced": int(_target_reduced),
     }
     if no_receiver_skus:
         warnings.append(
@@ -1158,6 +1628,24 @@ def generate_excel_p90d_transfer(
         "接收店按「補到 14 日」需求封頂"
         if receiver_cap else "不限（按銷售比例全數分配）"
     )
+    _target_on = bool(stats.get("target_out_enabled", False))
+    _target_n = int(stats.get("target_out_instructions", 0) or 0)
+    _target_before = int(stats.get("target_out_before_qty", 0) or 0)
+    _target_after = int(stats.get("out_qty", 0) or 0)
+    _target_reduced = int(stats.get("target_out_reduced", 0) or 0)
+    _target_param = (
+        f"已指定 {_target_n:,} 項（店舖 × SKU 或 SKU 合計）；轉出總量由 {_target_before:,} 件調整為 "
+        f"{_target_after:,} 件（少轉 {_target_reduced:,} 件），未轉走部分保留於原店舖"
+        if _target_on else "未指定（全部有庫存列全數轉走）"
+    )
+    _target_logic = (
+        "目標轉走件數（可選）：可為個別「Site Code × SKU」指定轉走件數，或只填 SKU（已選轉出店舖合計，"
+        "按各店可轉出庫存比例以最大餘數法分配至各店）；未指定者全數轉走；目標高於可轉出庫存時以庫存為上限（列 warning）；"
+        "目標為 0 即不轉出該列；同一 SKU 同時有店舖層與 SKU 合計目標時，先保留店舖層目標，"
+        "餘額按未指定店舖的可轉出量比例分配；若 SKU 合計連店舖層目標合計也不夠，才按店舖層目標比例一併收窄。"
+        "轉走少於 Shop Stock Qty (CM) 的差額保留於原店舖；轉貨單附「轉出店 Shop Stock Qty (CM) 調前」及"
+        "「轉出店目標轉走件數 (件)」欄供核對。"
+    )
     if progress_callback:
         progress_callback(0.0, "建立 Excel 結構...")
     wb = Workbook()
@@ -1172,13 +1660,15 @@ def generate_excel_p90d_transfer(
             ("Shop Nature 篩選", nature_label),
             ("MCH 篩選（執行前）", mch_filter_label),
             ("ND 定義", "RP Type＝ND（去除前後空格、大小寫不敏感）"),
-            ("轉出數量", "Shop Stock Qty (CM) 全數，不設上限（只計 RP Type＝ND 且有庫存的列，不看銷售記錄）"),
+            ("轉出數量", "預設為 Shop Stock Qty (CM) 全數，不設上限（只計 RP Type＝ND 且有庫存的列，不看銷售記錄）；如有指定目標轉走件數則以目標為準（上限為現有庫存）"),
+            ("目標轉走件數", _target_param),
             ("接收店定義", "同 SKU、非轉出店舖、RP Type＝RF 且 Sold Qty (P90D) > 0（有銷售記錄），不論有無庫存"),
             ("接收店舖集中模式", receiver_limit_label(receiver_limit)),
             ("接收量上限", _cap_label),
         ]
         _logic = [
-            "同 SKU 的轉出總量＝所有已選轉出店舖的 RP Type＝ND 有庫存列 Shop Stock Qty (CM) 合計，全數轉出，不設上限（即使該列仍有銷售記錄亦照轉，轉出店銷量已列於轉貨單「轉出店 Sold Qty (P90D)」欄供核對）。",
+            "同 SKU 的轉出總量＝所有已選轉出店舖的 RP Type＝ND 有庫存列 Shop Stock Qty (CM) 合計，全數轉出，不設上限（即使該列仍有銷售記錄亦照轉，轉出店銷量已列於轉貨單「轉出店 Sold Qty (P90D)」欄供核對）；如另設目標轉走件數，則按目標計算。",
+            _target_logic,
             "只有一間接收店時，全數分配給該店；有多間接收店時，按各店 Sold Qty (P90D) 的銷售比例分配（最大餘數法取整數件），力求轉出總量全數被接收。",
             "接收店舖集中模式（可選）：「按件數自動集中」時，每個 SKU 的接收店數目按同 SKU 轉出總量決定——3 件或以下集中 1 間、4–6 件 2 間、7–9 件 3 間；10–30 件最多 5 間，31–60 件 6 間、61–90 件 7 間，之後每 30 件加 1 間（每間以 2–3 件為目標，並以件數上限封頂）。只取 Sold Qty (P90D) 最高的店舖（同銷量以 Site Code 排序）；分配時每間先保底 2 件，餘量再按這批店舖的銷售比例分配（件數不足時均分），確保不會出現只收 1 件的碎片。MCH2＝0302 - MINIATURE（迷你裝）每間以 4 件為目標，故 4 件或以下集中 1 間；MCH2 欄不存在時不套用。「集中 1–2 間」或「集中 3–4 間」為固定上限，按銷售比例分配；「不限」時全數有銷售記錄的 RF 接收店舖按銷售比例分配。集中後未納入的店舖不會收到該 SKU 的轉貨，轉出總量仍力求全數接收。",
             "接收量上限（可選）：「補到 14 日」封頂時，每間接收店最多接收其 14 日需求（Sold Qty (P90D) ÷ 90 × 14 無條件進位 − 調前庫存，最低 0，見轉貨單「接收店 14 日需求 (件)」欄）；按銷售比例分配後超出上限的餘量，會在尚有需求的接收店之間重新分配，仍未派完者列未分配（保留原店）。集中選店時會先排除 14 日需求已為 0（已滿倉）的候選店；「按件數自動集中」所選店舖需求合計不足時，會依銷量次序向後遞補仍有空間的店舖；全部候選店皆滿倉時仍按原集中規則選店，SKU 狀態標示「接收店 14 日需求已滿（保留原店）」。",
@@ -1192,6 +1682,7 @@ def generate_excel_p90d_transfer(
         ]
         _tips = [
             "轉出店舖須於網頁先勾選；只有勾選店舖中 RP Type＝ND 且有庫存的列會轉出，其他列不會被轉出或作為接收店。",
+            "如只想轉走部分庫存，可於步驟五指定「目標轉走件數」：例如 SKU 現有 10 件、目標轉走 4 件，系統只會轉走 4 件，餘下 6 件保留原店；未指定者照舊全數轉走。",
             "候選清單「有銷售 ND SKU 數」大於 0 表示該店仍有錄得銷售的 ND 列會照轉，請於轉貨單「轉出店 Sold Qty (P90D)」欄逐 SKU 核對。",
             "MCH 篩選於執行前設定（預設全部 Adj. MCH1 都包含）；被排除分類的列既不轉出，也不接收，排除列數見警告。",
             "來源檔如含同店同 SKU 重複列，執行會停止並提示修正（避免重複計算庫存）。",
@@ -1271,6 +1762,9 @@ def generate_excel_p90d_transfer(
                 "已啟用接收量「補到 14 日」封頂：接收店最多接收其 14 日需求，超出部分保留於原店舖；"
                 "如需全數接收，請關閉封頂。"
             )
+        if _target_on:
+            _params.append(("目標轉走件數", _target_param))
+            _logic.append(_target_logic)
     _write_guide_sheet(
         ws_guide,
         title=_title,

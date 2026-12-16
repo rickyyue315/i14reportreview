@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
+import hashlib
 import calendar
 import math
 import re
@@ -59,6 +60,7 @@ from transformer import (
     transform_p90d_transfer, generate_excel_p90d_transfer, build_transfer_candidates, build_mch_options,
     build_mch_breakdown,
     transform_nd_transfer, generate_excel_nd_transfer, build_nd_transfer_candidates, receiver_limit_label,
+    build_nd_transfer_target_rows, parse_target_out_file,
     transform_nd_clear_transfer, generate_excel_nd_clear_transfer, build_nd_clear_candidates,
     clear_scope_label, clear_receiver_limit_label, clear_receiver_cap_label,
     transform_force_clear_transfer, generate_excel_force_clear_transfer,
@@ -371,8 +373,8 @@ _TRANSFER_MODE_THEME = {
         "text_dark": "#065f46",
         "shadow": "rgba(16, 185, 129, 0.34)",
         "purpose": "清走「已停補 (ND)」但仍有庫存的貨品",
-        "when": "某店舖已停補某款貨品，想把餘貨全數派給全線仍有正常補貨 (RF) 且有銷量的店舖（不限 OM）",
-        "how": "您只需選出「轉出店舖」，系統會把該店所有 ND 庫存（不論有否銷量）按銷量集中派給全線 RF 店舖。",
+        "when": "某店舖已停補某款貨品，想把餘貨全數派給全線仍有正常補貨 (RF) 且有銷量的店舖（不限 OM）；亦可指定個別 SKU 只轉走部分件數",
+        "how": "您只需選出「轉出店舖」，系統會把該店所有 ND 庫存（不論有否銷量）按銷量集中派給全線 RF 店舖；如只想轉走部分庫存，可於步驟五填寫「目標轉走件數」（例如現有 10 件、只轉 4 件）。",
     },
     "ND 清貨轉貨(同 OM) (轉貨模式)": {
         "short": "🟣 同 OM 清 ND 補缺",
@@ -851,6 +853,155 @@ def _transfer_mch_filter(df_input, shop_natures, *, prefix, step_label="步驟�
     return mch1_filter
 
 
+def _ndtr_target_out_selector(df_input, sites, shop_natures, mch1_filter, *, prefix="ndtr_"):
+    """ND 轉貨步驟五：目標轉走件數（可選；預設全數轉走）。
+
+    方法一：上載清單（.xlsx／.csv，欄位 SKU、目標轉走件數，Site Code 選填）優先；
+    方法二：直接在自動帶入的表格修改「目標轉走件數」（預設＝現有庫存）。
+    回傳 canonical DataFrame（Site Code、SKU、目標轉走件數）或 None（未指定）。
+    """
+    _src_cols = ["Site Code", "SKU", "目標轉走件數"]
+    st.markdown("#### 🎯 步驟五：目標轉走件數（可選，預設全數轉走）")
+    st.caption(
+        "如只想轉走部分庫存（例如 SKU 現有 10 件、只轉走 4 件），可在此指定「目標轉走件數」；"
+        "未設定的 SKU 照舊全數轉走（Shop Stock Qty (CM)）。目標 0＝不轉走該 SKU；"
+        "目標高於現有庫存會以現有庫存為上限；未轉走部分保留於原店舖。"
+    )
+    if not sites:
+        st.caption("ℹ️ 請先於步驟一選擇轉出店舖，系統會按已選店舖的 ND 庫存列出可設定目標的 SKU。")
+        return None
+
+    with st.expander("🎯 設定目標轉走件數（可選；不設定＝全數轉走）", expanded=False):
+        _upload = st.file_uploader(
+            "📄 上載目標清單（.xlsx／.csv，選填）",
+            type=["xlsx", "csv"],
+            key=f"{prefix}target_file",
+            help="欄位：SKU（必要）、目標轉走件數（必要）；Site Code（選填；填寫＝只限該店該 SKU，"
+                 "留空＝已選轉出店舖合計）。如只填 SKU 而該 SKU 分佈於多間已選店舖，"
+                 "會按各店可轉出庫存比例分配至各店。",
+        )
+        _uploaded_df = None
+        if _upload is not None:
+            try:
+                _uploaded_df, _target_warns = parse_target_out_file(_upload.getvalue(), _upload.name)
+            except Exception as _target_err:
+                st.error(f"❌ 目標清單讀取失敗：{_target_err}")
+                return None
+            for _w in _target_warns:
+                st.warning(_w)
+            if _uploaded_df is None or _uploaded_df.empty:
+                st.caption("⚠️ 上載清單沒有可用的目標列；請修正後重新上載，或移除檔案改用下方表格。")
+                return None
+            _n_site_rows = int((_uploaded_df["Site Code"].astype(str).str.strip() != "").sum())
+            st.caption(
+                f"已讀取 **{len(_uploaded_df):,} 項目標**（涉及 **{_uploaded_df['SKU'].nunique():,} 個 SKU**；"
+                f"其中 {_n_site_rows:,} 項指定個別店舖、{len(_uploaded_df) - _n_site_rows:,} 項為已選店舖合計），"
+                f"目標合計 **{int(_uploaded_df['目標轉走件數'].sum()):,} 件**。"
+            )
+            st.dataframe(_uploaded_df.head(20), hide_index=True, width="stretch")
+            if len(_uploaded_df) > 20:
+                st.caption(f"（只預覽前 20 列，實際讀取 {len(_uploaded_df):,} 列）")
+            st.caption("已上載目標清單：以清單為準，下方表格不再顯示；如要改用表格修改，請先移除上載檔案。")
+            return _uploaded_df
+
+        st.markdown("**或直接在下方修改「目標轉走件數」（預設＝現有庫存，即全數轉走）**")
+        _gran_options = {
+            "按 SKU（已選轉出店舖合計）": False,
+            "按店舖 × SKU（逐店指定）": True,
+        }
+        _gran = st.radio(
+            "指定方式",
+            options=list(_gran_options),
+            index=0,
+            horizontal=True,
+            key=f"{prefix}target_granularity",
+            help="「按 SKU」：每個 SKU 只填一個目標件數（已選轉出店舖合計），系統按各店庫存比例分配至各店；"
+                 "「按店舖 × SKU」：逐間店逐個 SKU 指定轉走件數。",
+        )
+        _by_site = _gran_options[_gran]
+        _tpl_key = (
+            str(st.session_state.get("last_uploaded_key")),
+            len(df_input),
+            tuple(sorted(str(x) for x in sites)),
+            tuple(str(x) for x in (shop_natures or ())),
+            tuple(str(x) for x in (mch1_filter or ())),
+            bool(_by_site),
+        )
+        _tpl_cache_key = f"{prefix}target_tpl_key"
+        if st.session_state.get(_tpl_cache_key) != _tpl_key:
+            st.session_state[f"{prefix}target_tpl"] = build_nd_transfer_target_rows(
+                df_input, list(sites), shop_natures=shop_natures,
+                mch1_filter=mch1_filter, by_site=_by_site,
+            )
+            st.session_state[_tpl_cache_key] = _tpl_key
+        _tpl = st.session_state.get(f"{prefix}target_tpl")
+        if _tpl is None or _tpl.empty:
+            st.info("已選店舖（按目前 Shop Nature／MCH 篩選）沒有符合條件的 ND 有庫存列，無須設定目標轉走件數。")
+            return None
+        if len(_tpl) > 1000:
+            st.warning(
+                f"共 {len(_tpl):,} 列，表格較大，載入與編輯會較慢；建議改用上方的清單上載方式。"
+            )
+        _sig = hashlib.md5(repr(_tpl_key).encode("utf-8")).hexdigest()[:10]
+        _edited = st.data_editor(
+            _tpl,
+            hide_index=True,
+            width="stretch",
+            height=420,
+            key=f"{prefix}target_editor_{'site' if _by_site else 'sku'}_{_sig}",
+            disabled=[c for c in _tpl.columns if c != "目標轉走件數"],
+            column_config={
+                "現有庫存 (件)": st.column_config.NumberColumn(
+                    "現有庫存 (件)", format="%d", width="small",
+                    help="已選轉出店舖中該 SKU 的 RP Type＝ND 庫存（Shop Stock Qty (CM)）；只作對照，不可修改",
+                ),
+                "目標轉走件數": st.column_config.NumberColumn(
+                    "目標轉走件數", min_value=0, step=1, format="%d", width="medium",
+                    help="想轉走的件數（預設＝現有庫存，即全數轉走）；改細即只轉走指定件數；填 0 即不轉走",
+                ),
+            },
+        )
+        if _edited is None or _edited.empty:
+            return None
+        _edited = _edited.reset_index(drop=True)
+        _orig = pd.to_numeric(_edited["現有庫存 (件)"], errors="coerce").fillna(0).round().astype(int)
+        _target_num = pd.to_numeric(_edited["目標轉走件數"], errors="coerce")
+        _blank_mask = _target_num.isna()
+        _target_int = _target_num.fillna(_orig).round().astype(int)
+        _changed_mask = (~_blank_mask) & (_target_int != _orig)
+        if not bool(_changed_mask.any()):
+            st.caption("目前未修改任何列 → 全部 SKU 照舊全數轉走（無須設定）。")
+            return None
+        _changed = _edited[_changed_mask].copy()
+        _changed_targets = _target_int[_changed_mask].clip(lower=0)
+        _neg_n = int((_target_int[_changed_mask] < 0).sum())
+        if _neg_n:
+            st.caption(f"⚠️ 有 {_neg_n:,} 列目標轉走件數為負數，已視為 0（不轉走）。")
+        _over_n = int((_changed_targets > _orig[_changed_mask]).sum())
+        if _over_n:
+            st.caption(f"⚠️ 有 {_over_n:,} 列目標轉走件數高於現有庫存，執行時會以現有庫存為上限。")
+        _rows = []
+        for _i, (_idx, _rec) in enumerate(_changed.iterrows()):
+            _qty = int(_changed_targets.iloc[_i])
+            _rows.append({
+                "Site Code": str(_rec["轉出 Site Code"]).strip() if _by_site else "",
+                "SKU": str(_rec["SKU"]).strip(),
+                "目標轉走件數": _qty,
+            })
+        _out = pd.DataFrame(_rows, columns=_src_cols)
+        _orig_sum = int(_orig[_changed_mask].sum())
+        _tgt_sum = int(_out["目標轉走件數"].sum())
+        if _tgt_sum <= _orig_sum:
+            _diff_txt = f"少轉 {_orig_sum - _tgt_sum:,} 件"
+        else:
+            _diff_txt = f"目標較原庫存多 {_tgt_sum - _orig_sum:,} 件（會以庫存為上限）"
+        st.caption(
+            f"✅ 已指定 **{len(_out):,} 項**目標轉走件數（原庫存 {_orig_sum:,} 件 → 目標轉走 {_tgt_sum:,} 件，"
+            f"{_diff_txt}）；未修改的列照舊全數轉走。"
+        )
+        return _out
+
+
 def _transfer_mch_breakdown(df_input, shop_natures, *, nd_mode):
     """候選轉出店舖可轉出列按 Adj. MCH1 的分佈（供篩選參考）。
 
@@ -890,7 +1041,7 @@ _TRANSFER_MODES = {
         "cards": [
             ("轉出店舖數", "out_sites", "已選且有 ND 有庫存列的店舖", "#ef4444"),
             ("轉出 SKU 數", "out_skus", "轉出庫存的 SKU（已刪除重複）", "#f59e0b"),
-            ("轉出總量（件）", "out_qty", "ND 有庫存列的 Shop Stock Qty (CM) 全數合計", "#3b82f6"),
+            ("轉出總量（件）", "out_qty", "ND 有庫存列轉出件數合計（預設全數，可設目標轉走件數）", "#3b82f6"),
             ("已分配總量（件）", "alloc_qty", "全數分配予同 SKU 的接收店舖", "#10b981"),
             ("接收店舖數", "in_sites", "同 SKU 的 RF 店舖（Sold Qty (P90D) > 0）且獲分配", "#8b5cf6"),
             ("轉貨行數", "plan_lines", "轉出店 → 接收店 的配對行數（見轉貨單）", "#06b6d4"),
@@ -964,6 +1115,14 @@ def _render_transfer_results(mode_key: str) -> None:
     _tr_chips = []
     if mode_key in (_NDTR_MODE, _OP90DT_MODE):
         _tr_chips.append(f"接收店上限：{receiver_limit_label(_stats.get('receiver_limit'))}")
+    if mode_key == _NDTR_MODE:
+        if _stats.get("target_out_enabled"):
+            _tr_chips.append(
+                f"目標轉走：{int(_stats.get('target_out_instructions', 0)):,} 項"
+                f"（少轉 {int(_stats.get('target_out_reduced', 0)):,} 件）"
+            )
+        else:
+            _tr_chips.append("目標轉走：未指定（全數轉走）")
     if mode_key == _FCLR_MODE:
         _tr_chips.append(f"配對範圍：{force_scope_label(_stats.get('match_scope'))}")
         _tr_chips.append("缺口判定：總庫存（含在途）" if _stats.get("use_total_stock") else "缺口判定：淨庫存")
@@ -994,6 +1153,17 @@ def _render_transfer_results(mode_key: str) -> None:
     with st.expander("📋 檢視本次轉貨參數細項", expanded=False):
         if mode_key in (_NDTR_MODE, _OP90DT_MODE):
             st.caption(f"🎯 每個 SKU 接收店舖：{receiver_limit_label(_stats.get('receiver_limit'))}。")
+        if mode_key == _NDTR_MODE:
+            if _stats.get("target_out_enabled"):
+                _t_before = int(_stats.get("target_out_before_qty", 0))
+                _t_reduced = int(_stats.get("target_out_reduced", 0))
+                st.caption(
+                    f"🎯 目標轉走件數：已指定 {int(_stats.get('target_out_instructions', 0)):,} 項；"
+                    f"轉出總量由 {_t_before:,} 件調整為 {_t_before - _t_reduced:,} 件"
+                    f"（少轉 {_t_reduced:,} 件），未轉走部分保留於原店舖。"
+                )
+            else:
+                st.caption("🎯 目標轉走件數：未指定（全部 ND 有庫存列全數轉走）。")
         if mode_key == _FCLR_MODE:
             st.caption(f"🗂️ 配對範圍：{force_scope_label(_stats.get('match_scope'))}。")
             st.caption(f"📦 接收上限：{force_capacity_label()}。")
@@ -4949,6 +5119,7 @@ if uploaded_file is not None:
         _ndtr_mch1_filter = None
         _ndtr_receiver_limit = "auto"
         _ndtr_receiver_cap = False
+        _ndtr_target_out = None
         _ndclr_sites = []
         _ndclr_mch1_filter = None
         _ndclr_scope = "zero"
@@ -5227,6 +5398,12 @@ if uploaded_file is not None:
                 st.caption("目前設定 → 每間接收店最多收其 14 日需求量；派不完的餘貨保留於原店舖。")
             else:
                 st.caption("目前設定 → 不設上限，盡量把轉出貨品全數派完（建議）。")
+            _ndtr_target_out = _ndtr_target_out_selector(
+                df_input,
+                _ndtr_sites,
+                selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
+                _ndtr_mch1_filter,
+            )
         elif mode == _NDCLR_MODE:
             _ndclr_missing = [
                 _c for _c in ("RP Type", "Adj. Safety Stock", "OM")
@@ -6077,6 +6254,7 @@ if uploaded_file is not None:
                         mch1_filter=_ndtr_mch1_filter,
                         receiver_limit=_ndtr_receiver_limit,
                         receiver_cap=_ndtr_receiver_cap,
+                        target_out_qty=_ndtr_target_out,
                     )
                     buf = generate_excel_nd_transfer(
                         _plan_df, _out_df, _in_df, _sku_df, _mch_df, _stats,

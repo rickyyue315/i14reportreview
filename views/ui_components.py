@@ -185,7 +185,7 @@ MODE_CATALOG: dict[str, dict[str, str]] = {
     "ND SKU with Stock Review(轉貨模式)": {
         "category": CAT_TRANSFER,
         "tag": "🟢 派貨型 · 清 ND（不分 OM）",
-        "desc": "派貨型轉貨：選出轉出店舖後，把已停補 (ND) 但仍有庫存的貨品集中派給全線有銷量的 RF 店舖（不限 OM）。",
+        "desc": "派貨型轉貨：選出轉出店舖後，把已停補 (ND) 但仍有庫存的貨品集中派給全線有銷量的 RF 店舖（不限 OM）；可選填目標轉走件數，只轉走部分庫存。",
         "diff": "不分 OM；若只想補同一個 OM 內真正有缺口的 RF 店舖，請改用「ND 清貨轉貨(同 OM)」。",
         "first_sheet": "說明 → 轉貨單 → SKU 轉貨彙總",
         "req_cols": "共用必要欄位 ＋ Site Code、RP Type（必要）、Sold Qty (P90D)、Shop Stock Qty (CM)。",

@@ -19,9 +19,13 @@ warnings.filterwarnings("ignore")
 import pandas as pd
 from openpyxl import load_workbook
 
+from io import BytesIO
+
 from modes.transfer_nd import (
     build_nd_transfer_candidates,
+    build_nd_transfer_target_rows,
     generate_excel_nd_transfer,
+    parse_target_out_file,
     transform_nd_transfer,
 )
 import transformer as shim
@@ -631,12 +635,244 @@ def test_nd_auto_concentrate_excel_guide_wording():
     assert any("3 件或以下集中 1 間" in t for t in texts)
 
 
+# 10. 目標轉走件數（可選）
+
+def test_target_out_site_level_reduces_transfer():
+    """SKU 現有 10 件、目標轉走 4 件：只轉 4 件，餘 6 件保留原店。"""
+    df = _df([
+        _row("S01", sku=1234, stock=10, rp="ND"),
+        _row("S02", sku=1234, sales=5, stock=0, rp="RF"),
+    ])
+    plan, out_df, in_df, sku_df, mch_df, stats, warns = transform_nd_transfer(
+        df, ["S01"], target_out_qty=[("S01", "1234", 4)]
+    )
+    assert _lines(plan) == {("S01", "1234", "S02"): 4}
+    assert int(plan.iloc[0]["轉出店 Shop Stock Qty (CM) 調前"]) == 10
+    assert int(plan.iloc[0]["轉出店目標轉走件數 (件)"]) == 4
+    assert stats["out_qty"] == 4 and stats["alloc_qty"] == 4 and stats["unalloc_qty"] == 0
+    assert stats["target_out_enabled"] is True
+    assert stats["target_out_instructions"] == 1
+    assert stats["target_out_before_qty"] == 10
+    assert stats["target_out_reduced"] == 6
+    out_row = out_df[out_df["Site Code"] == "S01"].iloc[0]
+    assert int(out_row["轉出總量 (件)"]) == 4
+    assert not any("目標轉走件數" in w for w in warns)
+
+
+def test_target_out_sku_total_distributes_across_selected_stores():
+    """只填 SKU 目標（已選店舖合計）：按各店可轉出庫存比例分配（8:2，目標 4 → 3+1）。"""
+    df = _df([
+        _row("S01", sku=1, stock=8, rp="ND"),
+        _row("S05", sku=1, stock=2, rp="ND"),
+        _row("S02", sku=1, sales=5, stock=0, rp="RF"),
+    ])
+    plan, _, _, _, _, stats, warns = transform_nd_transfer(
+        df, ["S01", "S05"], target_out_qty=[("", "1", 4)]
+    )
+    assert _lines(plan) == {("S01", "1", "S02"): 3, ("S05", "1", "S02"): 1}
+    assert stats["out_qty"] == 4 and stats["target_out_reduced"] == 6
+    assert stats["target_out_before_qty"] == 10
+    assert not any("目標轉走件數" in w for w in warns)
+
+
+def test_target_out_site_and_sku_total_combined():
+    """同一 SKU 同時有店舖層與 SKU 合計目標：先套用店舖層，再以 SKU 合計封頂。"""
+    df = _df([
+        _row("S01", sku=1, stock=10, rp="ND"),
+        _row("S02", sku=1, stock=10, rp="ND"),
+        _row("S03", sku=1, sales=5, stock=0, rp="RF"),
+    ])
+    target_df = pd.DataFrame([
+        {"Site Code": "S01", "SKU": 1, "目標轉走件數": 2},
+        {"Site Code": "", "SKU": 1, "目標轉走件數": 5},
+    ])
+    plan, _, _, _, _, stats, warns = transform_nd_transfer(
+        df, ["S01", "S02"], target_out_qty=target_df
+    )
+    got = {r["轉出 Site Code"]: int(r["轉貨數量 (件)"]) for _, r in plan.iterrows()}
+    assert got == {"S01": 2, "S02": 3}
+    assert stats["out_qty"] == 5 and stats["target_out_reduced"] == 15
+    assert stats["target_out_instructions"] == 2
+
+
+def test_target_out_above_stock_is_clamped_with_warning():
+    df = _df([
+        _row("S01", sku=1, stock=10, rp="ND"),
+        _row("S02", sku=1, sales=5, stock=0, rp="RF"),
+    ])
+    plan, _, _, _, _, stats, warns = transform_nd_transfer(
+        df, ["S01"], target_out_qty={"1": 99}
+    )
+    assert _lines(plan) == {("S01", "1", "S02"): 10}
+    assert stats["out_qty"] == 10 and stats["target_out_reduced"] == 0
+    assert any("目標轉走件數" in w and "高於現有可轉出庫存" in w for w in warns)
+
+
+def test_target_out_unknown_shop_or_sku_warned():
+    df = _df([
+        _row("S01", sku=1, stock=5, rp="ND"),
+        _row("S02", sku=1, sales=5, stock=0, rp="RF"),
+    ])
+    target_df = pd.DataFrame([
+        {"Site Code": "S09", "SKU": 1, "目標轉走件數": 2},
+        {"Site Code": "", "SKU": 999, "目標轉走件數": 3},
+    ])
+    plan, _, _, _, _, stats, warns = transform_nd_transfer(
+        df, ["S01"], target_out_qty=target_df
+    )
+    assert _lines(plan) == {("S01", "1", "S02"): 5}
+    assert any("找不到對應的可轉出列" in w for w in warns)
+
+
+def test_target_out_zero_skips_row_and_all_zero_returns_empty():
+    df = _df([
+        _row("S01", sku=1, stock=5, rp="ND"),
+        _row("S01", sku=2, stock=4, rp="ND"),
+        _row("S02", sku=1, sales=3, stock=0, rp="RF"),
+        _row("S02", sku=2, sales=3, stock=0, rp="RF"),
+    ])
+    plan, _, _, sku_df, _, stats, _ = transform_nd_transfer(
+        df, ["S01"], target_out_qty=[("S01", "1", 0)]
+    )
+    assert _lines(plan) == {("S01", "2", "S02"): 4}
+    assert stats["out_qty"] == 4 and stats["target_out_reduced"] == 5
+    body = sku_df[sku_df["Brand"].astype(str) != "總計"]
+    assert set(body["SKU"].astype(str)) == {"2"}
+
+    plan2, out2, in2, sku2, mch2, stats2, warns2 = transform_nd_transfer(
+        df, ["S01"], target_out_qty=[("S01", "1", 0), ("S01", "2", 0)]
+    )
+    assert plan2.empty and out2.empty and in2.empty and sku2.empty and mch2.empty
+    assert stats2["out_qty"] == 0 and stats2["target_out_enabled"] is True
+    assert stats2["target_out_reduced"] == 9
+    assert any("目標均為 0" in w for w in warns2)
+
+
+def test_target_out_invalid_values_raise():
+    df = _df([_row("S01", sku=1, stock=5, rp="ND"), _row("S02", sku=1, sales=5, stock=0, rp="RF")])
+    for bad in (-1, "abc"):
+        try:
+            transform_nd_transfer(df, ["S01"], target_out_qty=[("S01", "1", bad)])
+        except ValueError as exc:
+            assert "目標轉走件數" in str(exc)
+        else:
+            raise AssertionError(f"expected ValueError for target={bad!r}")
+
+
+def test_target_out_default_keeps_full_transfer_and_columns():
+    """未指定目標：全數轉走（與沿用行為一致），轉貨單已含調前庫存與目標轉走件數欄。"""
+    df = _df([
+        _row("S01", sku=1, stock=10, rp="ND"),
+        _row("S02", sku=1, sales=3, stock=0, rp="RF"),
+    ])
+    plan, _, _, _, _, stats, _ = transform_nd_transfer(df, ["S01"])
+    assert _lines(plan) == {("S01", "1", "S02"): 10}
+    assert stats["target_out_enabled"] is False and stats["target_out_reduced"] == 0
+    assert int(plan.iloc[0]["轉出店 Shop Stock Qty (CM) 調前"]) == 10
+    assert int(plan.iloc[0]["轉出店目標轉走件數 (件)"]) == 10
+
+
+def test_build_nd_transfer_target_rows():
+    df = _df([
+        _row("S01", sku=1, stock=10, rp="ND", mch1="01 - SKIN CARE"),
+        _row("S01", sku=2, stock=4, rp="ND", mch1="02 - MAKE UP"),
+        _row("S05", sku=1, stock=3, rp="ND", mch1="01 - SKIN CARE"),
+        _row("S01", sku=3, stock=5, rp="RF", mch1="01 - SKIN CARE"),
+        _row("S09", sku=9, stock=6, rp="ND", mch1="01 - SKIN CARE"),
+    ])
+    by_site = build_nd_transfer_target_rows(df, ["S01", "S05"], by_site=True)
+    assert list(by_site.columns) == [
+        "轉出 Site Code", "Shop Name", "SKU", "SKU Desc", "現有庫存 (件)", "目標轉走件數",
+    ]
+    assert len(by_site) == 3
+    assert list(by_site["現有庫存 (件)"]) == [10, 4, 3]
+    assert list(by_site["目標轉走件數"]) == [10, 4, 3]
+    assert "S09" not in set(by_site["轉出 Site Code"])
+
+    by_sku = build_nd_transfer_target_rows(df, ["S01", "S05"], by_site=False)
+    assert list(by_sku.columns) == [
+        "SKU", "SKU Desc", "轉出店舖（Site Code）", "現有庫存 (件)", "目標轉走件數",
+    ]
+    r1 = by_sku[by_sku["SKU"].astype(str) == "1"].iloc[0]
+    assert int(r1["現有庫存 (件)"]) == 13 and int(r1["目標轉走件數"]) == 13
+    assert r1["轉出店舖（Site Code）"] == "S01、S05"
+
+    filtered = build_nd_transfer_target_rows(
+        df, ["S01", "S05"], mch1_filter=["01 - SKIN CARE"], by_site=True
+    )
+    assert list(filtered["SKU"].astype(str)) == ["1", "1"]
+    assert build_nd_transfer_target_rows(df, [], by_site=True).empty
+
+
+def test_parse_target_out_file_csv():
+    csv = (
+        "Site Code,SKU,目標轉出件數\n"
+        "S01,1234,4\n"
+        ",5678,\"1,000\"\n"
+        "S05,1234,-2\n"
+        "總計,,\n"
+    ).encode("utf-8")
+    out, warns = parse_target_out_file(csv, "target.csv")
+    assert list(out.columns) == ["Site Code", "SKU", "目標轉走件數"]
+    assert list(out["SKU"]) == ["1234", "5678", "1234"]
+    assert list(out["Site Code"]) == ["S01", "", "S05"]
+    assert list(out["目標轉走件數"]) == [4, 1000, 0]
+    assert any("負數" in w for w in warns)
+    assert any("合計" in w for w in warns)
+
+
+def test_parse_target_out_file_xlsx_and_missing_columns():
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["SKU", "目標轉走件數", "備註"])
+    ws.append([1234, 4, "只轉 4 件"])
+    ws.append([5678, None, "未填"])
+    buf = BytesIO()
+    wb.save(buf)
+    out, warns = parse_target_out_file(buf.getvalue(), "target.xlsx")
+    assert len(out) == 1
+    assert out.iloc[0]["SKU"] == "1234" and int(out.iloc[0]["目標轉走件數"]) == 4
+    assert any("未填" in w for w in warns)
+
+    try:
+        parse_target_out_file("SKU,其他\n1,2\n".encode("utf-8"), "bad.csv")
+    except ValueError as exc:
+        assert "目標轉走件數" in str(exc)
+    else:
+        raise AssertionError("expected ValueError for missing target column")
+
+
+def test_target_out_excel_guide_and_columns():
+    df = _df([
+        _row("S01", sku=1, stock=10, rp="ND"),
+        _row("S02", sku=1, sales=3, stock=0, rp="RF"),
+    ])
+    plan, out_df, in_df, sku_df, mch_df, stats, _ = transform_nd_transfer(
+        df, ["S01"], target_out_qty=[("S01", "1", 4)]
+    )
+    buf = generate_excel_nd_transfer(plan, out_df, in_df, sku_df, mch_df, stats)
+    wb = load_workbook(buf)
+    headers = [c.value for c in wb["轉貨單"][1]]
+    assert "轉出店 Shop Stock Qty (CM) 調前" in headers
+    assert "轉出店目標轉走件數 (件)" in headers
+    texts = [
+        str(cell.value) for row in wb["說明"].iter_rows() for cell in row if cell.value is not None
+    ]
+    assert any(t.strip() == "目標轉走件數" for t in texts)
+    assert any("已指定 1 項" in t and "少轉 6 件" in t for t in texts)
+    assert any("SKU 現有 10 件、目標轉走 4 件" in t for t in texts)
+    assert any("少轉 6 件" in t for t in texts)
+
+
 # 9. 墊片與模式登記
 
 def test_transformer_shim_and_registry():
     assert shim.build_nd_transfer_candidates is build_nd_transfer_candidates
     assert shim.transform_nd_transfer is transform_nd_transfer
     assert shim.generate_excel_nd_transfer is generate_excel_nd_transfer
+    assert shim.build_nd_transfer_target_rows is build_nd_transfer_target_rows
+    assert shim.parse_target_out_file is parse_target_out_file
     entry = MODE_REGISTRY["ND SKU with Stock Review(轉貨模式)"]
     assert entry["module"] == "modes.transfer_nd"
     assert entry["transform"] == "transform_nd_transfer"

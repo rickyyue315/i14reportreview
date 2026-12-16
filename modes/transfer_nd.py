@@ -27,22 +27,36 @@
 - 「Site Code × SKU」重複列一律停止計算（與 P90D 模式及調貨段同一準則）。
 - MCH 篩選（選填）：執行前可按 Adj. MCH1 排除部分分類（傳 None 或包含全部值＝不排除），
   對轉出與接收兩側同時生效；報表另附 MCH1 分類彙總（按 Adj. MCH1）。
+- 目標轉走件數（可選，``target_out_qty``）：除指定轉出店舖外，可按「Site Code × SKU」或只按
+  SKU（已選轉出店舖合計）指定轉走件數（例如 SKU 現有 10 件、目標轉走 4 件）；未指定者全數轉出，
+  目標高於庫存時以庫存為上限，目標 0 即不轉出；轉貨單另附「轉出店 Shop Stock Qty (CM) 調前」
+  與「轉出店目標轉走件數 (件)」欄供核對。
 
 90 日有貨準則（LM／LLM）與新品除外只適用 P90D 模式的轉出判定；ND 模式不看銷售記錄，
 不受此準則約束。分配、配對與彙總沿用 modes/transfer_p90d.py 的同一引擎（``nd_mode=True``），
 本模組只提供對外介面。
 """
+import pandas as pd
+
 from modes.transfer_p90d import (
+    _apply_mch_filter,
+    _first_nonblank,
+    _normalize_sites,
+    _prepare_transfer_base,
+    _source_pool,
     build_mch_options,
     build_transfer_candidates,
     generate_excel_p90d_transfer,
+    parse_target_out_file,
     receiver_limit_label,
     transform_p90d_transfer,
 )
 
 __all__ = [
     "build_nd_transfer_candidates",
+    "build_nd_transfer_target_rows",
     "build_mch_options",
+    "parse_target_out_file",
     "receiver_limit_label",
     "transform_nd_transfer",
     "generate_excel_nd_transfer",
@@ -67,6 +81,7 @@ def transform_nd_transfer(
     mch1_filter=None,
     receiver_limit: int | str | None = None,
     receiver_cap: bool = False,
+    target_out_qty=None,
 ):
     """依指定轉出店舖產生轉貨計畫（RP Type＝ND 且有庫存 → RP Type＝RF 且有銷售記錄的店舖）。
 
@@ -83,6 +98,10 @@ def transform_nd_transfer(
     14 日需求（Sold Qty (P90D) ÷ 90 × 14 無條件進位 − 調前庫存，最低 0），
     超出的餘量在尚有需求的接收店之間重新分配，仍未派完者列未分配（保留原店）。
 
+    ``target_out_qty``（可選）為目標轉走件數：可傳 DataFrame（欄位 Site Code〔選填〕、
+    SKU、目標轉走件數）、dict（key 為 ``(site, sku)`` 或 ``sku``）或序列；
+    未指定者全數轉出，目標高於庫存時以庫存為上限，目標 0 即不轉出。
+
     回傳 (plan_df, out_shop_df, in_shop_df, sku_df, mch_df, stats, warnings)。
     """
     return transform_p90d_transfer(
@@ -94,7 +113,66 @@ def transform_nd_transfer(
         nd_mode=True,
         receiver_limit=receiver_limit,
         receiver_cap=receiver_cap,
+        target_out_qty=target_out_qty,
     )
+
+
+_TARGET_ROWS_BY_SITE_COLUMNS = [
+    "轉出 Site Code", "Shop Name", "SKU", "SKU Desc", "現有庫存 (件)", "目標轉走件數",
+]
+_TARGET_ROWS_BY_SKU_COLUMNS = [
+    "SKU", "SKU Desc", "轉出店舖（Site Code）", "現有庫存 (件)", "目標轉走件數",
+]
+
+
+def build_nd_transfer_target_rows(
+    df_input,
+    transfer_out_sites: list[str],
+    shop_natures: list[str] | None = None,
+    mch1_filter=None,
+    by_site: bool = True,
+):
+    """目標轉走件數的填寫模板：已選轉出店舖的 RP Type＝ND 且有庫存列。
+
+    受 ``shop_natures`` 與 ``mch1_filter`` 影響（與執行時的轉出範圍同一口徑）。
+    ``by_site=True``：每個「Site Code × SKU」一列（欄位：轉出 Site Code、Shop Name、SKU、
+    SKU Desc、現有庫存 (件)、目標轉走件數）；``by_site=False``：每個 SKU 一列（欄位：SKU、
+    SKU Desc、轉出店舖（Site Code）、現有庫存 (件)、目標轉走件數，現有庫存＝已選店舖合計）。
+    「目標轉走件數」預設＝現有庫存（即全數轉走），使用者改細即只轉走指定件數。
+    """
+    columns = _TARGET_ROWS_BY_SITE_COLUMNS if by_site else _TARGET_ROWS_BY_SKU_COLUMNS
+    sites = _normalize_sites(transfer_out_sites)
+    if not sites:
+        return pd.DataFrame(columns=columns)
+    base, _warnings, meta = _prepare_transfer_base(df_input, shop_natures=shop_natures, require_rp=True)
+    if base.empty:
+        return pd.DataFrame(columns=columns)
+    base = _apply_mch_filter(base, mch1_filter=mch1_filter)
+    if base.empty:
+        return pd.DataFrame(columns=columns)
+    pool = _source_pool(base, True, meta)
+    pool = pool[pool["_site"].isin(sites)]
+    if pool.empty:
+        return pd.DataFrame(columns=columns)
+    if by_site:
+        g = pool.groupby(["_site", "_sku"], sort=True)
+        out = pd.DataFrame({
+            "轉出 Site Code": g.size().index.get_level_values(0),
+            "Shop Name": g["_name"].agg(_first_nonblank).values,
+            "SKU": g.size().index.get_level_values(1),
+            "SKU Desc": g["SKU Desc"].agg(_first_nonblank).values,
+            "現有庫存 (件)": g["_stock"].sum().round().astype(int).values,
+        })
+    else:
+        g = pool.groupby("_sku", sort=True)
+        out = pd.DataFrame({
+            "SKU": g.size().index,
+            "SKU Desc": g["SKU Desc"].agg(_first_nonblank).values,
+            "轉出店舖（Site Code）": g["_site"].agg(lambda s: "、".join(sorted(set(s)))).values,
+            "現有庫存 (件)": g["_stock"].sum().round().astype(int).values,
+        })
+    out["目標轉走件數"] = out["現有庫存 (件)"].astype(int)
+    return out[columns].reset_index(drop=True)
 
 
 def generate_excel_nd_transfer(

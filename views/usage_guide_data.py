@@ -209,7 +209,7 @@ MODE_QUICK_INFO = {
         "tag": "派貨型 · 清 ND（不分 OM）",
         "when": "把指定店舖的「RP Type＝ND」有庫存貨品全數轉出（不論有無銷量），按銷量比例派給全線有銷售的 RF 店舖（不分 OM）。",
         "diff": "屬派貨型、不分 OM；若只希望配給「同一個 OM」且真正有 Safety 缺口的 RF 店，請改用「ND 清貨轉貨(同 OM)」。",
-        "input_tip": "上傳後須勾選轉出店舖，必要時可先用 MCH 篩選排除特定大類。",
+        "input_tip": "上傳後須勾選轉出店舖，必要時可先用 MCH 篩選排除特定大類；如只想轉走部分庫存，可於步驟五指定「目標轉走件數」（例如現有 10 件、只轉 4 件）。",
         "first_sheet": "說明 → 轉貨單 → SKU 轉貨彙總",
         "required_cols": "共用必要欄位 + `Site Code`、`SKU`、`RP Type`、`Sold Qty (P90D)`、`Shop Stock Qty (CM)`（`RP Type` 缺失即停止；`Site Code × SKU` 不可重複）。",
     },
