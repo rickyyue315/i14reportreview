@@ -850,12 +850,13 @@ def _apply_target_out_qty(out_agg: pd.DataFrame,
 
 
 def parse_target_out_file(data, filename=""):
-    """讀取目標轉走清單（.xlsx／.csv），回傳 (正規化 DataFrame, 警告清單)。
+    """讀取目標轉走清單（.xlsx／.xls／.csv），回傳 (正規化 DataFrame, 警告清單)。
 
     欄位：``SKU``（必要）、``目標轉走件數``（必要）、``Site Code``（選填；填寫＝只限該店該 SKU，
     留空＝已選轉出店舖合計；亦接受 ``LOCATION``／``店舖``／``Shop Code``／``Store`` 等欄名）。
     支援欄名別字（例如「目標轉出件數」「轉出件數」）；欄名夾雜空白、全形或零寬字元亦可對應。
-    - ``.xlsx``：逐個工作表尋找具備必要欄位的一頁；``.csv``：依次試 UTF-8、UTF-8-SIG、Big5。
+    - ``.xlsx``／``.xls``：逐個工作表尋找具備必要欄位的一頁；``.xls`` 依次試 xlrd／calamine 引擎，
+      ``.csv``：依次試 UTF-8、UTF-8-SIG、Big5。
     - 空白 SKU／合計列、未填件數的列略過；非數字件數略過並列警告；負數視為 0；
       重複的「Site Code × SKU」以最後一筆為準。
     """
@@ -876,14 +877,31 @@ def parse_target_out_file(data, filename=""):
         if not candidates:
             raise ValueError("CSV 編碼無法辨識（已試 UTF-8 與 Big5）。")
     else:
-        try:
-            book = pd.ExcelFile(BytesIO(raw_bytes))
-        except Exception as exc:
-            raise ValueError(f"Excel 讀取失敗：{exc}") from exc
-        try:
-            candidates = [book.parse(sheet) for sheet in book.sheet_names]
-        finally:
-            book.close()
+        # .xlsx 預設用 openpyxl；.xls 預設用 xlrd，缺少 xlrd 時退回 calamine，
+        # 讓只安裝 python-calamine 的環境（例如 Docker／雲端部署）亦可讀取舊版 .xls。
+        _last_import_err: Exception | None = None
+        _frames: list[pd.DataFrame] | None = None
+        for _engine in (None, "calamine", "xlrd"):
+            try:
+                _kwargs = {} if _engine is None else {"engine": _engine}
+                _book = pd.ExcelFile(BytesIO(raw_bytes), **_kwargs)
+                try:
+                    _frames = [_book.parse(sheet) for sheet in _book.sheet_names]
+                finally:
+                    _book.close()
+                break
+            except ImportError as exc:
+                _last_import_err = exc
+                continue
+            except Exception as exc:
+                raise ValueError(f"Excel 讀取失敗：{exc}") from exc
+        if _frames is None:
+            raise ValueError(
+                "Excel 讀取失敗：缺少可讀取 .xls 的引擎（xlrd 或 python-calamine）。"
+                "請安裝 xlrd>=2.0.1，或將檔案另存為 .xlsx 後重新上載。"
+                + (f"（{_last_import_err}）" if _last_import_err else "")
+            )
+        candidates = _frames
 
     best: pd.DataFrame | None = None
     first_error: str | None = None

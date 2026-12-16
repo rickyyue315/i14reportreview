@@ -861,6 +861,37 @@ def test_parse_target_out_file_xlsx_and_missing_columns():
         raise AssertionError("expected ValueError for missing target column")
 
 
+def test_parse_target_out_file_xls_falls_back_to_calamine(monkeypatch):
+    """缺少 xlrd 時 .xls 會依次試 calamine 引擎（Docker／雲端只裝 python-calamine 亦可讀）。"""
+    seen_engines = []
+
+    class _FakeBook:
+        sheet_names = ["Report"]
+
+        def parse(self, sheet):
+            return pd.DataFrame(
+                [["HC71", 109035907018, 3]],
+                columns=["LOCATION", "SKU", "目標轉走件數"],
+            )
+
+        def close(self):
+            return None
+
+    def _fake_excel_file(buf, **kwargs):
+        seen_engines.append(kwargs.get("engine"))
+        if kwargs.get("engine") in (None, "xlrd"):
+            raise ImportError("Missing optional dependency 'xlrd'")
+        return _FakeBook()
+
+    monkeypatch.setattr(pd, "ExcelFile", _fake_excel_file)
+    out, warns = parse_target_out_file(b"dummy", "target.xls")
+    assert seen_engines == [None, "calamine"]
+    assert len(out) == 1
+    assert out.iloc[0]["Site Code"] == "HC71"
+    assert int(out.iloc[0]["目標轉走件數"]) == 3
+    assert not warns
+
+
 def test_target_out_excel_guide_and_columns():
     df = _df([
         _row("S01", sku=1, stock=10, rp="ND"),

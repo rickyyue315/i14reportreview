@@ -1,5 +1,14 @@
 # 版本記錄
 
+## v1.127.2 (2026-12-16)
+
+目標轉走清單支援舊版 `.xls`（Docker／雲端只裝 python-calamine 的環境亦可讀取）：
+
+- **引擎後備** — `parse_target_out_file` 讀取 Excel 時依次試預設引擎（.xlsx＝openpyxl、.xls＝xlrd）→ `calamine` → `xlrd`；缺少 xlrd 時自動改用 python-calamine，兩者皆缺才提示「缺少可讀取 .xls 的引擎…請安裝 xlrd 或另存為 .xlsx」
+- **依賴** — `requirements.txt` 新增 `xlrd>=2.0.1`（讀取舊版 .xls 目標清單）
+- **本機環境** — 已於 Python 3.14 環境安裝 `xlrd 2.0.2`；以 `複本 may 過多存貨.xls` 實測成功讀取 64 行、店舖 HC71、目標合計 404 件
+- **測試** — `tests/test_transfer_nd.py` 新增 1 個（模擬沒有 xlrd 時退回 `calamine` 引擎）；ND 與 P90D 轉貨測試 118 passed
+
 ## v1.127.1 (2026-12-16)
 
 目標轉走清單上載強化（修正「找不到必要欄位：目標轉走件數（已識別：SKU）」）：
