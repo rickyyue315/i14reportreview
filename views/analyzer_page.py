@@ -876,8 +876,8 @@ def _ndtr_target_out_selector(df_input, sites, shop_natures, mch1_filter, *, pre
             "📄 上載目標清單（.xlsx／.csv，選填）",
             type=["xlsx", "csv"],
             key=f"{prefix}target_file",
-            help="欄位：SKU（必要）、目標轉走件數（必要）；Site Code（選填；填寫＝只限該店該 SKU，"
-                 "留空＝已選轉出店舖合計）。如只填 SKU 而該 SKU 分佈於多間已選店舖，"
+            help="欄位：SKU（必要）、目標轉走件數（必要）；Site Code（選填；亦接受 LOCATION／店舖／Shop Code／Store 欄名；"
+                 "填寫＝只限該店該 SKU，留空＝已選轉出店舖合計）。如只填 SKU 而該 SKU 分佈於多間已選店舖，"
                  "會按各店可轉出庫存比例分配至各店。",
         )
         _uploaded_df = None

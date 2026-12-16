@@ -821,6 +821,24 @@ def test_parse_target_out_file_csv():
     assert any("合計" in w for w in warns)
 
 
+def test_parse_target_out_file_accepts_location_and_zero_width_header():
+    """目標清單以 LOCATION 標示店舖、欄名夾雜零寬字元／簡體寫法亦可讀取。"""
+    csv = (
+        "LOCATION,SKU,BRAND,DESCRIPTION,INPUT NO,目標\u200b轉走件數\n"
+        "HC71,109035907018,MAY,CONCEALER,4935421282659,3\n"
+        "HC71,109035907019,MAY,CONCEALER,4935421282666,4\n"
+    ).encode("utf-8")
+    out, warns = parse_target_out_file(csv, "target.csv")
+    assert list(out.columns) == ["Site Code", "SKU", "目標轉走件數"]
+    assert list(out["Site Code"]) == ["HC71", "HC71"]
+    assert list(out["目標轉走件數"]) == [3, 4]
+    assert not warns
+
+    csv_simplified = "店舖,SKU,目标转出件数\nS01,1234,2\n".encode("utf-8")
+    out2, _ = parse_target_out_file(csv_simplified, "target.csv")
+    assert list(out2.iloc[0][["Site Code", "SKU", "目標轉走件數"]]) == ["S01", "1234", 2]
+
+
 def test_parse_target_out_file_xlsx_and_missing_columns():
     from openpyxl import Workbook
     wb = Workbook()
@@ -838,7 +856,7 @@ def test_parse_target_out_file_xlsx_and_missing_columns():
     try:
         parse_target_out_file("SKU,其他\n1,2\n".encode("utf-8"), "bad.csv")
     except ValueError as exc:
-        assert "目標轉走件數" in str(exc)
+        assert "目標轉走件數" in str(exc) and "檔案欄位" in str(exc)
     else:
         raise AssertionError("expected ValueError for missing target column")
 

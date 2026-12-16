@@ -563,9 +563,9 @@ def _normalize_sites(values) -> set[str]:
 # ─── 目標轉走件數（可選）：正規化、套用與上載清單讀取 ───
 
 def _target_col_key(name) -> str:
-    """欄名比對鍵：全形轉半形、去空白與常見標點、轉小寫。"""
+    """欄名比對鍵：全形轉半形、去空白（含零寬字元）與常見標點、轉小寫。"""
     s = unicodedata.normalize("NFKC", str(name)).strip().lower()
-    for ch in " \t\r\n()（）[]【】{}_-／/\\:：.,，、":
+    for ch in "\u200b\u200c\u200d\ufeff\u00a0 \t\r\n()（）[]【】{}_-／/\\:：.,，、":
         s = s.replace(ch, "")
     return s
 
@@ -573,12 +573,15 @@ def _target_col_key(name) -> str:
 _TRANSFER_TARGET_ALIASES = {
     "Site Code": (
         "site code", "sitecode", "轉出 site code", "轉出sitecode", "轉出店舖", "轉出店",
-        "店舖", "店舖編號", "shop code", "site",
+        "店舖", "店舖編號", "shop code", "shop", "site", "location", "location code", "loc",
+        "store", "store code", "storecode", "店號", "分店", "店舖代號", "門市",
     ),
-    "SKU": ("sku", "貨品編號", "貨號", "item code", "item"),
+    "SKU": ("sku", "貨品編號", "貨號", "item code", "item", "itemcode", "產品編號"),
     _TRANSFER_TARGET_COLUMN: (
         "目標轉走件數", "目標轉出件數", "目標件數", "轉走件數", "轉出件數",
-        "目標轉走", "目標轉出", "target out qty", "target qty", "target quantity",
+        "目標轉走", "目標轉出", "目標數量", "目標轉走數量", "目標轉出數量",
+        "轉走數量", "轉出數量", "target out qty", "target qty", "target quantity",
+        "目标转走件数", "目标转出件数", "目标件数", "转走件数", "转出件数",
     ),
 }
 _TARGET_KEY_LOOKUP: dict[str, str] = {}
@@ -605,7 +608,8 @@ def _normalize_target_columns(frame: pd.DataFrame) -> pd.DataFrame:
     if missing:
         raise ValueError(
             "找不到必要欄位：" + "、".join(missing)
-            + "（已識別：" + ("、".join(str(c) for c in out.columns) or "無") + "）"
+            + "（檔案欄位：" + "、".join(str(c) for c in frame.columns)
+            + "；已識別：" + ("、".join(str(c) for c in out.columns) or "無") + "）"
         )
     if "Site Code" not in out.columns:
         out = out.assign(**{"Site Code": ""})
@@ -849,7 +853,8 @@ def parse_target_out_file(data, filename=""):
     """讀取目標轉走清單（.xlsx／.csv），回傳 (正規化 DataFrame, 警告清單)。
 
     欄位：``SKU``（必要）、``目標轉走件數``（必要）、``Site Code``（選填；填寫＝只限該店該 SKU，
-    留空＝已選轉出店舖合計）。支援欄名別字（例如「目標轉出件數」「轉出件數」）。
+    留空＝已選轉出店舖合計；亦接受 ``LOCATION``／``店舖``／``Shop Code``／``Store`` 等欄名）。
+    支援欄名別字（例如「目標轉出件數」「轉出件數」）；欄名夾雜空白、全形或零寬字元亦可對應。
     - ``.xlsx``：逐個工作表尋找具備必要欄位的一頁；``.csv``：依次試 UTF-8、UTF-8-SIG、Big5。
     - 空白 SKU／合計列、未填件數的列略過；非數字件數略過並列警告；負數視為 0；
       重複的「Site Code × SKU」以最後一筆為準。
