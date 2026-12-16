@@ -1,5 +1,13 @@
 # 版本記錄
 
+## v1.127.3 (2026-12-16)
+
+目標轉走清單支援以 `CONFIRMED` 作為目標件數欄：
+
+- **欄名別名** — 目標欄新增識別 `CONFIRMED`、`Confirmed Qty`、`Confirmed Quantity`、`Confirm Qty`、`確認件數`、`確認數量`、`覆實件數`、`覆實數量`（店舖確認後以 `CONFIRMED` 欄回覆件數的清單可直接上載；實測 `複本 may 過多存貨.xlsx` 與 `.xls` 兩個版本均讀取 64 行、店舖 HC71、目標合計 404 件）
+- **介面提示** — 上載清單說明補上 `CONFIRMED／確認件數／目標轉出件數` 欄名提示
+- **測試** — `tests/test_transfer_nd.py` 的欄名相容測試加入 `CONFIRMED` 欄案例；ND 與 P90D 轉貨測試 118 passed
+
 ## v1.127.2 (2026-12-16)
 
 目標轉走清單支援舊版 `.xls`（Docker／雲端只裝 python-calamine 的環境亦可讀取）：

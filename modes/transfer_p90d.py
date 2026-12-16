@@ -580,7 +580,9 @@ _TRANSFER_TARGET_ALIASES = {
     _TRANSFER_TARGET_COLUMN: (
         "目標轉走件數", "目標轉出件數", "目標件數", "轉走件數", "轉出件數",
         "目標轉走", "目標轉出", "目標數量", "目標轉走數量", "目標轉出數量",
-        "轉走數量", "轉出數量", "target out qty", "target qty", "target quantity",
+        "轉走數量", "轉出數量", "confirmed", "confirmed qty", "confirmed quantity",
+        "confirm qty", "confirm", "確認件數", "確認數量", "覆實件數", "覆實數量",
+        "target out qty", "target qty", "target quantity",
         "目标转走件数", "目标转出件数", "目标件数", "转走件数", "转出件数",
     ),
 }
@@ -852,8 +854,9 @@ def _apply_target_out_qty(out_agg: pd.DataFrame,
 def parse_target_out_file(data, filename=""):
     """讀取目標轉走清單（.xlsx／.xls／.csv），回傳 (正規化 DataFrame, 警告清單)。
 
-    欄位：``SKU``（必要）、``目標轉走件數``（必要）、``Site Code``（選填；填寫＝只限該店該 SKU，
-    留空＝已選轉出店舖合計；亦接受 ``LOCATION``／``店舖``／``Shop Code``／``Store`` 等欄名）。
+    欄位：``SKU``（必要）、``目標轉走件數``（必要；亦接受 ``CONFIRMED``／``確認件數`` 等欄名）、
+    ``Site Code``（選填；填寫＝只限該店該 SKU，留空＝已選轉出店舖合計；亦接受 ``LOCATION``／
+    ``店舖``／``Shop Code``／``Store`` 等欄名）。
     支援欄名別字（例如「目標轉出件數」「轉出件數」）；欄名夾雜空白、全形或零寬字元亦可對應。
     - ``.xlsx``／``.xls``：逐個工作表尋找具備必要欄位的一頁；``.xls`` 依次試 xlrd／calamine 引擎，
       ``.csv``：依次試 UTF-8、UTF-8-SIG、Big5。

@@ -838,6 +838,16 @@ def test_parse_target_out_file_accepts_location_and_zero_width_header():
     out2, _ = parse_target_out_file(csv_simplified, "target.csv")
     assert list(out2.iloc[0][["Site Code", "SKU", "目標轉走件數"]]) == ["S01", "1234", 2]
 
+    csv_confirmed = (
+        "LOCATION,SKU,BRAND,DESCRIPTION,INPUT NO,CONFIRMED\n"
+        "HC71,109035907018,MAY,CONCEALER,4935421282659,3\n"
+        "HC71,109035907019,MAY,CONCEALER,4935421282666,4\n"
+    ).encode("utf-8")
+    out3, warns3 = parse_target_out_file(csv_confirmed, "confirmed.csv")
+    assert list(out3["Site Code"]) == ["HC71", "HC71"]
+    assert list(out3["目標轉走件數"]) == [3, 4]
+    assert not warns3
+
 
 def test_parse_target_out_file_xlsx_and_missing_columns():
     from openpyxl import Workbook
