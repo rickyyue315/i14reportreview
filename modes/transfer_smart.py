@@ -21,6 +21,9 @@
 3. **硬性營運守衛**：
    - 澳門／香港邊界：``HD*`` 店舖不可調往香港（``HA*``／``HB*``／``HC*``），
      ``OM = Windy`` 來源只限調往 ``Windy`` 店舖。
+   - **可選放行「允許澳門調貨至香港」**（預設關閉，``allow_macau_to_hk``）：針對澳門存貨
+     大幅落後、需由澳門調回香港的 SKU，可選擇性放寬上述澳門→香港邊界（可再以
+     ``macau_to_hk_skus`` 限定只限指定 SKU；留空＝全部 SKU）；其餘守衛不變。
    - 單一角色守衛：同 SKU 內任何店舖不可同時為轉出與接收方。
    - 最高銷量保護：同 SKU 最高銷量 RF 店不作轉出來源；ND 店只作轉出、永不接收；0 銷量店不接收。
    - ``Shop Blocked Qty (CM)`` 沿用 ``_clean_dataframe`` 自動扣減；``Site Code × SKU`` 重複列即停止計算。
@@ -87,6 +90,7 @@ __all__ = [
     "smart_s3_intensity_label",
     "smart_sales_basis_label",
     "parse_priority_sites",
+    "parse_sku_list",
     "build_smart_mch_options",
     "transform_smart_transfer",
     "generate_excel_smart_transfer",
@@ -409,6 +413,23 @@ def parse_priority_sites(raw) -> set[str]:
     return out
 
 
+def parse_sku_list(raw) -> set[str]:
+    """解析使用者輸入的 SKU 清單（支援換行、逗號、分號、空白分隔；大小寫不敏感）。"""
+    if raw is None:
+        return set()
+    if isinstance(raw, str):
+        tokens = re.split(r"[\s,，;；、]+", raw.strip())
+        return {t.strip().upper() for t in tokens if t.strip()}
+    out: set[str] = set()
+    for item in raw:
+        if item is None:
+            continue
+        s = str(item).strip().upper()
+        if s:
+            out.add(s)
+    return out
+
+
 def build_smart_mch_options(df_input: pd.DataFrame, shop_natures: list[str] | None = None) -> list[str]:
     """列出可篩選的 Adj. MCH1 選項（供介面使用）。"""
     return build_mch_options(df_input, shop_natures=shop_natures)
@@ -428,11 +449,25 @@ def _is_windy_om(om: str) -> bool:
     return str(om or "").strip().upper() == "WINDY"
 
 
-def _is_cross_om_blocked(src_site: str, src_om: str, dst_site: str, dst_om: str) -> bool:
+def _is_macau_source(src_site: str, src_om: str) -> bool:
+    return _is_hd_site(src_site) or _is_windy_om(src_om)
+
+
+def _is_cross_om_blocked(
+    src_site: str,
+    src_om: str,
+    dst_site: str,
+    dst_om: str,
+    *,
+    allow_macau_to_hk: bool = False,
+) -> bool:
     """澳門／香港硬性限制（沿用 KiLo Reallocation）：
     - HD 店舖不可調往香港（HA／HB／HC）店舖；
     - Windy（澳門區）來源只可調往 Windy 店舖。
+    可選 ``allow_macau_to_hk`` 放行「澳門來源 → 香港店舖」（只針對適用 SKU 傳入 True）。
     """
+    if allow_macau_to_hk and _is_macau_source(src_site, src_om) and _is_hk_site(dst_site):
+        return False
     if _is_hd_site(src_site) and _is_hk_site(dst_site):
         return True
     if _is_windy_om(src_om) and not _is_windy_om(dst_om):
@@ -1286,6 +1321,7 @@ def _match_phase(
     source_to_dests: dict[str, set[str]],
     max_receive_sites_per_source: int | None,
     avoid_single_piece: bool,
+    allow_macau_to_hk: bool = False,
 ) -> list[dict[str, Any]]:
     """執行單一階段配對（Phase 1 同 OM 或 Phase 2 跨 OM），回傳本階段產生的轉貨行。"""
     phase_label = _PHASE_SAME_OM if same_om_only else _PHASE_CROSS_OM
@@ -1306,8 +1342,11 @@ def _match_phase(
         # 單一角色守衛
         if dst["site_key"] in transfer_sites or src["site_key"] in receive_sites:
             return False
-        # 澳門 HD / Windy 跨區硬性限制
-        if not same_om_only and _is_cross_om_blocked(src["site"], src["om"], dst["site"], dst["om"]):
+        # 澳門 HD / Windy 跨區硬性限制（可選：指定 SKU 放行澳門→香港）
+        if not same_om_only and _is_cross_om_blocked(
+            src["site"], src["om"], dst["site"], dst["om"],
+            allow_macau_to_hk=allow_macau_to_hk,
+        ):
             return False
         if max_receive_sites_per_source is not None:
             used = source_to_dests.get(src["site_key"], set())
@@ -1675,6 +1714,8 @@ def transform_smart_transfer(
     avoid_single_piece: bool = True,
     avoid_one_remainder: bool = True,
     priority_sites=None,
+    allow_macau_to_hk: bool = False,
+    macau_to_hk_skus=None,
     shop_natures: list[str] | None = None,
     mch1_filter: list[str] | None = None,
     ref_date=None,
@@ -1712,6 +1753,8 @@ def transform_smart_transfer(
     zero_keep_s2 = max(0, int(s2_zero_sales_keep))
     max_recv = int(max_receive_sites_per_source) if max_receive_sites_per_source and int(max_receive_sites_per_source) > 0 else None
     prio_set = parse_priority_sites(priority_sites)
+    allow_macau_hk = bool(allow_macau_to_hk)
+    macau_hk_sku_set = parse_sku_list(macau_to_hk_skus) if allow_macau_hk else set()
 
     if progress_callback:
         progress_callback(0.05, "檢核與清理 I14 資料...")
@@ -1735,6 +1778,15 @@ def transform_smart_transfer(
         if missing_prio:
             warnings.append(f"關注優先店舖中有 {len(missing_prio)} 間不在目前資料範圍內：{', '.join(missing_prio[:10])}。")
 
+    if allow_macau_hk and macau_hk_sku_set and not base.empty:
+        known_skus = {str(x).strip().upper() for x in base["_sku"].unique()}
+        missing_macau_skus = sorted(macau_hk_sku_set - known_skus)
+        if missing_macau_skus:
+            warnings.append(
+                f"「允許澳門調貨至香港」指定 SKU 中有 {len(missing_macau_skus)} 個不在目前資料範圍內："
+                f"{'、'.join(missing_macau_skus[:10])}。"
+            )
+
     if base.empty:
         empty_bundle = _empty_bundle(
             run_mode=norm_run,
@@ -1755,6 +1807,8 @@ def transform_smart_transfer(
             avoid_single_piece=bool(avoid_single_piece),
             avoid_one_remainder=bool(avoid_one_remainder),
             priority_sites=sorted(prio_set),
+            allow_macau_to_hk=allow_macau_hk,
+            macau_to_hk_skus=sorted(macau_hk_sku_set),
             ai={
                 "enabled": bool(ai_enabled),
                 "requested_model": str(ai_model or DECISION_MODEL_FREE_DEFAULT),
@@ -1985,6 +2039,11 @@ def transform_smart_transfer(
                 ):
                     sku_s3_intensity = ai_rec["s3_intensity"]
 
+        # 澳門→香港放行：未指定 SKU 名單＝全部 SKU；有指定時只限名單內的 SKU
+        sku_allow_macau_hk = allow_macau_hk and (
+            not macau_hk_sku_set or str(sku).strip().upper() in macau_hk_sku_set
+        )
+
         scenario_code, scenario_label = _resolve_sku_scenario(
             sku_d001_net, norm_run, sku_oos_strategy, d001_thr
         )
@@ -2030,6 +2089,7 @@ def transform_smart_transfer(
             source_to_dests=source_to_dests,
             max_receive_sites_per_source=max_recv,
             avoid_single_piece=bool(avoid_single_piece),
+            allow_macau_to_hk=sku_allow_macau_hk,
         )
         p1_lines = _post_process_phase_lines(
             p1_lines,
@@ -2056,6 +2116,7 @@ def transform_smart_transfer(
             source_to_dests=source_to_dests,
             max_receive_sites_per_source=max_recv,
             avoid_single_piece=bool(avoid_single_piece),
+            allow_macau_to_hk=sku_allow_macau_hk,
         )
         p2_lines = _post_process_phase_lines(
             p2_lines,
@@ -2177,6 +2238,14 @@ def transform_smart_transfer(
 
     s1_violations_total = int(sum(s1_violations_by_site.values()))
 
+    if allow_macau_hk:
+        if macau_hk_sku_set:
+            _macau_compare_note = f"已開啟澳門→香港選項（只限 {len(macau_hk_sku_set)} 個指定 SKU）"
+        else:
+            _macau_compare_note = "已開啟澳門→香港選項（全部 SKU）"
+    else:
+        _macau_compare_note = "澳門 HD／Windy 已限制不跨往香港"
+
     compare_df = pd.DataFrame(
         [
             {
@@ -2225,7 +2294,7 @@ def transform_smart_transfer(
                 "指標": "情景 1 防返貨合規檢查（低於 Safety 違規數）",
                 "方案 A：純同 OM": "0（100% 合規）" if s1_violations_total == 0 else f"{s1_violations_total}（異常）",
                 "方案 B：跨 OM（同 OM 優先）": "0（100% 合規）" if s1_violations_total == 0 else f"{s1_violations_total}（異常）",
-                "跨 OM 增量／變化": "澳門 HD／Windy 已限制不跨往香港",
+                "跨 OM 增量／變化": _macau_compare_note,
                 "說明": "情景 1 所有 RF 轉出店調後「淨庫存＋在途」嚴格不低於 Safety Stock",
             },
         ],
@@ -2276,6 +2345,8 @@ def transform_smart_transfer(
         "avoid_single_piece": bool(avoid_single_piece),
         "avoid_one_remainder": bool(avoid_one_remainder),
         "priority_sites": sorted(prio_set),
+        "allow_macau_to_hk": allow_macau_hk,
+        "macau_to_hk_skus": sorted(macau_hk_sku_set),
         "ai": ai_stats,
     }
 
@@ -2537,6 +2608,20 @@ def generate_excel_smart_transfer(
         )
     else:
         _ai_summary = "未開啟（純本機規則運算，0 資料外傳）"
+    if stats.get("allow_macau_to_hk"):
+        _macau_skus = [str(x) for x in (stats.get("macau_to_hk_skus") or [])]
+        if _macau_skus:
+            _macau_preview = "、".join(_macau_skus[:10])
+            if len(_macau_skus) > 10:
+                _macau_preview += f" 等 {len(_macau_skus)} 個"
+            _macau_desc = (
+                f"已開啟「允許澳門調貨至香港」選項：只限指定 {len(_macau_skus)} 個 SKU"
+                f"（{_macau_preview}）可由澳門 HD／Windy 調往香港 HA／HB／HC；其餘 SKU 仍禁止"
+            )
+        else:
+            _macau_desc = "已開啟「允許澳門調貨至香港」選項：全部 SKU 可由澳門 HD／Windy 來源調往香港 HA／HB／HC"
+    else:
+        _macau_desc = "已啟用（HD 店舖禁止調往香港 HA／HB／HC；Windy 來源只限 Windy 內部流轉）"
     _params = [
         ("運行模式", smart_run_mode_label(stats.get("run_mode"))),
         ("AI Decision Model 情景路由", _ai_summary),
@@ -2546,7 +2631,7 @@ def generate_excel_smart_transfer(
         ("情景 2 破 Safety 保底", f"有銷量低銷 RF 店最低保留 {int(stats.get('s2_min_keep', _DEFAULT_S2_MIN_KEEP))} 件；均衡水位上限 {int(stats.get('balance_cap_days', _DEFAULT_BALANCE_CAP_DAYS))} 日；零銷 RF 留 {int(stats.get('s2_zero_sales_keep', 0))} 件"),
         ("情景 3 集中強度", smart_s3_intensity_label(stats.get("s3_intensity"))),
         ("銷量計算口徑", f"{smart_sales_basis_label(stats.get('sales_basis'))}（分母 {int(stats.get('sales_days', 90))} 日）"),
-        ("澳門／香港區域限制", "已啟用（HD 店舖禁止調往香港 HA／HB／HC；Windy 來源只限 Windy 內部流轉）"),
+        ("澳門／香港區域限制", _macau_desc),
         ("關注優先店舖", "、".join(prio_list) if prio_list else "未指定"),
         ("Shop Nature 篩選", nature_label),
         ("MCH 篩選", mch_filter_label),
@@ -2558,6 +2643,12 @@ def generate_excel_smart_transfer(
         "【情景 3：D001 無貨 — 集中銷售調撥】ND 與無銷售 RF 店全數轉出（新品保護可開關）；低銷售 RF 店依「標準集中」（極低銷全出、一般低銷取 Safety×50% 與 7 日銷量較小值保留）或「極致集中」盡量轉出，按 transfer_rules 階梯集中配給高銷量 RF 店舖。",
         "【安全守衛與後處理】同 SKU 最高銷量 RF 店不作轉出；ND 永不接收；0 銷量店不接收；同一店舖不兼任轉出與接收；Shop Blocked Qty (CM) 已預先扣減；後處理消除 1 件零碎轉貨並避免來源剩 1 件（情景 1 帶 Cap Guard，零違規）。",
     ]
+    if stats.get("allow_macau_to_hk"):
+        _logic.append(
+            "【澳門調貨至香港（選用）】已按選項放寬澳門→香港邊界：澳門 HD／Windy 來源可調往香港 HA／HB／HC"
+            + ("（只限本檔指定 SKU）" if stats.get("macau_to_hk_skus") else "（全部 SKU）")
+            + "；其餘地區限制（Windy 來源只限 Windy 內部流轉的其餘情況）與所有安全守衛不變。"
+        )
     _tips = [
         "先看「方案對比摘要」與「SKU 情景與對比總表」，判斷跨 OM 帶來的滿足率提升是否值得額外跨區物流。",
         "若採納同 OM 方案，直接執行「轉貨單（同OM版）」；若採納跨 OM 方案，執行「轉貨單（跨OM版-同OM優先）」，並可把「跨OM增量明細」獨立交予主管審批。",

@@ -15,6 +15,7 @@ from transformer import (
     SMART_TRANSFER_MODE_NAME,
     generate_excel_smart_transfer,
     parse_priority_sites,
+    parse_sku_list,
     transform_smart_transfer,
 )
 
@@ -317,6 +318,70 @@ def test_hd_and_windy_blocked_from_transferring_to_hk():
     assert cross.iloc[0]["轉出 Site Code"] == "HD02"
     assert cross.iloc[0]["接收 Site Code"] == "HD03"
     assert delta.empty  # 跨往香港完全被攔截！
+
+
+def test_allow_macau_to_hk_option_and_sku_whitelist():
+    """選用「允許澳門調貨至香港」：預設阻擋；開啟後可放行全部或指定 SKU（其餘 SKU 仍阻擋）。"""
+    assert parse_sku_list("110940603001, 110940604002\n110940605003") == {
+        "110940603001", "110940604002", "110940605003",
+    }
+
+    df = _make_df([
+        # SKU 1：澳門 HD02（Windy）ND 20 件；澳門 HD03 缺 5；香港 HA02 缺 15
+        {"SKU": "110940603001", "Site Code": "HD02", "OM": "Windy", "RP Type": "ND", "Shop Stock Qty (CM)": 20, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"SKU": "110940603001", "Site Code": "HD03", "OM": "Windy", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 30},
+        {"SKU": "110940603001", "Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 15, "Sold Qty (P90D)": 90},
+        # SKU 2：相同結構，用作未被列入名單的對照
+        {"SKU": "110940604002", "Site Code": "HD02", "OM": "Windy", "RP Type": "ND", "Shop Stock Qty (CM)": 20, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"SKU": "110940604002", "Site Code": "HD03", "OM": "Windy", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 30},
+        {"SKU": "110940604002", "Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 15, "Sold Qty (P90D)": 90},
+    ])
+
+    # 預設關閉：即使提供 SKU 名單亦不放行
+    b_default, _ = transform_smart_transfer(
+        df, run_mode="s2", avoid_one_remainder=False, macau_to_hk_skus="110940603001",
+    )
+    assert b_default["stats"]["allow_macau_to_hk"] is False
+    assert b_default["plan_cross_delta_df"].empty
+
+    # 開啟但只限 SKU 1：SKU 1 可由 HD02 調往香港 HA02，SKU 2 仍被攔截
+    b_white, warns = transform_smart_transfer(
+        df, run_mode="s2", avoid_one_remainder=False,
+        allow_macau_to_hk=True, macau_to_hk_skus="110940603001",
+    )
+    assert b_white["stats"]["allow_macau_to_hk"] is True
+    assert b_white["stats"]["macau_to_hk_skus"] == ["110940603001"]
+    delta = b_white["plan_cross_delta_df"]
+    assert set(delta["SKU"]) == {"110940603001"}
+    hk_rows = delta[(delta["轉出 Site Code"] == "HD02") & (delta["接收 Site Code"] == "HA02")]
+    assert len(hk_rows) == 1
+    assert int(hk_rows.iloc[0]["轉貨數量 (件)"]) > 0
+    # 同 OM 的澳門內部調撥（HD02→HD03）仍保留
+    same = b_white["plan_same_om_df"]
+    assert int(same[same["SKU"] == "110940603001"]["轉貨數量 (件)"].sum()) >= 5
+    assert not warns or all("指定 SKU" not in w for w in warns)
+    # Excel 說明頁反映選項
+    buf = generate_excel_smart_transfer(b_white)
+    wb = openpyxl.load_workbook(buf)
+    guide_text = "\n".join(
+        str(c.value) for row in wb["說明"].iter_rows() for c in row if c.value is not None
+    )
+    assert "允許澳門調貨至香港" in guide_text
+    assert "110940603001" in guide_text
+
+    # 開啟且不填名單：全部 SKU 均可澳門→香港
+    b_all, _ = transform_smart_transfer(
+        df, run_mode="s2", avoid_one_remainder=False, allow_macau_to_hk=True,
+    )
+    delta_all = b_all["plan_cross_delta_df"]
+    assert set(delta_all["SKU"]) == {"110940603001", "110940604002"}
+    assert ((delta_all["轉出 Site Code"] == "HD02") & (delta_all["接收 Site Code"] == "HA02")).any()
+    # 指定不存在的 SKU 名單：不放行並提示
+    b_missing, warns_missing = transform_smart_transfer(
+        df, run_mode="s2", allow_macau_to_hk=True, macau_to_hk_skus="NON-EXISTENT",
+    )
+    assert b_missing["plan_cross_delta_df"].empty
+    assert any("NON-EXISTENT" in w for w in warns_missing)
 
 
 # ─── 共用守衛：Shop Blocked 扣減、重複停止、關注優先店、近月口徑 ─────────────

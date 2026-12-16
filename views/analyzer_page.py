@@ -4977,6 +4977,8 @@ if uploaded_file is not None:
         _smart_avoid_single = True
         _smart_avoid_rem1 = True
         _smart_priority_sites_text = ""
+        _smart_allow_macau_hk = False
+        _smart_macau_hk_skus = ""
         _smart_mch1_filter = None
         _smart_ai_enabled = False
         _smart_ai_model = DECISION_MODEL_FREE_DEFAULT
@@ -5550,7 +5552,7 @@ if uploaded_file is not None:
                     <div style="border-left: 4px solid #c026d3; background: linear-gradient(135deg, #fdf4ff 0%, #fae8ff 100%); padding: 10px 14px; border-radius: 8px; margin-bottom: 10px;">
                         <div style="font-size: 16px; font-weight: 700; color: #86198f;">⚡ 步驟一：選擇你的營運情景（一鍵套用，毋須懂技術參數）</div>
                         <div style="font-size: 13px; color: #a21caf; margin-top: 2px;">
-                            點選最符合目前需要的按鈕，系統即自動填好所有規則；每次執行都會<b>同時計算「純同 OM」與「跨 OM（同 OM 優先）」</b>供直接對比，且澳門 HD 固定不去香港。
+                            點選最符合目前需要的按鈕，系統即自動填好所有規則；每次執行都會<b>同時計算「純同 OM」與「跨 OM（同 OM 優先）」</b>供直接對比。澳門 HD／Windy 預設不去香港；如同別 SKU 因澳門大幅落後需要由澳門調回香港，可於「步驟四：進階設定」開啟<b>「允許澳門調貨至香港」</b>（可自選指定 SKU）。
                         </div>
                     </div>
                     """,
@@ -5745,7 +5747,7 @@ if uploaded_file is not None:
                             key="smart_ai_api_key_override",
                         )
 
-            with st.expander("🛠️ 步驟四：進階設定（銷量口徑、關注優先店舖、後處理優化）", expanded=False):
+            with st.expander("🛠️ 步驟四：進階設定（銷量口徑、關注優先店舖、澳門→香港、後處理優化）", expanded=False):
                 _adv1, _adv2 = st.columns(2)
                 with _adv1:
                     _sb_map = {v: k for k, v in SMART_SALES_BASIS_LABELS.items()}
@@ -5795,6 +5797,25 @@ if uploaded_file is not None:
                         value=True,
                         key="smart_avoid_rem1",
                     )
+                st.markdown("---")
+                st.markdown("**🌉 澳門調貨至香港（選用，預設關閉）**")
+                _smart_allow_macau_hk = st.checkbox(
+                    "允許澳門調貨至香港（放寬澳門 HD／Windy 來源 → 香港 HA／HB／HC 店舖）",
+                    value=False,
+                    key="smart_allow_macau_hk",
+                    help="針對個別 SKU 澳門大幅落後、需要由澳門調回香港的情況。開啟後，全部 SKU（或下方指定 SKU）可突破原本「澳門不去香港」限制；Safety、最高銷量保護、單一角色等安全守衛維持不變。",
+                )
+                if _smart_allow_macau_hk:
+                    _smart_macau_hk_skus = st.text_area(
+                        "只限指定 SKU（選填；留空＝全部 SKU）",
+                        value="",
+                        height=88,
+                        placeholder="輸入或貼上 SKU，以換行、逗號或空格分隔，例如：110940603001, 110940604002",
+                        key="smart_macau_hk_skus_text",
+                        help="只限名單內的 SKU 可由澳門調往香港；未列入的 SKU 維持原本「澳門不去香港」限制。",
+                    )
+                else:
+                    _smart_macau_hk_skus = ""
 
         _is_overstock_mode = (mode == "Overstock Review")
         _is_carry_mode = (mode == "Carry SKU Review")
@@ -6151,6 +6172,8 @@ if uploaded_file is not None:
                         avoid_single_piece=_smart_avoid_single,
                         avoid_one_remainder=_smart_avoid_rem1,
                         priority_sites=_smart_priority_sites_text,
+                        allow_macau_to_hk=_smart_allow_macau_hk,
+                        macau_to_hk_skus=_smart_macau_hk_skus,
                         shop_natures=selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
                         mch1_filter=_smart_mch1_filter,
                         ai_enabled=_smart_ai_enabled,
@@ -7653,7 +7676,10 @@ if uploaded_file is not None:
                     f"運行方式：{smart_run_mode_label(_sst.get('run_mode'))}",
                     f"D001 門檻：> {int(_sst.get('d001_threshold', 0)):,} 件有貨",
                     f"情景分佈：S1({int(_sst.get('s1_skus', 0)):,}) · S2({int(_sst.get('s2_skus', 0)):,}) · S3({int(_sst.get('s3_skus', 0)):,})",
-                    "澳門 HD／Windy 不跨港",
+                    (
+                        "已開啟澳門→香港" + ("（指定 SKU）" if _sst.get("macau_to_hk_skus") else "（全部 SKU）")
+                        if _sst.get("allow_macau_to_hk") else "澳門 HD／Windy 不跨港"
+                    ),
                 ],
                 blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
             )

@@ -244,7 +244,7 @@ MODE_QUICK_INFO = {
         "pill_class": "pill-fuchsia",
         "tag": "智能分流 · 已引入 AI 協助 · 同步對比同／跨 OM",
         "when": "無須手動挑轉出店，由系統按每個 SKU 的 D001 有貨／無貨自動分流三大情景（守 Safety 均衡、破 Safety 均衡、集中銷售），已引入 AI 協助為 D001 無貨 SKU 建議合適情景，並一次比較「純同 OM」與「跨 OM（同 OM 優先）」。",
-        "diff": "結合 KiLo Reallocation 規則與 I14 倉庫／在途欄位：情景 1 嚴守調後（淨＋在途）≥ Safety 防返貨；情景 2 破 Safety 均衡留 2 件保底；情景 3 零銷全出、低銷標準集中予高銷店；全程限制澳門 HD／Windy 不去香港。",
+        "diff": "結合 KiLo Reallocation 規則與 I14 倉庫／在途欄位：情景 1 嚴守調後（淨＋在途）≥ Safety 防返貨；情景 2 破 Safety 均衡留 2 件保底；情景 3 零銷全出、低銷標準集中予高銷店；預設限制澳門 HD／Windy 不去香港，可選開啟「允許澳門調貨至香港」（全部或指定 SKU）由澳門調回香港。",
         "input_tip": "D001 門檻預設 0 件（可自訂），無貨策略可選平均分配或集中銷售，亦可手動鎖定單一情景試算或指定關注優先店舖。",
         "first_sheet": "方案對比摘要 → SKU 情景與對比總表 → 轉貨單（同OM版／跨OM版-同OM優先）",
         "required_cols": "共用必要欄位 + `Site Code`、`SKU`、`Sold Qty (P90D)`、`Shop Stock Qty (CM)`、`RP Type`、`Adj. Safety Stock`（建議含 `D001 Net Stock Qty (CM)`、`OM`、`Shop On Order PO Qty (CM)`、`Shop Pending Receive`）。",

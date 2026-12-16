@@ -216,7 +216,7 @@ MODE_CATALOG: dict[str, dict[str, str]] = {
         "category": CAT_TRANSFER,
         "tag": "✨ 智能分流 · 已引入 AI 協助",
         "desc": "無須手動挑轉出店，按 D001 有貨／無貨自動分流三大情景（守 Safety 均衡、破 Safety 均衡、集中銷售），已引入 AI 協助情景判斷（選用，全脫敏），同步輸出「純同 OM」與「跨 OM（同 OM 優先）」對比。",
-        "diff": "全程限制澳門 HD／Windy 不跨往香港；情景 1 嚴守調後（淨＋在途）≥ Safety 防返貨；步驟三 B 可開啟 AI 協助判斷 D001 無貨情景。",
+        "diff": "預設限制澳門 HD／Windy 不跨往香港（可選開啟「允許澳門調貨至香港」並以 SKU 名單指定放行）；情景 1 嚴守調後（淨＋在途）≥ Safety 防返貨；步驟三 B 可開啟 AI 協助判斷 D001 無貨情景。",
         "first_sheet": "方案對比摘要 → SKU 情景與對比總表 → 轉貨單",
         "req_cols": "共用必要欄位 ＋ Site Code、Sold Qty (P90D)、Shop Stock Qty (CM)、RP Type、Adj. Safety Stock（建議含 D001 Net Stock、OM、在途欄）。",
         "keywords": "智能 情景 調撥 轉貨 d001 om 澳門 ai 預設",

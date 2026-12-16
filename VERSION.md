@@ -1,5 +1,15 @@
 # 版本記錄
 
+## v1.126.8 (2026-12-16)
+
+智能情景調撥（轉貨模式）新增選用「允許澳門調貨至香港」選項（預設關閉；不開啟時輸出與舊版完全相同）：
+
+- **原因** — 個別 SKU 澳門大幅落後，需要由澳門調回香港；原本「澳門 HD／Windy 不去香港」硬性守衛令該批貨無法配對
+- **開關** — 「🛠️ 步驟四：進階設定」新增勾選項「允許澳門調貨至香港」（`transform_smart_transfer(..., allow_macau_to_hk=True)`），可另填「只限指定 SKU」（`macau_to_hk_skus`，支援換行／逗號／空白分隔，留空＝全部 SKU；名單以外的 SKU 仍維持原「澳門不去香港」限制）；指定 SKU 不在目前資料範圍時列 warning
+- **規則** — 只放寬「澳門來源（`HD*` 或 `OM=Windy`）→ 香港接收店（`HA*`／`HB*`／`HC*`）」；只於跨 OM 階段生效，同 OM 優先、Safety 底線、最高銷量保護、單一角色守衛與後處理全部不變
+- **輸出** — `stats` 新增 `allow_macau_to_hk`、`macau_to_hk_skus`；方案對比摘要合規列備註、Excel 說明頁參數與核心邏輯按開關顯示；結果頁參數列同步顯示「已開啟澳門→香港（全部／指定 SKU）」；使用說明、模式卡與教學參數表文字一併更新
+- **測試** — `tests/test_transfer_smart.py` 新增 1 個（覆蓋預設關閉、指定 SKU 名單、全部 SKU、不存在 SKU 警告與 Excel 說明頁）；`tests/test_transfer_smart.py` 18 passed、`test_ui_components.py`／`test_guide_image.py` 11 passed
+
 ## v1.126.7 (2026-12-14)
 
 - 
