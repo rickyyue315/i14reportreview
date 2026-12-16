@@ -351,6 +351,10 @@ def test_allow_macau_to_hk_option_and_sku_whitelist():
     )
     assert b_white["stats"]["allow_macau_to_hk"] is True
     assert b_white["stats"]["macau_to_hk_skus"] == ["110940603001"]
+    assert int(b_white["stats"]["macau_to_hk_qty"]) == 15
+    assert int(b_white["stats"]["macau_to_hk_lines"]) == 1
+    assert int(b_white["stats"]["macau_source_qty"]) > 0
+    assert int(b_default["stats"]["macau_to_hk_qty"]) == 0
     delta = b_white["plan_cross_delta_df"]
     assert set(delta["SKU"]) == {"110940603001"}
     hk_rows = delta[(delta["轉出 Site Code"] == "HD02") & (delta["接收 Site Code"] == "HA02")]

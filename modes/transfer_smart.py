@@ -1990,6 +1990,9 @@ def transform_smart_transfer(
     followup_rows: list[dict[str, Any]] = []
     scenario_sku_counts = {SMART_RUN_S1: 0, SMART_RUN_S2: 0, SMART_RUN_S3: 0}
     s1_violations_by_site: dict[str, int] = {}
+    macau_source_qty_total = 0
+    macau_to_hk_lines_total = 0
+    macau_to_hk_qty_total = 0
 
     # 預先組出各店基本資料供店舖彙總使用
     site_meta_map: dict[str, tuple[str, str, str, str]] = {}
@@ -2069,6 +2072,11 @@ def transform_smart_transfer(
 
         total_src_init = sum(s["initial_transferable"] for s in sources)
         total_dst_init = sum(d["initial_needed"] for d in receivers)
+        if sku_allow_macau_hk:
+            macau_source_qty_total += sum(
+                s["initial_transferable"] for s in sources
+                if _is_macau_source(s["site"], s["om"])
+            )
         urgent_zero_sites = {
             d["site_key"] for d in receivers if d["net_stock"] == 0 and d["total_avail"] == 0
         }
@@ -2130,6 +2138,13 @@ def transform_smart_transfer(
             ln["_dst"]["site_key"] for ln in (p1_lines + p2_lines)
             if ln["_dst"]["site_key"] in urgent_zero_sites and ln["qty"] > 0
         })
+        macau_to_hk_lines = [
+            ln for ln in (p1_lines + p2_lines)
+            if _is_macau_source(ln["_src"]["site"], ln["_src"]["om"])
+            and _is_hk_site(ln["_dst"]["site"])
+        ]
+        macau_to_hk_lines_total += len(macau_to_hk_lines)
+        macau_to_hk_qty_total += sum(ln["qty"] for ln in macau_to_hk_lines)
 
         # 情景 1 自我稽核：驗證沒有任何 RF 來源在調後總可用庫存低於 Safety
         if scenario_code == SMART_RUN_S1:
@@ -2326,6 +2341,9 @@ def transform_smart_transfer(
         "cross_om_in_sites": cross_in_sites,
         "s1_safety_violations": s1_violations_total,
         "followup_count": len(followup_df),
+        "macau_source_qty": int(macau_source_qty_total),
+        "macau_to_hk_lines": int(macau_to_hk_lines_total),
+        "macau_to_hk_qty": int(macau_to_hk_qty_total),
         # 參數快照
         "run_mode": norm_run,
         "oos_strategy": norm_oos,
@@ -2394,6 +2412,9 @@ def _empty_bundle(**params) -> dict[str, Any]:
         "cross_om_in_sites": 0,
         "s1_safety_violations": 0,
         "followup_count": 0,
+        "macau_source_qty": 0,
+        "macau_to_hk_lines": 0,
+        "macau_to_hk_qty": 0,
         **params,
     }
     return {

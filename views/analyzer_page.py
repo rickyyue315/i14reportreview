@@ -5552,7 +5552,7 @@ if uploaded_file is not None:
                     <div style="border-left: 4px solid #c026d3; background: linear-gradient(135deg, #fdf4ff 0%, #fae8ff 100%); padding: 10px 14px; border-radius: 8px; margin-bottom: 10px;">
                         <div style="font-size: 16px; font-weight: 700; color: #86198f;">⚡ 步驟一：選擇你的營運情景（一鍵套用，毋須懂技術參數）</div>
                         <div style="font-size: 13px; color: #a21caf; margin-top: 2px;">
-                            點選最符合目前需要的按鈕，系統即自動填好所有規則；每次執行都會<b>同時計算「純同 OM」與「跨 OM（同 OM 優先）」</b>供直接對比。澳門 HD／Windy 預設不去香港；如同別 SKU 因澳門大幅落後需要由澳門調回香港，可於「步驟四：進階設定」開啟<b>「允許澳門調貨至香港」</b>（可自選指定 SKU）。
+                            點選最符合目前需要的按鈕，系統即自動填好所有規則；每次執行都會<b>同時計算「純同 OM」與「跨 OM（同 OM 優先）」</b>供直接對比。澳門 HD／Windy 預設不去香港；如同別 SKU 因澳門大幅落後需要由澳門調回香港，可於下方勾選<b>「允許澳門調貨至香港」</b>（可自選指定 SKU）。
                         </div>
                     </div>
                     """,
@@ -5591,6 +5591,36 @@ if uploaded_file is not None:
                         key="smart_d001_threshold",
                         help="預設 0（只有 D001 = 0 件才當無貨）；如想把倉存很低的貨（例如 ≤ 10 件）提早視作無貨來破 Safety 或集中銷售，可直接調高此數。",
                     ))
+
+            with st.container(border=True):
+                _macau_opt_col1, _macau_opt_col2 = st.columns([1.5, 2])
+                with _macau_opt_col1:
+                    st.markdown(
+                        '<div style="font-size:14px;font-weight:700;color:#0f766e;margin-bottom:2px;">🌉 澳門調貨至香港（選用，預設關閉）</div>',
+                        unsafe_allow_html=True,
+                    )
+                    _smart_allow_macau_hk = st.checkbox(
+                        "允許澳門調貨至香港（放寬澳門 HD／Windy 來源 → 香港 HA／HB／HC 店舖）",
+                        value=False,
+                        key="smart_allow_macau_hk",
+                        help="針對個別 SKU 澳門大幅落後、需要由澳門調回香港的情況。開啟後，全部 SKU（或右方指定 SKU）可突破原本「澳門不去香港」限制；Safety、最高銷量保護、單一角色等安全守衛維持不變。",
+                    )
+                with _macau_opt_col2:
+                    if _smart_allow_macau_hk:
+                        _smart_macau_hk_skus = st.text_area(
+                            "只限指定 SKU（選填；留空＝全部 SKU）",
+                            value="",
+                            height=88,
+                            placeholder="輸入或貼上 SKU，以換行、逗號或空格分隔，例如：110940603001, 110940604002",
+                            key="smart_macau_hk_skus_text",
+                            help="只限名單內的 SKU 可由澳門調往香港；未列入的 SKU 維持原本「澳門不去香港」限制。",
+                        )
+                    else:
+                        st.caption(
+                            "維持原本「澳門 HD／Windy 不去香港」限制。如同別 SKU 因澳門大幅落後需要由澳門調回香港，"
+                            "可勾選左方選項；勾選後可再填指定 SKU，只放行該批貨。"
+                        )
+                        _smart_macau_hk_skus = ""
 
             with st.expander("⚙️ 步驟二：進階情景微調（已按所選情景自動填好，一般用家無須展開）", expanded=False):
                 st.caption("如需手動覆寫上述情景的個別細節（例如調整均衡天數、低銷最低保底件數或集中上限），可在此微調。")
@@ -5747,7 +5777,7 @@ if uploaded_file is not None:
                             key="smart_ai_api_key_override",
                         )
 
-            with st.expander("🛠️ 步驟四：進階設定（銷量口徑、關注優先店舖、澳門→香港、後處理優化）", expanded=False):
+            with st.expander("🛠️ 步驟四：進階設定（銷量口徑、關注優先店舖、後處理優化）", expanded=False):
                 _adv1, _adv2 = st.columns(2)
                 with _adv1:
                     _sb_map = {v: k for k, v in SMART_SALES_BASIS_LABELS.items()}
@@ -5797,25 +5827,6 @@ if uploaded_file is not None:
                         value=True,
                         key="smart_avoid_rem1",
                     )
-                st.markdown("---")
-                st.markdown("**🌉 澳門調貨至香港（選用，預設關閉）**")
-                _smart_allow_macau_hk = st.checkbox(
-                    "允許澳門調貨至香港（放寬澳門 HD／Windy 來源 → 香港 HA／HB／HC 店舖）",
-                    value=False,
-                    key="smart_allow_macau_hk",
-                    help="針對個別 SKU 澳門大幅落後、需要由澳門調回香港的情況。開啟後，全部 SKU（或下方指定 SKU）可突破原本「澳門不去香港」限制；Safety、最高銷量保護、單一角色等安全守衛維持不變。",
-                )
-                if _smart_allow_macau_hk:
-                    _smart_macau_hk_skus = st.text_area(
-                        "只限指定 SKU（選填；留空＝全部 SKU）",
-                        value="",
-                        height=88,
-                        placeholder="輸入或貼上 SKU，以換行、逗號或空格分隔，例如：110940603001, 110940604002",
-                        key="smart_macau_hk_skus_text",
-                        help="只限名單內的 SKU 可由澳門調往香港；未列入的 SKU 維持原本「澳門不去香港」限制。",
-                    )
-                else:
-                    _smart_macau_hk_skus = ""
 
         _is_overstock_mode = (mode == "Overstock Review")
         _is_carry_mode = (mode == "Carry SKU Review")
@@ -7689,6 +7700,26 @@ if uploaded_file is not None:
                     for _w in _swarns:
                         st.warning(_w)
             _ai_st = _sst.get("ai") or {}
+            if _sst.get("allow_macau_to_hk"):
+                _m2h_qty = int(_sst.get("macau_to_hk_qty", 0))
+                _m2h_lines = int(_sst.get("macau_to_hk_lines", 0))
+                _macau_src_qty = int(_sst.get("macau_source_qty", 0))
+                _m2h_scope = (
+                    f"只限指定 {len(_sst.get('macau_to_hk_skus') or [])} 個 SKU"
+                    if _sst.get("macau_to_hk_skus") else "全部 SKU"
+                )
+                if _m2h_qty > 0:
+                    st.success(
+                        f"🌉 **已開啟「允許澳門調貨至香港」（{_m2h_scope}）**：本次共有 **{_m2h_lines:,} 筆、{_m2h_qty:,} 件**"
+                        "由澳門 HD／Windy 調往香港 HA／HB／HC 店舖（可在轉貨單以轉出／接收 Site Code 篩選核對）。"
+                    )
+                else:
+                    st.info(
+                        f"🌉 **已開啟「允許澳門調貨至香港」（{_m2h_scope}），但本次沒有澳門→香港配對。**"
+                        f"澳門來源可轉出（已計入情景規則）**{_macau_src_qty:,} 件**，"
+                        "但香港接收店在本次情景下沒有未滿足需求（已由同 OM／其他店補足，或已計入在途 PO 與均衡水位），"
+                        "所以無須由澳門調回香港。如要針對指定 SKU 試算，請在 SKU 名單只填該批 SKU 並改用其他情景／調低均衡水位再試。"
+                    )
             if _ai_st.get("enabled"):
                 _ai_usd = float(_ai_st.get("estimated_cost_usd", 0.0))
                 _ai_hkd = _ai_usd * 7.8
