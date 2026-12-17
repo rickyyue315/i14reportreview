@@ -1515,25 +1515,26 @@ def _post_process_phase_lines(
             for ln in list(src_lines):
                 if id(ln) in to_remove or ln["qty"] != 1:
                     continue
-                # 策略 A：由同來源其他 qty >= 3 的行勻 1 件（不影響關注優先店舖）
-                donor = next(
-                    (
-                        other for other in src_lines
-                        if id(other) != id(ln)
-                        and id(other) not in to_remove
-                        and other["qty"] >= 3
-                        and not other["_dst"].get("is_priority_site")
-                    ),
-                    None,
-                )
-                if donor is not None:
-                    donor["qty"] -= 1
-                    donor["_dst"]["received_in"] -= 1
-                    donor["_dst"]["needed_qty"] += 1
-                    ln["qty"] += 1
-                    ln["_dst"]["received_in"] += 1
-                    ln["_dst"]["needed_qty"] = max(0, ln["_dst"]["needed_qty"] - 1)
-                    continue
+                # 策略 A：由同來源其他 qty >= 3 的行勻 1 件（須確保目標店仍有未滿足需求，且不影響關注優先店舖）
+                if ln["_dst"]["needed_qty"] >= 1:
+                    donor = next(
+                        (
+                            other for other in src_lines
+                            if id(other) != id(ln)
+                            and id(other) not in to_remove
+                            and other["qty"] >= 3
+                            and not other["_dst"].get("is_priority_site")
+                        ),
+                        None,
+                    )
+                    if donor is not None:
+                        donor["qty"] -= 1
+                        donor["_dst"]["received_in"] -= 1
+                        donor["_dst"]["needed_qty"] += 1
+                        ln["qty"] += 1
+                        ln["_dst"]["received_in"] += 1
+                        ln["_dst"]["needed_qty"] -= 1
+                        continue
 
                 # 策略 B：非關注優先店的 1 件行併入同來源銷量最高且尚有需求的接收行
                 if ln["_dst"].get("is_priority_site"):

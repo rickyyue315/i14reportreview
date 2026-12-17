@@ -310,3 +310,11 @@ def test_ssr_om_consult_summary_empty_when_no_target_increase():
     assert list(out.columns) == ["Site Code", "Shop Name", "OM", "增加 Safety SKU 數", "Safety Qty Change 合計"]
     assert ssr_om_consult_summary(None).empty
     assert ssr_om_consult_summary(pd.DataFrame({"SKU": ["A1"]})).empty
+
+
+def test_safety_review_context_bar_and_typo_regression():
+    page = Path(__file__).resolve().parents[1] / "views" / "analyzer_page.py"
+    src = page.read_text(encoding="utf-8-sig")
+    assert '"target": "目標總量重分配 (Target)"' in src
+    assert src.count('"target_safety":') >= 2
+    assert "如同別" not in src

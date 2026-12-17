@@ -936,3 +936,45 @@ def test_transformer_shim_and_registry():
     assert entry["module"] == "modes.transfer_nd"
     assert entry["transform"] == "transform_nd_transfer"
     assert entry["generate_excel"] == "generate_excel_nd_transfer"
+
+
+def test_target_out_site_code_case_insensitive():
+    """目標轉走清單的 Site Code 大小寫不敏感，小寫 ha01 應可對應來源 HA01。"""
+    df = pd.DataFrame([
+        _row("HA01", "110940603001", rp="ND", stock=10, sales=0),
+        _row("HA02", "110940603001", rp="RF", stock=2, sales=30),
+    ])
+    csv_bytes = "LOCATION,SKU,CONFIRMED\nha01,110940603001,4\n".encode("utf-8")
+    parsed, parse_warns = parse_target_out_file(csv_bytes, "target.csv")
+    assert not parse_warns
+    assert parsed.iloc[0]["Site Code"] == "HA01"
+    plan, _, _, _, _, stats, warns = transform_nd_transfer(
+        df, transfer_out_sites=["HA01"], target_out_qty=parsed,
+    )
+    assert stats["out_qty"] == 4
+    assert int(plan["轉貨數量 (件)"].sum()) == 4
+    assert not any("找不到" in w for w in warns)
+
+
+def test_normalize_target_columns_handles_duplicate_headers():
+    """來源檔含重複欄名（如兩欄 SKU 或兩欄 CONFIRMED）時只取第一欄，不應崩潰。"""
+    from modes.transfer_p90d import _normalize_target_columns
+
+    raw = pd.DataFrame(
+        [["HA01", "110940603001", "IGNORED_SKU", 4, 99]],
+        columns=["LOCATION", "SKU", "SKU", "CONFIRMED", "CONFIRMED"],
+    )
+    norm = _normalize_target_columns(raw)
+    assert list(norm.columns) == ["Site Code", "SKU", "目標轉走件數"]
+    assert norm.iloc[0]["SKU"] == "110940603001"
+    assert int(norm.iloc[0]["目標轉走件數"]) == 4
+
+
+def test_ndtr_uploader_accepts_xls_and_guards_invalid_upload():
+    """介面 ND 轉貨目標清單上載框應支援 .xls，且失敗／空檔時須阻擋執行按鈕。"""
+    import pathlib
+
+    src = pathlib.Path("views/analyzer_page.py").read_text(encoding="utf-8-sig")
+    assert 'type=["xlsx", "xls", "csv"]' in src
+    assert "_invalid_ndtr_target = (mode == _NDTR_MODE and _ndtr_target_invalid)" in src
+    assert "disabled=(_missing_transfer_sites or _invalid_ndtr_target)" in src

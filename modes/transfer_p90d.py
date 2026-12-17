@@ -598,14 +598,17 @@ def _normalize_target_columns(frame: pd.DataFrame) -> pd.DataFrame:
     回傳只含 `Site Code`（可能為空字串）、`SKU`、`目標轉走件數` 的 DataFrame；
     缺少必要欄位時拋 ValueError（訊息列出已識別欄位）。
     """
-    mapping: dict = {}
+    selected_pos: list[int] = []
+    selected_names: list[str] = []
     used: set[str] = set()
-    for col in frame.columns:
+    for pos, col in enumerate(frame.columns):
         target = _TARGET_KEY_LOOKUP.get(_target_col_key(col))
         if target and target not in used:
-            mapping[col] = target
+            selected_pos.append(pos)
+            selected_names.append(target)
             used.add(target)
-    out = frame[list(mapping)].rename(columns=mapping)
+    out = frame.iloc[:, selected_pos].copy()
+    out.columns = selected_names
     missing = [c for c in ("SKU", _TRANSFER_TARGET_COLUMN) if c not in out.columns]
     if missing:
         raise ValueError(
@@ -701,7 +704,7 @@ def _normalize_target_out_qty(target_out_qty) -> tuple[dict[tuple[str, str], int
         except (TypeError, ValueError):
             pass
         txt = str(raw).strip()
-        return "" if txt.lower() in ("nan", "none") else txt
+        return "" if txt.lower() in ("nan", "none") else txt.upper()
 
     def _apply(site_raw, sku_raw, qty_raw) -> None:
         sku = _clean_sku(sku_raw)
@@ -775,14 +778,14 @@ def _apply_target_out_qty(out_agg: pd.DataFrame,
     work["_site"] = work["_site"].astype(str)
     qty_arr = work["qty"].astype(float).to_numpy(copy=True)
     index_of: dict[tuple[str, str], int] = {
-        (site, sku): i for i, (site, sku) in enumerate(zip(work["_site"], work["_sku"]))
+        (site.strip().upper(), sku): i for i, (site, sku) in enumerate(zip(work["_site"], work["_sku"]))
     }
     over: list[str] = []
     unknown: list[str] = []
     explicit_idx: set[int] = set()
 
     for (site, sku), target in sorted(site_map.items()):
-        idx = index_of.get((site, sku))
+        idx = index_of.get((site.strip().upper(), sku))
         if idx is None:
             unknown.append(f"{site} / SKU {sku}")
             continue
@@ -943,6 +946,8 @@ def parse_target_out_file(data, filename=""):
         site_txt = "" if (site_raw is None or (not isinstance(site_raw, str) and pd.isna(site_raw))) else str(site_raw).strip()
         if site_txt.lower() in ("nan", "none"):
             site_txt = ""
+        else:
+            site_txt = site_txt.upper()
         try:
             qty = _target_qty_number(qty_raw, sku=sku_norm, strict=False)
         except ValueError:
@@ -1008,7 +1013,7 @@ def _empty_transfer(warnings: list[str], receiver_limit: int | str | None = None
 def _with_total_row(df: pd.DataFrame, total: dict) -> pd.DataFrame:
     row = {c: total.get(c) for c in df.columns}
     row[df.columns[0]] = "總計"
-    out = pd.concat([df, pd.DataFrame([row], columns=df.columns)], ignore_index=True)
+    out = pd.DataFrame({c: df[c].tolist() + [row[c]] for c in df.columns})
     for c in df.columns:
         if pd.api.types.is_integer_dtype(df[c]):
             out[c] = out[c].astype("Int64")

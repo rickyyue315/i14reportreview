@@ -1498,7 +1498,7 @@ def _build_low_stock_item_class_summary(sku_monthly_analysis: pd.DataFrame) -> p
     df[ic_col] = df[ic_col].apply(
         lambda v: "New SKU" if pd.isna(v) or str(v).lower() in ("nan", "none", "nat", "") else str(v)
     )
-    counts = df.groupby(ic_col, dropna=False).agg(
+    counts = df.groupby(ic_col, dropna=False, observed=False).agg(
         低存貨SKU隻數=("SKU", "nunique")
     ).reset_index()
     counts[ic_col] = counts[ic_col].apply(

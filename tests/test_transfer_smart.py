@@ -673,3 +673,43 @@ def test_openrouter_missing_api_key_gracefully_falls_back_to_rules(monkeypatch):
     )
     assert bundle["stats"]["same_om_qty"] > 0
     assert any("OPENROUTER_API_KEY" in w for w in warns)
+
+
+def test_post_process_strategy_a_respects_receiver_needed_qty():
+    """後處理策略 A（勻 1 件）須確認目標店仍有未滿足需求（needed_qty >= 1），不可令接收店超收。"""
+    from modes.transfer_smart import _post_process_phase_lines
+
+    src = {"site": "HA01", "site_key": "HA01", "net_stock": 10, "transferred_out": 4,
+           "transferable_qty": 6, "total_avail": 10, "safety": 2, "safety_floor_strict": True}
+    dst_full = {"site": "HA02", "site_key": "HA02", "sales": 30.0, "received_in": 1,
+                "needed_qty": 0, "is_priority_site": False}
+    dst_big = {"site": "HA03", "site_key": "HA03", "sales": 90.0, "received_in": 3,
+               "needed_qty": 0, "is_priority_site": False}
+
+    lines = [
+        {"_src": src, "_dst": dst_full, "qty": 1},
+        {"_src": src, "_dst": dst_big, "qty": 3},
+    ]
+    out = _post_process_phase_lines(lines, avoid_single_piece=True, avoid_one_remainder=False)
+    by_dst = {ln["_dst"]["site"]: ln["qty"] for ln in out}
+    # dst_full 已達需求上限（needed_qty == 0），不可被策略 A 強行加至 2 件
+    assert by_dst == {"HA02": 1, "HA03": 3}
+    assert dst_full["received_in"] == 1
+    assert dst_full["needed_qty"] == 0
+
+    # 當 dst_need 仍有需求（needed_qty >= 1）時，策略 A 應正常從 qty>=3 行勻 1 件湊成 2 件
+    dst_need = {"site": "HA04", "site_key": "HA04", "sales": 30.0, "received_in": 1,
+                "needed_qty": 2, "is_priority_site": False}
+    dst_donor = {"site": "HA05", "site_key": "HA05", "sales": 90.0, "received_in": 3,
+                 "needed_qty": 0, "is_priority_site": False}
+    lines2 = [
+        {"_src": src, "_dst": dst_need, "qty": 1},
+        {"_src": src, "_dst": dst_donor, "qty": 3},
+    ]
+    out2 = _post_process_phase_lines(lines2, avoid_single_piece=True, avoid_one_remainder=False)
+    by_dst2 = {ln["_dst"]["site"]: ln["qty"] for ln in out2}
+    assert by_dst2 == {"HA04": 2, "HA05": 2}
+    assert dst_need["received_in"] == 2
+    assert dst_need["needed_qty"] == 1
+    assert dst_donor["received_in"] == 2
+    assert dst_donor["needed_qty"] == 1

@@ -910,9 +910,10 @@ def _transfer_mch_filter(df_input, shop_natures, *, prefix, step_label="步驟�
 def _ndtr_target_out_selector(df_input, sites, shop_natures, mch1_filter, *, prefix="ndtr_"):
     """ND 轉貨步驟五：目標轉走件數（可選；預設全數轉走）。
 
-    方法一：上載清單（.xlsx／.csv，欄位 SKU、目標轉走件數，Site Code 選填）優先；
+    方法一：上載清單（.xlsx／.xls／.csv，欄位 SKU、目標轉走件數，Site Code 選填）優先；
     方法二：直接在自動帶入的表格修改「目標轉走件數」（預設＝現有庫存）。
-    回傳 canonical DataFrame（Site Code、SKU、目標轉走件數）或 None（未指定）。
+    回傳 ``(target_df, upload_invalid)``：``target_df`` 為 canonical DataFrame（Site Code、SKU、目標轉走件數）
+    或 None（未指定）；``upload_invalid`` 為 True 代表已上載檔案但讀取失敗或沒有有效目標列。
     """
     _src_cols = ["Site Code", "SKU", "目標轉走件數"]
     st.markdown("#### 🎯 步驟五：目標轉走件數（可選，預設全數轉走）")
@@ -923,12 +924,12 @@ def _ndtr_target_out_selector(df_input, sites, shop_natures, mch1_filter, *, pre
     )
     if not sites:
         st.caption("ℹ️ 請先於步驟一選擇轉出店舖，系統會按已選店舖的 ND 庫存列出可設定目標的 SKU。")
-        return None
+        return None, False
 
     with st.expander("🎯 設定目標轉走件數（可選；不設定＝全數轉走）", expanded=False):
         _upload = st.file_uploader(
-            "📄 上載目標清單（.xlsx／.csv，選填）",
-            type=["xlsx", "csv"],
+            "📄 上載目標清單（.xlsx／.xls／.csv，選填）",
+            type=["xlsx", "xls", "csv"],
             key=f"{prefix}target_file",
             help="欄位：SKU（必要）、目標轉走件數（必要；亦接受 CONFIRMED／確認件數／目標轉出件數）；"
                  "Site Code（選填；亦接受 LOCATION／店舖／Shop Code／Store 欄名；填寫＝只限該店該 SKU，"
@@ -941,12 +942,12 @@ def _ndtr_target_out_selector(df_input, sites, shop_natures, mch1_filter, *, pre
                 _uploaded_df, _target_warns = parse_target_out_file(_upload.getvalue(), _upload.name)
             except Exception as _target_err:
                 st.error(f"❌ 目標清單讀取失敗：{_target_err}")
-                return None
+                return None, True
             for _w in _target_warns:
                 st.warning(_w)
             if _uploaded_df is None or _uploaded_df.empty:
                 st.caption("⚠️ 上載清單沒有可用的目標列；請修正後重新上載，或移除檔案改用下方表格。")
-                return None
+                return None, True
             _n_site_rows = int((_uploaded_df["Site Code"].astype(str).str.strip() != "").sum())
             st.caption(
                 f"已讀取 **{len(_uploaded_df):,} 項目標**（涉及 **{_uploaded_df['SKU'].nunique():,} 個 SKU**；"
@@ -957,7 +958,7 @@ def _ndtr_target_out_selector(df_input, sites, shop_natures, mch1_filter, *, pre
             if len(_uploaded_df) > 20:
                 st.caption(f"（只預覽前 20 列，實際讀取 {len(_uploaded_df):,} 列）")
             st.caption("已上載目標清單：以清單為準，下方表格不再顯示；如要改用表格修改，請先移除上載檔案。")
-            return _uploaded_df
+            return _uploaded_df, False
 
         st.markdown("**或直接在下方修改「目標轉走件數」（預設＝現有庫存，即全數轉走）**")
         _gran_options = {
@@ -992,7 +993,7 @@ def _ndtr_target_out_selector(df_input, sites, shop_natures, mch1_filter, *, pre
         _tpl = st.session_state.get(f"{prefix}target_tpl")
         if _tpl is None or _tpl.empty:
             st.info("已選店舖（按目前 Shop Nature／MCH 篩選）沒有符合條件的 ND 有庫存列，無須設定目標轉走件數。")
-            return None
+            return None, False
         if len(_tpl) > 1000:
             st.warning(
                 f"共 {len(_tpl):,} 列，表格較大，載入與編輯會較慢；建議改用上方的清單上載方式。"
@@ -1017,7 +1018,7 @@ def _ndtr_target_out_selector(df_input, sites, shop_natures, mch1_filter, *, pre
             },
         )
         if _edited is None or _edited.empty:
-            return None
+            return None, False
         _edited = _edited.reset_index(drop=True)
         _orig = pd.to_numeric(_edited["現有庫存 (件)"], errors="coerce").fillna(0).round().astype(int)
         _target_num = pd.to_numeric(_edited["目標轉走件數"], errors="coerce")
@@ -1026,7 +1027,7 @@ def _ndtr_target_out_selector(df_input, sites, shop_natures, mch1_filter, *, pre
         _changed_mask = (~_blank_mask) & (_target_int != _orig)
         if not bool(_changed_mask.any()):
             st.caption("目前未修改任何列 → 全部 SKU 照舊全數轉走（無須設定）。")
-            return None
+            return None, False
         _changed = _edited[_changed_mask].copy()
         _changed_targets = _target_int[_changed_mask].clip(lower=0)
         _neg_n = int((_target_int[_changed_mask] < 0).sum())
@@ -1054,7 +1055,7 @@ def _ndtr_target_out_selector(df_input, sites, shop_natures, mch1_filter, *, pre
             f"✅ 已指定 **{len(_out):,} 項**目標轉走件數（原庫存 {_orig_sum:,} 件 → 目標轉走 {_tgt_sum:,} 件，"
             f"{_diff_txt}）；未修改的列照舊全數轉走。"
         )
-        return _out
+        return _out, False
 
 
 def _transfer_mch_breakdown(df_input, shop_natures, *, nd_mode):
@@ -2348,11 +2349,19 @@ if uploaded_file is not None:
                     "safety_mode": safety_mode_value,
                     "safety_basis": _ss_safety_basis,
                     "safety_days": dict(_ss_safety_days),
+                    "service_level": _ss_service_key,
+                    "rates_overstock": dict(rates_overstock or {}),
+                    "rates_oos": dict(rates_oos or {}),
+                    "target_safety": sorted((str(k), int(v)) for k, v in (_ss_target_map or {}).items()),
                     "dimension": _ss_dimension,
                     "momentum": bool(_ss_momentum_on),
+                    "momentum_bounds": tuple(_ss_momentum_bounds) if _ss_momentum_bounds is not None else None,
                     "band_floor": dict(_ss_band_floor or {}),
                     "deadband_units": int(_ss_deadband_units or 0),
                     "max_drop_pct": _ss_max_drop_pct,
+                    "sales_oos_days": _ss_sales_oos,
+                    "sales_overstock_days": _ss_sales_over,
+                    "sales_overstock_min_units": _ss_sales_minu,
                     "mtd_date": str(mtd_date),
                     "shop_natures": sorted(selected_shop_natures),
                 }
@@ -2382,11 +2391,19 @@ if uploaded_file is not None:
                 "safety_mode": safety_mode_value,
                 "safety_basis": _ss_safety_basis,
                 "safety_days": dict(_ss_safety_days),
+                "service_level": _ss_service_key,
+                "rates_overstock": dict(rates_overstock or {}),
+                "rates_oos": dict(rates_oos or {}),
+                "target_safety": sorted((str(k), int(v)) for k, v in (_ss_target_map or {}).items()),
                 "dimension": _ss_dimension,
                 "momentum": bool(_ss_momentum_on),
+                "momentum_bounds": tuple(_ss_momentum_bounds) if _ss_momentum_bounds is not None else None,
                 "band_floor": dict(_ss_band_floor or {}),
                 "deadband_units": int(_ss_deadband_units or 0),
                 "max_drop_pct": _ss_max_drop_pct,
+                "sales_oos_days": _ss_sales_oos,
+                "sales_overstock_days": _ss_sales_over,
+                "sales_overstock_min_units": _ss_sales_minu,
                 "mtd_date": str(mtd_date),
                 "shop_natures": sorted(selected_shop_natures),
             }
@@ -2397,6 +2414,7 @@ if uploaded_file is not None:
             _run_basis_label = {
                 "rate": "月銷倍率 (X/Y)", "turnday": "周轉天數 (按 Nature)",
                 "envelope": "雙基準包絡 (取較嚴)", "service": "服務水平 (統計)",
+                "target": "目標總量重分配 (Target)",
             }.get(st.session_state.get("combined_basis", "turnday"), "周轉天數 (按 Nature)")
             _ss_applied_days = _ss_applied_snap.get("safety_days") or _ss_safety_days
             _ss_applied_dir = "只可增加" if _ss_applied_snap.get("safety_mode") == "increase_only" else "可加可減"
@@ -5230,6 +5248,7 @@ if uploaded_file is not None:
         _ndtr_receiver_limit = "auto"
         _ndtr_receiver_cap = False
         _ndtr_target_out = None
+        _ndtr_target_invalid = False
         _ndclr_sites = []
         _ndclr_mch1_filter = None
         _ndclr_scope = "zero"
@@ -5508,7 +5527,7 @@ if uploaded_file is not None:
                 st.caption("目前設定 → 每間接收店最多收其 14 日需求量；派不完的餘貨保留於原店舖。")
             else:
                 st.caption("目前設定 → 不設上限，盡量把轉出貨品全數派完（建議）。")
-            _ndtr_target_out = _ndtr_target_out_selector(
+            _ndtr_target_out, _ndtr_target_invalid = _ndtr_target_out_selector(
                 df_input,
                 _ndtr_sites,
                 selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
@@ -5839,7 +5858,7 @@ if uploaded_file is not None:
                     <div style="border-left: 4px solid #c026d3; background: linear-gradient(135deg, #fdf4ff 0%, #fae8ff 100%); padding: 10px 14px; border-radius: 8px; margin-bottom: 10px;">
                         <div style="font-size: 16px; font-weight: 700; color: #86198f;">⚡ 步驟一：選擇你的營運情景（一鍵套用，毋須懂技術參數）</div>
                         <div style="font-size: 13px; color: #a21caf; margin-top: 2px;">
-                            點選最符合目前需要的按鈕，系統即自動填好所有規則；每次執行都會<b>同時計算「純同 OM」與「跨 OM（同 OM 優先）」</b>供直接對比。澳門 HD／Windy 預設不去香港；如同別 SKU 因澳門大幅落後需要由澳門調回香港，可於下方勾選<b>「允許澳門調貨至香港」</b>（可自選指定 SKU）。
+                            點選最符合目前需要的按鈕，系統即自動填好所有規則；每次執行都會<b>同時計算「純同 OM」與「跨 OM（同 OM 優先）」</b>供直接對比。澳門 HD／Windy 預設不去香港；如個別 SKU 因澳門大幅落後需要由澳門調回香港，可於下方勾選<b>「允許澳門調貨至香港」</b>（可自選指定 SKU）。
                         </div>
                     </div>
                     """,
@@ -5904,7 +5923,7 @@ if uploaded_file is not None:
                         )
                     else:
                         st.caption(
-                            "維持原本「澳門 HD／Windy 不去香港」限制。如同別 SKU 因澳門大幅落後需要由澳門調回香港，"
+                            "維持原本「澳門 HD／Windy 不去香港」限制。如個別 SKU 因澳門大幅落後需要由澳門調回香港，"
                             "可勾選左方選項；勾選後可再填指定 SKU，只放行該批貨。"
                         )
                         _smart_macau_hk_skus = ""
@@ -6169,10 +6188,13 @@ if uploaded_file is not None:
             mode in (_OP90DT_MODE, _NDTR_MODE, _NDCLR_MODE, _FCLR_MODE)
             and not (_op90dt_sites or _ndtr_sites or _ndclr_sites or _fclr_sites)
         )
+        _invalid_ndtr_target = (mode == _NDTR_MODE and _ndtr_target_invalid)
         if _missing_transfer_sites:
             st.error("🚫 尚未選擇「轉出／清貨店舖」：請先回到上方橙框位置點選至少 1 間店舖（或按「全選全部候選店舖」），下方的執行按鈕才會解鎖。")
+        if _invalid_ndtr_target:
+            st.error("🚫 已上載的「目標轉走清單」讀取失敗或沒有有效資料列：請修正後重新上載，或移除該檔案以改為全數轉走。")
         if st.button("⚙️ 執行報表轉換與分析", type="primary", width='stretch',
-                     disabled=_missing_transfer_sites):
+                     disabled=(_missing_transfer_sites or _invalid_ndtr_target)):
             _prog2 = st.progress(0, text="處理中... 0% | 開始處理...")
             _t0_2 = time.time()
 
