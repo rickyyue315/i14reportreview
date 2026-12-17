@@ -1,5 +1,14 @@
 # 版本記錄
 
+## v1.127.4 (2026-12-17)
+
+Safety Stock Review 新增指定店舖加大 Safety 網頁重點提示（HB87／HC72／HB41）：
+
+- **結果頁重點提示** — 只要結果涉及 HB87、HC72、HB41 且 `Safety Qty Change > 0`（建議增加 Safety），結果頁頂部顯示橙色提醒框，逐店列明 OM、受影響 SKU 數與增加件數，提醒需要特別留意、最好先向相關 OM 查詢；只作提示，不影響任何建議值計算與 Excel 匯出
+- **表內標示** — 「店舖問題 SKU」及「By Shop」表涉及上述店舖的加大 Safety 列／店舖另加顯示欄「特別提示」（⚠️ 特別留意：加大 Safety 前請先向相關 OM 查詢）；「店舖問題 SKU」tab 另顯示警告條列出涉及店舖
+- **實作** — `views/analyzer_helpers.py` 新增 `SSR_OM_CONSULT_SITES`、`SSR_OM_CONSULT_NOTE`、`ssr_om_consult_mask`、`ssr_om_consult_summary`（Site Code 去空白、大小寫不計；多 OM 以「、」連接）；`views/analyzer_page.py` 新增 `_render_ssr_om_consult_notice` 及結果頁／表格標示；README 與 README.public 補充說明
+- **測試** — `tests/test_analyzer_helpers.py` 新增 4 個（站點常數、加大判定與空值、彙總排序／OM 合併／重複 SKU 計數、無命中空表）；相關測試 69 passed
+
 ## v1.127.3 (2026-12-16)
 
 目標轉走清單支援以 `CONFIRMED` 作為目標件數欄：

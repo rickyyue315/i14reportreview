@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import hashlib
+import html
 import calendar
 import math
 import re
@@ -119,6 +120,7 @@ from openpyxl import load_workbook
 from io import BytesIO
 from version import __version__
 from views.analyzer_helpers import (
+    SSR_OM_CONSULT_NOTE,
     app_last_updated_hkt,
     build_hybrid_params,
     canonical_site_codes,
@@ -126,6 +128,8 @@ from views.analyzer_helpers import (
     hybrid_params_changed,
     pick_source_sheet,
     read_source_excel,
+    ssr_om_consult_mask,
+    ssr_om_consult_summary,
 )
 from views.ui_components import (
     is_mode_processed,
@@ -454,6 +458,30 @@ st.markdown("""
     background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%);
     border: 2px solid #10b981;
 }
+.ssr-om-consult-box {
+    background: linear-gradient(135deg, #fff7ed 0%, #fef2f2 100%);
+    border: 2px solid #f97316;
+    border-left: 7px solid #dc2626;
+    border-radius: 12px;
+    padding: 0.85rem 1.05rem;
+    margin: 0.6rem 0 0.9rem 0;
+}
+.ssr-om-consult-title {
+    font-size: 0.98rem;
+    font-weight: 800;
+    color: #b91c1c;
+    margin-bottom: 0.35rem;
+}
+.ssr-om-consult-row {
+    font-size: 0.88rem;
+    line-height: 1.65;
+    color: #7c2d12;
+}
+.ssr-om-consult-foot {
+    font-size: 0.8rem;
+    color: #9a3412;
+    margin-top: 0.35rem;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -544,6 +572,32 @@ _SKU_ASSORTMENT_MODE = SKU_ASSORTMENT_MODE_NAME
 # 指定店舖變體的兩種指定方式：單一店舖（原有）／多店舖群組（合併為同一區域計算）
 _SHOP_SIMPLIFY_SITE_SINGLE = "單一店舖"
 _SHOP_SIMPLIFY_SITE_GROUP = "多店舖群組（視為同一區域）"
+
+
+def _render_ssr_om_consult_notice(om_summary) -> None:
+    """Safety Stock Review：如結果涉及指定店舖（HB87／HC72／HB41）建議加大 Safety，顯示重點提示。"""
+    if om_summary is None or om_summary.empty:
+        return
+    _rows = []
+    for _, _r in om_summary.iterrows():
+        _site = html.escape(str(_r.get("Site Code", "")).strip())
+        _name = html.escape(str(_r.get("Shop Name", "")).strip())
+        _om = html.escape(str(_r.get("OM", "")).strip() or "未提供")
+        _skus = int(_r.get("增加 Safety SKU 數", 0) or 0)
+        _qty = int(_r.get("Safety Qty Change 合計", 0) or 0)
+        _label = f"{_site} {_name}".strip()
+        _rows.append(
+            f'<div class="ssr-om-consult-row">・<b>{_label}</b>（OM：{_om}）：'
+            f'{_skus:,} 個 SKU 建議加大 Safety，合計 <b>+{_qty:,} 件</b></div>'
+        )
+    st.markdown(
+        '<div class="ssr-om-consult-box">'
+        '<div class="ssr-om-consult-title">⚠️ 重點提示：以下店舖建議加大 Safety，需要特別留意 — 最好先向相關 OM 查詢</div>'
+        + "".join(_rows)
+        + f'<div class="ssr-om-consult-foot">此提示只作提醒，不影響建議值計算；{html.escape(SSR_OM_CONSULT_NOTE)}後再提交或執行。</div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
 
 
 def _render_transfer_mode_guide(mode_key: str) -> None:
@@ -2320,6 +2374,8 @@ if uploaded_file is not None:
             raw_df = st.session_state.combined_raw_df
             categories = st.session_state.combined_categories
             excel_data = st.session_state.combined_excel_data
+            _ss_om_summary = ssr_om_consult_summary(raw_df)
+            _ss_om_sites = set(_ss_om_summary["Site Code"]) if not _ss_om_summary.empty else set()
 
             _ss_cur_snap = {
                 "scenario": _ss_scenario_label,
@@ -2367,6 +2423,8 @@ if uploaded_file is not None:
                 is_stale=_ss_is_stale,
             )
             _top_download_button(excel_data, "I14 Safety Stock Review", "dl_top_combined", disabled=_ss_is_stale)
+
+            _render_ssr_om_consult_notice(_ss_om_summary)
 
             _total_row = summary_df[summary_df["Buyer"] == "總計"]
             if _total_row.empty:
@@ -2565,7 +2623,33 @@ if uploaded_file is not None:
                     scope_text=(f"全部店舖彙總（共 {len(_by_shop_display):,} 列）" if _by_shop_display is not None else "全部店舖彙總"),
                 )
                 if _by_shop_display is not None:
-                    st.dataframe(_by_shop_display, width='stretch', hide_index=True)
+                    _by_shop_show = _by_shop_display.copy()
+                    _by_site = (
+                        _by_shop_show.get("Site Code", pd.Series("", index=_by_shop_show.index))
+                        .fillna("").astype(str).str.strip().str.upper()
+                    )
+                    _by_inc = pd.to_numeric(
+                        _by_shop_show.get(
+                            "需增加Safety_SKU數量", pd.Series(0, index=_by_shop_show.index)
+                        ),
+                        errors="coerce",
+                    ).fillna(0)
+                    _by_hit = _by_site.isin(_ss_om_sites) & (_by_inc > 0)
+                    if bool(_by_hit.any()):
+                        _by_ins_at = (
+                            list(_by_shop_show.columns).index("OM") + 1
+                            if "OM" in _by_shop_show.columns else 0
+                        )
+                        _by_shop_show.insert(
+                            _by_ins_at,
+                            "特別提示",
+                            np.where(
+                                _by_hit.to_numpy(dtype=bool),
+                                f"⚠️ 特別留意：{SSR_OM_CONSULT_NOTE}",
+                                "",
+                            ),
+                        )
+                    st.dataframe(_by_shop_show, width='stretch', hide_index=True)
                 else:
                     st.info("By Shop 明細無法產生，請檢查資料。")
 
@@ -2590,7 +2674,32 @@ if uploaded_file is not None:
                 )
                 if _ss_issues_view is not None and not _ss_issues_view.empty:
                     _ss_cols = [c for c in _COMBINED_SHOP_ISSUE_COLUMNS if c in _ss_issues_view.columns]
-                    st.dataframe(_ss_issues_view[_ss_cols].rename(columns=_display_safety_header), width='stretch', hide_index=True)
+                    _ss_issue_disp = _ss_issues_view[_ss_cols].rename(columns=_display_safety_header).copy()
+                    _ss_issue_hit = ssr_om_consult_mask(_ss_issues_view)
+                    if bool(_ss_issue_hit.any()):
+                        _om_hit_sites = list(dict.fromkeys(
+                            str(_v).strip().upper()
+                            for _v in _ss_issues_view.loc[_ss_issue_hit, "Site Code"]
+                            if str(_v).strip()
+                        ))
+                        _ss_iss_ins_at = (
+                            list(_ss_issue_disp.columns).index("Shop Name") + 1
+                            if "Shop Name" in _ss_issue_disp.columns else 0
+                        )
+                        _ss_issue_disp.insert(
+                            _ss_iss_ins_at,
+                            "特別提示",
+                            np.where(
+                                _ss_issue_hit.to_numpy(dtype=bool),
+                                f"⚠️ 特別留意：{SSR_OM_CONSULT_NOTE}",
+                                "",
+                            ),
+                        )
+                        st.warning(
+                            f"⚠️ 本表涉及 {'、'.join(_om_hit_sites)} 建議加大 Safety："
+                            "需要特別留意，最好先向相關 OM 查詢。"
+                        )
+                    st.dataframe(_ss_issue_disp, width='stretch', hide_index=True)
                 else:
                     st.info("無符合資料")
 

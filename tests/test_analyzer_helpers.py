@@ -10,6 +10,8 @@ import pandas as pd
 from openpyxl import Workbook
 
 from views.analyzer_helpers import (
+    SSR_OM_CONSULT_NOTE,
+    SSR_OM_CONSULT_SITES,
     app_last_updated_hkt,
     build_hybrid_params,
     canonical_site_codes,
@@ -17,6 +19,8 @@ from views.analyzer_helpers import (
     hybrid_params_changed,
     pick_source_sheet,
     read_source_excel,
+    ssr_om_consult_mask,
+    ssr_om_consult_summary,
 )
 
 
@@ -251,3 +255,58 @@ def test_is_low_memory_mode_env_var(monkeypatch):
     for falsy in ("0", "false", "", "no"):
         monkeypatch.setenv("LOW_MEMORY_MODE", falsy)
         assert _is_low_memory_mode() is False
+
+
+def test_ssr_om_consult_sites_constant():
+    assert SSR_OM_CONSULT_SITES == ("HB87", "HC72", "HB41")
+    assert "OM" in SSR_OM_CONSULT_NOTE
+
+
+def test_ssr_om_consult_mask_only_flags_increase_at_target_sites():
+    df = pd.DataFrame({
+        "Site Code": ["HB87", " hb87 ", "HC72", "HB41", "HB41", "HC99", None],
+        "Safety Qty Change": [5, 2, -3, 1, 0, 9, 4],
+    })
+    mask = ssr_om_consult_mask(df)
+    assert mask.tolist() == [True, True, False, True, False, False, False]
+    # 空表／缺欄／空名單一律全 False
+    assert not ssr_om_consult_mask(pd.DataFrame()).any()
+    assert not ssr_om_consult_mask(pd.DataFrame({"SKU": [1]})).any()
+    assert not ssr_om_consult_mask(df, sites=()).any()
+    assert not ssr_om_consult_mask(None).any()
+
+
+def test_ssr_om_consult_summary_groups_by_site_in_configured_order():
+    df = pd.DataFrame({
+        "Site Code": ["HB41", "HB87", "hb87 ", "HC72", "HB87", "HB11"],
+        "Shop Name": ["", "西九高鐵站", "西九高鐵站", "落馬洲2", "", "德福"],
+        "OM": ["Hippo", "Hippo", "Hippo", "Candy", "Violet", "Hippo"],
+        "SKU": ["A1", "A1", "A1", "B1", "A2", "C1"],
+        "Safety Qty Change": [4, 2, 3, -1, 6, 8],
+    })
+    out = ssr_om_consult_summary(df)
+    # 只收有增加（> 0）的指定店舖；按 SSR_OM_CONSULT_SITES 次序（HB87 → HB41；HC72 只有減少故不入表）
+    assert out["Site Code"].tolist() == ["HB87", "HB41"]
+    hb87 = out.iloc[0]
+    assert hb87["Shop Name"] == "西九高鐵站"
+    assert hb87["OM"] == "Hippo、Violet"
+    assert int(hb87["增加 Safety SKU 數"]) == 2  # A1 重複列只計一次，A2 另計
+    assert int(hb87["Safety Qty Change 合計"]) == 11
+    hb41 = out.iloc[1]
+    assert hb41["Shop Name"] == ""
+    assert hb41["OM"] == "Hippo"
+    assert int(hb41["增加 Safety SKU 數"]) == 1
+    assert int(hb41["Safety Qty Change 合計"]) == 4
+
+
+def test_ssr_om_consult_summary_empty_when_no_target_increase():
+    df = pd.DataFrame({
+        "Site Code": ["HB87", "HC72", "HC99"],
+        "SKU": ["A1", "B1", "C1"],
+        "Safety Qty Change": [0, -2, 9],
+    })
+    out = ssr_om_consult_summary(df)
+    assert out.empty
+    assert list(out.columns) == ["Site Code", "Shop Name", "OM", "增加 Safety SKU 數", "Safety Qty Change 合計"]
+    assert ssr_om_consult_summary(None).empty
+    assert ssr_om_consult_summary(pd.DataFrame({"SKU": ["A1"]})).empty

@@ -105,6 +105,83 @@ def filter_by_site_code(df: pd.DataFrame, site_code: str) -> pd.DataFrame:
     return df.loc[codes == str(site_code).strip()].copy()
 
 
+# Safety Stock Review：建議加大 Safety 時須特別留意、宜先向相關 OM 查詢的店舖（Site Code）
+SSR_OM_CONSULT_SITES = ("HB87", "HC72", "HB41")
+SSR_OM_CONSULT_NOTE = "加大 Safety 前請先向相關 OM 查詢"
+
+
+def ssr_om_consult_mask(df: pd.DataFrame, sites=SSR_OM_CONSULT_SITES) -> pd.Series:
+    """逐列判定是否屬「指定店舖建議加大 Safety」：Site Code 屬 sites 且 Safety Qty Change > 0。
+
+    Site Code 比對前去除前後空白並轉大寫；df 為空或缺 Site Code 欄時回傳全 False。
+    """
+    if df is None:
+        return pd.Series(dtype=bool)
+    if len(df) == 0 or "Site Code" not in df.columns:
+        return pd.Series(False, index=df.index, dtype=bool)
+    wanted = {str(s).strip().upper() for s in (sites or ()) if str(s).strip()}
+    if not wanted:
+        return pd.Series(False, index=df.index, dtype=bool)
+    site = df["Site Code"].fillna("").astype(str).str.strip().str.upper()
+    chg = pd.to_numeric(
+        df.get("Safety Qty Change", pd.Series(0, index=df.index)), errors="coerce"
+    ).fillna(0)
+    return (site.isin(wanted) & (chg > 0)).astype(bool)
+
+
+def ssr_om_consult_summary(df: pd.DataFrame, sites=SSR_OM_CONSULT_SITES) -> pd.DataFrame:
+    """指定店舖（預設 HB87／HC72／HB41）在本批 Safety Stock Review 建議加大 Safety 的彙總。
+
+    回傳欄位：Site Code、Shop Name、OM、增加 Safety SKU 數、Safety Qty Change 合計；
+    只收 `ssr_om_consult_mask` 命中的列，按 sites 次序排列；無命中時回傳空 DataFrame
+    （欄位不變）。OM 多於一個時以「、」連接。
+    """
+    cols = ["Site Code", "Shop Name", "OM", "增加 Safety SKU 數", "Safety Qty Change 合計"]
+    empty = pd.DataFrame(columns=cols)
+    if df is None:
+        return empty
+    mask = ssr_om_consult_mask(df, sites)
+    if not bool(mask.any()):
+        return empty
+    order = {
+        str(s).strip().upper(): i
+        for i, s in enumerate(sites or ())
+        if str(s).strip()
+    }
+    work = df.loc[mask]
+    site = work["Site Code"].fillna("").astype(str).str.strip().str.upper()
+    chg = pd.to_numeric(
+        work.get("Safety Qty Change", pd.Series(0, index=work.index)), errors="coerce"
+    ).fillna(0)
+
+    def _text(col):
+        if col not in work.columns:
+            return pd.Series("", index=work.index)
+        return work[col].fillna("").astype(str).str.strip()
+
+    name = _text("Shop Name")
+    om = _text("OM")
+    has_sku = "SKU" in work.columns
+    sku = _text("SKU") if has_sku else pd.Series("", index=work.index)
+
+    records = []
+    for code in sorted(site.unique(), key=lambda c: order.get(c, len(order))):
+        sel = site == code
+        names = [v for v in name[sel] if v]
+        oms = list(dict.fromkeys(v for v in om[sel] if v))
+        sku_count = len({v for v in sku[sel] if v}) if has_sku else int(sel.sum())
+        records.append(
+            {
+                "Site Code": code,
+                "Shop Name": names[0] if names else "",
+                "OM": "、".join(oms),
+                "增加 Safety SKU 數": int(sku_count),
+                "Safety Qty Change 合計": int(round(float(chg[sel].sum()))),
+            }
+        )
+    return pd.DataFrame(records, columns=cols)
+
+
 def pick_source_sheet(sheet_names):
     """選擇來源資料工作表：By SKUxShop 匯出檔的資料表恆為 Export；
     多工作表檔案（例如另加樞紐／摘要的版本）優先讀 Export，避免誤讀第一個工作表。
