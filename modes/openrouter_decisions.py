@@ -336,7 +336,13 @@ def _extract_choice(ans: dict[str, Any], valid_options: tuple[str, ...]) -> tupl
     probs = ans.get("probabilities") if isinstance(ans.get("probabilities"), dict) else {}
     chosen = ans.get("choice") or ans.get("value") or ans.get("answer")
     if chosen not in valid_options and probs:
-        filtered = {k: float(v) for k, v in probs.items() if k in valid_options}
+        filtered: dict[str, float] = {}
+        for k, v in probs.items():
+            if k in valid_options:
+                try:
+                    filtered[k] = float(v)
+                except (TypeError, ValueError):
+                    continue
         if filtered:
             chosen = max(filtered, key=filtered.get)
     if chosen not in valid_options:
@@ -360,9 +366,15 @@ def _extract_noul(ans: dict[str, Any]) -> tuple[bool | None, float]:
     elif isinstance(raw_noul, bool):
         prob_yes = 1.0 if raw_noul else 0.0
     elif "true" in probs:
-        prob_yes = float(probs["true"])
+        try:
+            prob_yes = float(probs["true"])
+        except (TypeError, ValueError):
+            prob_yes = None
     elif "yes" in probs:
-        prob_yes = float(probs["yes"])
+        try:
+            prob_yes = float(probs["yes"])
+        except (TypeError, ValueError):
+            prob_yes = None
     elif isinstance(ans.get("value"), bool):
         prob_yes = 1.0 if ans["value"] else 0.0
     if prob_yes is None:
@@ -511,9 +523,12 @@ def evaluate_skus_with_openrouter(
     def _call_one(sku: str) -> tuple[str, dict[str, Any] | None, str | None]:
         state = sku_states[sku]
         cur_model = str(fallback_model).strip() if (fallback_state["switched"] and can_fallback) else active_model
-        cache_key = hashlib.sha1(
-            f"{cur_model}:{json.dumps(state, sort_keys=True, ensure_ascii=True)}".encode("utf-8")
-        ).hexdigest()
+        def _make_cache_key(target_model: str) -> str:
+            return hashlib.sha1(
+                f"{target_model}:{json.dumps(state, sort_keys=True, ensure_ascii=True)}".encode("utf-8")
+            ).hexdigest()
+
+        cache_key = _make_cache_key(cur_model)
         if cache_key in cache:
             cached = dict(cache[cache_key])
             cached["from_cache"] = True
@@ -558,7 +573,7 @@ def evaluate_skus_with_openrouter(
                 fallback_state["switched"] = True
                 try:
                     parsed_fb = _attempt(fb_model)
-                    cache[cache_key] = parsed_fb
+                    cache[_make_cache_key(fb_model)] = parsed_fb
                     return sku, parsed_fb, f"primary_failed_fallback:{err1}"
                 except Exception as err2:
                     return sku, None, f"both_failed:{err1} / {err2}"

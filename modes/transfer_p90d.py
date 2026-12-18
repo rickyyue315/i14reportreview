@@ -872,7 +872,7 @@ def parse_target_out_file(data, filename=""):
     name = str(filename or "").lower()
     candidates: list[pd.DataFrame] = []
     if name.endswith(".csv") or name.endswith(".txt"):
-        for enc in ("utf-8", "utf-8-sig", "big5"):
+        for enc in ("utf-8-sig", "utf-8", "big5"):
             try:
                 candidates = [pd.read_csv(BytesIO(raw_bytes), encoding=enc, header=0)]
                 break
@@ -883,9 +883,10 @@ def parse_target_out_file(data, filename=""):
         if not candidates:
             raise ValueError("CSV 編碼無法辨識（已試 UTF-8 與 Big5）。")
     else:
-        # .xlsx 預設用 openpyxl；.xls 預設用 xlrd，缺少 xlrd 時退回 calamine，
-        # 讓只安裝 python-calamine 的環境（例如 Docker／雲端部署）亦可讀取舊版 .xls。
+        # .xlsx 預設用 openpyxl；.xls 預設用 xlrd，缺少 xlrd 或引擎無法識別時退回 calamine，
+        # 讓只安裝 python-calamine 的環境（例如 Docker／雲端部署）或副檔名與內容不符的檔案亦可讀取。
         _last_import_err: Exception | None = None
+        _last_other_err: Exception | None = None
         _frames: list[pd.DataFrame] | None = None
         for _engine in (None, "calamine", "xlrd"):
             try:
@@ -900,13 +901,18 @@ def parse_target_out_file(data, filename=""):
                 _last_import_err = exc
                 continue
             except Exception as exc:
-                raise ValueError(f"Excel 讀取失敗：{exc}") from exc
+                _last_other_err = exc
+                continue
         if _frames is None:
-            raise ValueError(
-                "Excel 讀取失敗：缺少可讀取 .xls 的引擎（xlrd 或 python-calamine）。"
-                "請安裝 xlrd>=2.0.1，或將檔案另存為 .xlsx 後重新上載。"
-                + (f"（{_last_import_err}）" if _last_import_err else "")
-            )
+            if _last_other_err is not None and _last_import_err is None:
+                raise ValueError(f"Excel 讀取失敗：{_last_other_err}") from _last_other_err
+            if _last_import_err is not None:
+                raise ValueError(
+                    "Excel 讀取失敗：缺少可讀取 .xls 的引擎（xlrd 或 python-calamine）。"
+                    "請安裝 xlrd>=2.0.1，或將檔案另存為 .xlsx 後重新上載。"
+                    + f"（{_last_import_err}）"
+                )
+            raise ValueError(f"Excel 讀取失敗：{_last_other_err}")
         candidates = _frames
 
     best: pd.DataFrame | None = None

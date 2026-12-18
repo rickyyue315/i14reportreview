@@ -868,13 +868,13 @@ def _ssr_normalize_target_map(target_safety):
 
 
 def _ssr_column_key(name) -> str:
-    """欄名比對鍵：全形轉半形、去空白與常見標點、轉小寫。
+    """欄名比對鍵：全形轉半形、去空白（含零寬字元與 BOM）與常見標點、轉小寫。
 
     讓「現時 Safety」「現時Safety」「Safety Stock (現時)」等寫法都對得上同一欄，
-    避免使用者上載的清單因空格或括號不同而讀不到。
+    避免使用者上載的清單因空格、BOM 或括號不同而讀不到。
     """
     s = unicodedata.normalize("NFKC", str(name)).strip().lower()
-    for ch in " \t\r\n()（）[]【】{}_-／/\\:：.,，、":
+    for ch in "\u200b\u200c\u200d\ufeff\u00a0 \t\r\n()（）[]【】{}_-／/\\:：.,，、":
         s = s.replace(ch, "")
     return s
 
@@ -894,14 +894,17 @@ def _ssr_normalize_target_columns(df):
         for _alias in _aliases:
             key_to_target.setdefault(_ssr_column_key(_alias), _target)
 
-    mapping = {}
+    selected_pos = []
+    selected_names = []
     used = set()
-    for col in df.columns:
+    for pos, col in enumerate(df.columns):
         _tgt = key_to_target.get(_ssr_column_key(col))
         if _tgt and _tgt not in used:
-            mapping[col] = _tgt
+            selected_pos.append(pos)
+            selected_names.append(_tgt)
             used.add(_tgt)
-    out = df[list(mapping)].rename(columns=mapping)
+    out = df.iloc[:, selected_pos].copy()
+    out.columns = selected_names
     missing = [c for c in ("SKU", _SSR_TARGET_TOTAL_COLUMN) if c not in out.columns]
     return out, list(out.columns), missing
 
@@ -924,7 +927,7 @@ def _ssr_read_target_file(data, filename=""):
     best = None
     candidates = []
     if name.endswith(".csv") or name.endswith(".txt"):
-        for enc in ("utf-8", "utf-8-sig", "big5"):
+        for enc in ("utf-8-sig", "utf-8", "big5"):
             try:
                 buf.seek(0)
                 candidates = [pd.read_csv(buf, encoding=enc, header=0)]
@@ -936,14 +939,23 @@ def _ssr_read_target_file(data, filename=""):
         if not candidates:
             raise ValueError("CSV 編碼無法辨識（已試 UTF-8 與 Big5）。")
     else:
-        try:
-            book = pd.ExcelFile(BytesIO(raw_bytes))
-        except Exception as exc:
-            raise ValueError(f"Excel 讀取失敗：{exc}") from exc
-        try:
-            candidates = [book.parse(sheet) for sheet in book.sheet_names]
-        finally:
-            book.close()
+        _last_err = None
+        _frames = None
+        for _engine in (None, "calamine", "xlrd"):
+            try:
+                _kwargs = {} if _engine is None else {"engine": _engine}
+                book = pd.ExcelFile(BytesIO(raw_bytes), **_kwargs)
+                try:
+                    _frames = [book.parse(sheet) for sheet in book.sheet_names]
+                finally:
+                    book.close()
+                break
+            except Exception as exc:
+                _last_err = exc
+                continue
+        if _frames is None:
+            raise ValueError(f"Excel 讀取失敗：{_last_err}") from _last_err
+        candidates = _frames
 
     first_error = None
     for frame in candidates:
@@ -984,7 +996,8 @@ def _ssr_read_target_file(data, filename=""):
     if _SSR_TARGET_FILE_CURRENT_COLUMN in best.columns:
         best[_SSR_TARGET_FILE_CURRENT_COLUMN] = _num(best[_SSR_TARGET_FILE_CURRENT_COLUMN])
 
-    _invalid = best[_SSR_TARGET_TOTAL_COLUMN].isna() | (best[_SSR_TARGET_TOTAL_COLUMN] <= 0)
+    _tgt_num = best[_SSR_TARGET_TOTAL_COLUMN]
+    _invalid = _tgt_num.isna() | ~np.isfinite(_tgt_num.to_numpy(dtype=float)) | (_tgt_num <= 0)
     if int(_invalid.sum()):
         warnings.append(
             f"有 {int(_invalid.sum())} 個 SKU 的「{_SSR_TARGET_TOTAL_COLUMN}」空白、非數值或 ≤ 0，已略過。"

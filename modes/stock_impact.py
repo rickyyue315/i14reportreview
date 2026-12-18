@@ -2656,12 +2656,13 @@ def _build_sku_monthly_analysis(raw: pd.DataFrame, stock_threshold: int = 1000, 
         result = result.merge(nat_data, on="SKU", how="left")
 
     # 填補 NaN
+    _zero_s = _safe_default_series(0, result.index)
     for nat in _NATURES:
-        result[f"{nat}_平均Turnday"] = result.get(f"{nat}_平均Turnday", 0).fillna(0).round(1)
+        result[f"{nat}_平均Turnday"] = result.get(f"{nat}_平均Turnday", _zero_s).fillna(0).round(1)
         for c in [f"{nat}_月均銷售", f"{nat}_當期CM銷售", f"{nat}_RF月均銷售"]:
-            result[c] = result.get(c, 0).fillna(0).round(1)
+            result[c] = result.get(c, _zero_s).fillna(0).round(1)
         for c in [f"{nat}_當期庫存", f"{nat}_店數"]:
-            result[c] = result.get(c, 0).fillna(0).astype(int)
+            result[c] = result.get(c, _zero_s).fillna(0).astype(int)
 
     # 排序：低存貨優先 → Tourist RF 月均銷售降序
     result = result.sort_values(

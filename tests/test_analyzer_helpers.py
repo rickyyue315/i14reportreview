@@ -318,3 +318,45 @@ def test_safety_review_context_bar_and_typo_regression():
     assert '"target": "目標總量重分配 (Target)"' in src
     assert src.count('"target_safety":') >= 2
     assert "如同別" not in src
+
+
+def test_ssr_summarize_preview_raw_missing_columns_no_crash():
+    """raw_df 缺少 Safety Qty Change／Recommend Safety Stock 欄時不應拋 AttributeError。"""
+    from views.analyzer_helpers import ssr_summarize_preview_raw
+
+    df = pd.DataFrame({"Site Code": ["HA01"], "SKU": ["1001"]})
+    out = ssr_summarize_preview_raw(df)
+    assert out["total_rows"] == 1
+    assert out["net_change"] == 0
+    assert out["up_rows"] == 0 and out["down_rows"] == 0
+
+
+def test_hybrid_params_changed_legacy_snapshot_with_newer_defaults():
+    """舊快照缺少新增的預設參數鍵時，若目前值皆為預設不應誤判為已變更。"""
+    cur = build_hybrid_params(14, 10, {"Tourist": 10, "Mix": 9, "Non Tourist": 7}, True)
+    legacy = {k: v for k, v in cur.items() if k not in (
+        "donor_sort_by_excess", "min_transfer_qty", "rf_donor_min_keep",
+        "same_om_first", "transfer_target_days",
+    )}
+    assert hybrid_params_changed(legacy, cur) is False
+
+
+def test_openrouter_parse_decision_response_malformed_probabilities():
+    """OpenRouter 回應 probabilities 含非數字或 None 時應安全略過而不崩潰。"""
+    from modes.openrouter_decisions import parse_decision_response
+
+    payload = {
+        "model": "test-model",
+        "answers": {
+            "oos_strategy": {"probabilities": {"balance": None, "concentrate": 0.85}},
+            "concentrate_intensity": {"choice": "standard", "confidence": "bad"},
+            "recommend_cross_om": {"probabilities": {"true": "not-a-float"}},
+        },
+    }
+    parsed = parse_decision_response(payload, "req-model")
+    assert parsed["ok"] is True
+    assert parsed["oos_strategy"] == "concentrate"
+    assert parsed["oos_confidence"] == 0.85
+    assert parsed["s3_intensity"] == "standard"
+    assert parsed["s3_confidence"] == 0.0
+    assert parsed["recommend_cross_om"] is None

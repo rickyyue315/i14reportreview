@@ -476,3 +476,24 @@ def test_read_target_file_skips_note_rows():
 
     assert df["SKU"].tolist() == ["1001"]
     assert any("註腳" in w for w in warnings)
+
+
+def test_read_target_file_handles_utf8_bom_duplicate_cols_and_inf():
+    """Excel 匯出之 UTF-8 BOM CSV、重複欄名及 inf 目標值皆應安全處理，不應報錯或崩潰。"""
+    from modes.safety_review import _ssr_read_target_file, _ssr_normalize_target_columns
+
+    bom_csv = "SKU,Target Safety (全線合計)\n1001,250\n1002,inf\n".encode("utf-8-sig")
+    df, warnings = _ssr_read_target_file(bom_csv, "target_bom.csv")
+    assert df["SKU"].tolist() == ["1001"]
+    assert df["Target Safety (全線合計)"].tolist() == [250]
+    assert any("非數值" in w for w in warnings)
+
+    dup_raw = pd.DataFrame(
+        [["1001", "IGNORED", 300, 999]],
+        columns=["SKU", "SKU", "Target Safety (全線合計)", "Target Safety (全線合計)"],
+    )
+    norm, cols, missing = _ssr_normalize_target_columns(dup_raw)
+    assert not missing
+    assert cols == ["SKU", "Target Safety (全線合計)"]
+    assert norm["SKU"].tolist() == ["1001"]
+    assert norm["Target Safety (全線合計)"].tolist() == [300]

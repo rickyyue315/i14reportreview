@@ -84,6 +84,11 @@ def hybrid_params_changed(applied: dict | None, current: dict) -> bool:
             "urgent_first": False,
             "pool_nd_exclude": False,
             "real_supply_gate": False,
+            "donor_sort_by_excess": False,
+            "min_transfer_qty": 1,
+            "rf_donor_min_keep": 0,
+            "same_om_first": False,
+            "transfer_target_days": 14,
         }
         applied = {**{k: applied.get(k, d) for k, d in defaults.items()}, **applied}
         current = {**{k: current.get(k, d) for k, d in defaults.items()}, **current}
@@ -574,8 +579,12 @@ def ssr_summarize_preview_raw(raw_df: pd.DataFrame, warnings: list[str] | None =
             "warnings": list(warnings or []),
         }
 
-    chg = pd.to_numeric(raw_df.get("Safety Qty Change", 0), errors="coerce").fillna(0)
-    rec = pd.to_numeric(raw_df.get("Recommend Safety Stock", 0), errors="coerce").fillna(0)
+    chg = pd.to_numeric(
+        raw_df.get("Safety Qty Change", pd.Series(0, index=raw_df.index)), errors="coerce"
+    ).fillna(0)
+    rec = pd.to_numeric(
+        raw_df.get("Recommend Safety Stock", pd.Series(0, index=raw_df.index)), errors="coerce"
+    ).fillna(0)
     cur_col = next((c for c in ("Safety Stock (現時)", "Adj. Safety Stock") if c in raw_df.columns), None)
     cur = pd.to_numeric(raw_df[cur_col], errors="coerce").fillna(0) if cur_col else (rec - chg)
 

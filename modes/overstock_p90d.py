@@ -692,7 +692,11 @@ def _build_op90d_top10(raw: pd.DataFrame, top_n: int = 10, include_makeup: bool 
         return pd.DataFrame(columns=_OP90D_TOP10_COLUMNS)
     df = raw.copy()
     if not include_makeup:
-        df = df[pd.to_numeric(df.get("_is_makeup", 0), errors="coerce").fillna(0).astype(int) == 0]
+        df = df[
+            pd.to_numeric(
+                df.get("_is_makeup", _safe_default_series(0, df.index)), errors="coerce"
+            ).fillna(0).astype(int) == 0
+        ]
     if df.empty:
         return pd.DataFrame(columns=_OP90D_TOP10_COLUMNS)
     site_code = df.get("Site Code", _safe_default_series("", df.index)).fillna("").astype(str).str.strip()

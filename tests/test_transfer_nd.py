@@ -978,3 +978,38 @@ def test_ndtr_uploader_accepts_xls_and_guards_invalid_upload():
     assert 'type=["xlsx", "xls", "csv"]' in src
     assert "_invalid_ndtr_target = (mode == _NDTR_MODE and _ndtr_target_invalid)" in src
     assert "disabled=(_missing_transfer_sites or _invalid_ndtr_target)" in src
+
+
+def test_parse_target_out_file_utf8_bom_and_engine_fallback(monkeypatch):
+    """UTF-8 BOM CSV 不應殘留 \\ufeff 於錯誤欄名；Excel 預設引擎報非 ImportError 時亦應嘗試 calamine。"""
+    bom_bad = "SKU,其他欄\n1001,2\n".encode("utf-8-sig")
+    try:
+        parse_target_out_file(bom_bad, "bom_bad.csv")
+    except ValueError as exc:
+        assert "\ufeff" not in str(exc)
+        assert "目標轉走件數" in str(exc)
+    else:
+        raise AssertionError("expected ValueError for missing target column")
+
+    class _FakeBook:
+        sheet_names = ["S1"]
+
+        def parse(self, sheet):
+            return pd.DataFrame([["HA01", "1001", 5]], columns=["Site Code", "SKU", "目標轉走件數"])
+
+        def close(self):
+            return None
+
+    seen = []
+
+    def _fake_excel_file(buf, **kwargs):
+        seen.append(kwargs.get("engine"))
+        if kwargs.get("engine") is None:
+            raise ValueError("Unsupported format or corrupt file")
+        return _FakeBook()
+
+    monkeypatch.setattr(pd, "ExcelFile", _fake_excel_file)
+    out, warns = parse_target_out_file(b"dummy", "misnamed.xls")
+    assert seen == [None, "calamine"]
+    assert len(out) == 1 and int(out.iloc[0]["目標轉走件數"]) == 5
+    assert not warns

@@ -707,3 +707,15 @@ def test_excel_with_by_buyer_six_sheets():
             assert "value" not in lowered, cell.value
             assert "cogs" not in lowered, cell.value
             assert re.search(r"\bgp\b", lowered) is None, cell.value
+
+
+def test_build_op90d_top10_missing_is_makeup_column_no_crash():
+    """raw 缺少 _is_makeup 欄時 _build_op90d_top10 不應拋 AttributeError。"""
+    from modes.overstock_p90d import _build_op90d_top10
+
+    df = _df([{"SKU": 1, "Site Code": "S01"}])
+    raw, *_ = transform_overstock_p90d(df)
+    raw_no_flag = raw.drop(columns=["_is_makeup"], errors="ignore")
+    top10 = _build_op90d_top10(raw_no_flag, include_makeup=False)
+    assert len(top10) == 1
+    assert top10.iloc[0]["SKU"] == "1"
