@@ -12,6 +12,7 @@ from transformer import (
     SMART_SCENARIO_S1,
     SMART_SCENARIO_S2,
     SMART_SCENARIO_S3,
+    SMART_SCENARIO_S4,
     SMART_TRANSFER_MODE_NAME,
     generate_excel_smart_transfer,
     parse_priority_sites,
@@ -713,3 +714,123 @@ def test_post_process_strategy_a_respects_receiver_needed_qty():
     assert dst_need["needed_qty"] == 1
     assert dst_donor["received_in"] == 2
     assert dst_donor["needed_qty"] == 1
+
+
+# ─── 情景 4：D001 無貨 — 均分件數（不看銷量，達上限不接收）────────────────────
+
+def test_s4_high_sales_over_cap_does_not_receive():
+    """情景 4：即使高銷量店舖周轉天數極低，只要總可用庫存 >= 上限(10件)一律不接收；低於10件才補齊至目標件數。"""
+    df = _make_df([
+        # 高存貨 RF 店：30 件（低銷）→ 目標 10 件，可轉出 20 件（調後留 10 件）
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 30, "Adj. Safety Stock": 15, "Sold Qty (P90D)": 20},
+        # 高銷量店但已有 12 件（>= 10 件）：Turnday 極低（3天），在情景 4 下絕對不能接收調貨
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 12, "Adj. Safety Stock": 60, "Sold Qty (P90D)": 360},
+        # 剛好 10 件的高銷店：亦不可接收、不可轉出
+        {"Site Code": "HA03", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 30, "Sold Qty (P90D)": 200},
+        # 0 貨缺貨店：應補滿至 10 件
+        {"Site Code": "HA04", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 8, "Sold Qty (P90D)": 40},
+        # 低貨店（4 件）：應補 6 件至 10 件
+        {"Site Code": "HA05", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 4, "Adj. Safety Stock": 8, "Sold Qty (P90D)": 30},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="auto", oos_strategy="equal_qty", s4_max_qty=10)
+    plan = bundle["plan_same_om_df"]
+    assert bundle["stats"]["s4_skus"] == 1
+    assert (plan["套用情景"] == SMART_SCENARIO_S4).all()
+    # 已有 >= 10 件的高銷店（HA02、HA03）絕對不在接收名單
+    receivers = set(plan["接收 Site Code"])
+    assert "HA02" not in receivers
+    assert "HA03" not in receivers
+    # HA04 (0->10) 應收 10 件、HA05 (4->10) 應收 6 件
+    recv_qty = plan.groupby("接收 Site Code")["轉貨數量 (件)"].sum().to_dict()
+    assert recv_qty == {"HA04": 10, "HA05": 6}
+    # 來源 HA01 調後不跌破 10 件
+    assert int(plan.loc[plan["轉出 Site Code"] == "HA01", "轉出店總可用庫存 (調後)"].min()) >= 10
+
+
+def test_s4_dynamic_target_when_pool_below_cap():
+    """情景 4：當全線總貨量不足以讓每間店達 10 件時，目標動態降為全線店均件數，避免少數店吃滿而其他店仍 0 貨。"""
+    df = _make_df([
+        # 4 間有銷 RF 店，總存貨 = 12 + 0 + 0 + 0 = 12 件 → 均分目標 = min(10, floor(12/4)) = 3 件
+        # 注意 HA01 不可為最高銷量店（免觸發最高銷量保護）
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 12, "Sold Qty (P90D)": 10},
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 0, "Sold Qty (P90D)": 90},
+        {"Site Code": "HA03", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 0, "Sold Qty (P90D)": 50},
+        {"Site Code": "HA04", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 0, "Sold Qty (P90D)": 20},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s4", s4_max_qty=10)
+    plan = bundle["plan_same_om_df"]
+    recv_qty = plan.groupby("接收 Site Code")["轉貨數量 (件)"].sum().to_dict()
+    assert recv_qty == {"HA02": 3, "HA03": 3, "HA04": 3}
+    # 來源 HA01 轉出 9 件，調後保留 3 件
+    assert int(plan["轉貨數量 (件)"].sum()) == 9
+    assert int(plan["轉出店總可用庫存 (調後)"].min()) == 3
+
+
+def test_s4_zero_sales_unopened_and_nd_rules():
+    """情景 4：0 銷量 RF 不接收（<=10 件不抽，>10 件只轉超出部分）；未開業新店不參與；ND 全出不進。"""
+    df = _make_df([
+        # ND 店（6 件）：維持正常限制，全數轉出、永不接收
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "ND", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 6, "Sold Qty (P90D)": 20},
+        # 0 銷量 RF 店（6 件 <= 10 件）：不接收也不抽貨
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 6, "Sold Qty (P90D)": 0},
+        # 0 銷量 RF 店（14 件 > 10 件）：不接收，只轉出超出 10 件的 4 件（保留 10 件）
+        {"Site Code": "HA03", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 14, "Sold Qty (P90D)": 0},
+        # 未開業新店（12 件，Shop not yet opened）：不轉出亦不接收
+        {"Site Code": "HA48", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 12, "Sold Qty (P90D)": 0, "Shop Stock Status": "Shop not yet opened"},
+        # 接收店（0 貨有銷量）
+        {"Site Code": "HA04", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 0, "Sold Qty (P90D)": 50},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s4", s4_max_qty=10)
+    plan = bundle["plan_same_om_df"]
+    src_qty = plan.groupby("轉出 Site Code")["轉貨數量 (件)"].sum().to_dict()
+    assert src_qty.get("HA01") == 6     # ND 全出 6 件
+    assert src_qty.get("HA03") == 4     # 0 銷量 RF 14 件只轉出 4 件（留 10 件）
+    assert "HA02" not in src_qty        # 0 銷量 RF 6 件不抽貨
+    assert "HA48" not in src_qty        # 未開業新店不轉出
+    assert "HA48" not in set(plan["接收 Site Code"])
+    assert "HA02" not in set(plan["接收 Site Code"])
+    assert "HA01" not in set(plan["接收 Site Code"])
+    assert plan.groupby("接收 Site Code")["轉貨數量 (件)"].sum().to_dict() == {"HA04": 10}
+
+
+def test_s4_auto_routes_d001_in_stock_to_s1_and_oos_to_s4():
+    """全自動分流 + oos_strategy='equal_qty'：D001 有貨走情景 1，D001 無貨走情景 4，且 Excel 說明頁含情景 4 參數。"""
+    df = _make_df([
+        # SKU 1：D001 有貨 -> 情景 1
+        {"SKU": "100000000001", "Site Code": "HA01", "OM": "IVY", "RP Type": "RF",
+         "D001 Net Stock Qty (CM)": 50, "Shop Stock Qty (CM)": 20, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 5},
+        {"SKU": "100000000001", "Site Code": "HA02", "OM": "IVY", "RP Type": "RF",
+         "D001 Net Stock Qty (CM)": 50, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 90},
+        # SKU 2：D001 無貨 -> 情景 4
+        {"SKU": "100000000002", "Site Code": "HA01", "OM": "IVY", "RP Type": "RF",
+         "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 20, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 5},
+        {"SKU": "100000000002", "Site Code": "HA02", "OM": "IVY", "RP Type": "RF",
+         "D001 Net Stock Qty (CM)": 0, "Shop Stock Qty (CM)": 2, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 90},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="auto", oos_strategy="equal_qty", s4_max_qty=8)
+    assert bundle["stats"]["s1_skus"] == 1
+    assert bundle["stats"]["s4_skus"] == 1
+    assert bundle["stats"]["s4_max_qty"] == 8
+
+    buf = generate_excel_smart_transfer(bundle)
+    wb = openpyxl.load_workbook(buf)
+    assert "說明" in wb.sheetnames
+    guide_text = "\n".join(
+        str(c.value or "") for row in wb["說明"].iter_rows() for c in row
+    )
+    assert "情景 4 均分件數上限" in guide_text
+    assert "8 件" in guide_text

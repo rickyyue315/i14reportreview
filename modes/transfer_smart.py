@@ -85,6 +85,7 @@ __all__ = [
     "SMART_SCENARIO_S1",
     "SMART_SCENARIO_S2",
     "SMART_SCENARIO_S3",
+    "SMART_SCENARIO_S4",
     "smart_run_mode_label",
     "smart_oos_strategy_label",
     "smart_s3_intensity_label",
@@ -126,19 +127,23 @@ SMART_RUN_AUTO = "auto"
 SMART_RUN_S1 = "s1"
 SMART_RUN_S2 = "s2"
 SMART_RUN_S3 = "s3"
+SMART_RUN_S4 = "s4"
 
 SMART_RUN_MODE_LABELS = {
     SMART_RUN_AUTO: "全自動情景分流（按 D001 存量自動切換情景 1 與無貨情景）",
     SMART_RUN_S1: "鎖定情景 1（D001 有貨 — 嚴守 Safety 均衡調撥）",
     SMART_RUN_S2: "鎖定情景 2（D001 無貨 — 破 Safety 均衡調撥）",
     SMART_RUN_S3: "鎖定情景 3（D001 無貨 — 集中銷售調撥）",
+    SMART_RUN_S4: "鎖定情景 4（D001 無貨 — 均分件數，不看銷量）",
 }
 
 SMART_OOS_BALANCE = "balance"
 SMART_OOS_CONCENTRATE = "concentrate"
+SMART_OOS_EQUAL_QTY = "equal_qty"
 SMART_OOS_STRATEGY_LABELS = {
     SMART_OOS_BALANCE: "平均分配（情景 2：破 Safety 水位拉平，低銷店留保底）",
     SMART_OOS_CONCENTRATE: "集中銷售（情景 3：零銷全出、低銷盡出，集中予高銷店）",
+    SMART_OOS_EQUAL_QTY: "均分件數（情景 4：不看銷量按件數拉平，達上限件數不接收）",
 }
 
 SMART_S3_STANDARD = "standard"
@@ -158,6 +163,7 @@ SMART_SALES_BASIS_LABELS = {
 SMART_SCENARIO_S1 = "情景1：D001有貨-嚴守Safety均衡"
 SMART_SCENARIO_S2 = "情景2：D001無貨-破Safety均衡"
 SMART_SCENARIO_S3 = "情景3：D001無貨-集中銷售"
+SMART_SCENARIO_S4 = "情景4：D001無貨-均分件數(不看銷量)"
 
 _PHASE_SAME_OM = "同OM優先"
 _PHASE_CROSS_OM = "跨OM補足"
@@ -172,6 +178,7 @@ _DEFAULT_S2_MIN_KEEP = 2
 _DEFAULT_S2_ZERO_KEEP = 0
 _DEFAULT_S2_SURPLUS_BUFFER = 1.20
 _DEFAULT_S3_CAP_DAYS = 30
+_DEFAULT_S4_MAX_QTY = 10
 _DEFAULT_RECENT_DAYS = 45
 
 # 集中選店政策（與 I14 TRANSFER_RULES_SPEC.md 一致）
@@ -537,6 +544,7 @@ def _prepare_smart_base(
     m1_sales_col = _resolve_column_name(_SMART_M1_SALES_COL, avail)
     mtd_sales_col = _resolve_column_name(_SMART_MTD_SALES_COL, avail)
     item_status_col = _resolve_column_name("Item Status", avail)
+    shop_status_col = _resolve_column_name("Shop Stock Status", avail)
 
     meta: dict[str, Any] = {
         "has_d001_net": d001_net_col is not None,
@@ -619,6 +627,12 @@ def _prepare_smart_base(
     else:
         is_new_product = pd.Series(False, index=df.index)
 
+    if shop_status_col:
+        _ss_norm = _text_column(df, shop_status_col).str.strip().str.lower()
+        is_unopened = _ss_norm.str.contains("not yet opened", regex=False)
+    else:
+        is_unopened = pd.Series(False, index=df.index)
+
     om_raw = _text_column(df, om_col) if om_col else _safe_default_series("同組", df.index)
     om_display = om_raw.where(om_raw != "", "(空白)")
     om_key = om_display.str.strip().str.upper()
@@ -648,6 +662,7 @@ def _prepare_smart_base(
         "_d001_po": d001_po,
         "_is_true_zero": is_true_zero.astype(bool),
         "_is_new": is_new_product.astype(bool),
+        "_is_unopened": is_unopened.astype(bool),
         "Brand": _text_column(df, "Brand"),
         "Buyer": _text_column(df, "Buyer"),
         "SKU Desc": _text_column(df, "SKU Desc"),
@@ -785,6 +800,74 @@ def _water_fill_quotas(
     return {k: v for k, v in quotas.items() if v > 0}
 
 
+def _water_fill_quotas_by_qty(
+    receivers: list[dict[str, Any]],
+    supply_total: int,
+    *,
+    allow_single_piece: bool = False,
+) -> dict[str, int]:
+    """情景 4 專用：按「調後總可用庫存件數」拉平分配（完全不看銷量與周轉天數）。
+
+    - 若總可供給 >= 總需求：每間接收店全額取得 ``needed_qty``。
+    - 若總可供給 < 總需求：優先滿足關注優先店舖，其餘店舖逐件補予「目前調後件數最少」者，
+      令各接收店調後件數趨近一致；件數極少時聚焦最少貨店舖以減少 1 件碎片。
+    """
+    active = [r for r in receivers if r["needed_qty"] > 0]
+    if not active or supply_total <= 0:
+        return {}
+
+    total_need = sum(r["needed_qty"] for r in active)
+    if supply_total >= total_need:
+        return {r["site"]: int(r["needed_qty"]) for r in active}
+
+    if not allow_single_piece and supply_total < len(active) * 2:
+        max_shops = max(1, supply_total // 2)
+        active = active[:max_shops]
+        total_need = sum(r["needed_qty"] for r in active)
+        if supply_total >= total_need:
+            return {r["site"]: int(r["needed_qty"]) for r in active}
+
+    quotas: dict[str, int] = {r["site"]: 0 for r in active}
+    rem = int(supply_total)
+
+    prio_group = [r for r in active if r.get("is_priority_site")]
+    normal_group = [r for r in active if not r.get("is_priority_site")]
+
+    def _fill_group_qty(group: list[dict[str, Any]], budget: int) -> int:
+        if not group or budget <= 0:
+            return budget
+        g_need = sum(r["needed_qty"] for r in group)
+        if budget >= g_need:
+            for r in group:
+                quotas[r["site"]] = int(r["needed_qty"])
+            return budget - g_need
+
+        left = budget
+        while left > 0:
+            best = None
+            best_key = None
+            for r in group:
+                q_cur = quotas[r["site"]]
+                if q_cur >= r["needed_qty"]:
+                    continue
+                after_avail = r["total_avail"] + q_cur
+                # 若啟用避免單件碎片，稍微優先把已配 1 件者湊成 2 件（僅在沒有更少貨店舖時）
+                one_piece_tie = 0 if (not allow_single_piece and q_cur == 1) else 1
+                key = (after_avail, one_piece_tie, -r["needed_qty"], -r["sales"], r["site"])
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best = r
+            if best is None:
+                break
+            quotas[best["site"]] += 1
+            left -= 1
+        return left
+
+    rem = _fill_group_qty(prio_group, rem)
+    _fill_group_qty(normal_group, rem)
+    return {k: v for k, v in quotas.items() if v > 0}
+
+
 # ─── 單個 SKU 的情景分類、來源與接收店識別 ────────────────────────────────────
 
 def _resolve_sku_scenario(
@@ -800,10 +883,14 @@ def _resolve_sku_scenario(
         return SMART_RUN_S2, SMART_SCENARIO_S2
     if run_mode == SMART_RUN_S3:
         return SMART_RUN_S3, SMART_SCENARIO_S3
+    if run_mode == SMART_RUN_S4:
+        return SMART_RUN_S4, SMART_SCENARIO_S4
     if d001_net > d001_threshold:
         return SMART_RUN_S1, SMART_SCENARIO_S1
     if oos_strategy == SMART_OOS_CONCENTRATE:
         return SMART_RUN_S3, SMART_SCENARIO_S3
+    if oos_strategy == SMART_OOS_EQUAL_QTY:
+        return SMART_RUN_S4, SMART_SCENARIO_S4
     return SMART_RUN_S2, SMART_SCENARIO_S2
 
 
@@ -824,6 +911,7 @@ def _identify_sku_roles(
     s3_receiver_mode: int | str | None,
     s3_nature_priority: bool,
     s3_cap_enabled: bool,
+    s4_max_qty: int = _DEFAULT_S4_MAX_QTY,
     protect_new_product: bool,
     priority_sites: set[str],
     mch2: str,
@@ -1027,6 +1115,107 @@ def _identify_sku_roles(
         _sort_sources_balanced(sources)
         _sort_receivers_balanced(receivers)
         return sources, receivers, eq_days, followups
+
+    # ── 情景 4：D001 無貨 — 均分件數（不看銷量，達上限不接收）────────────────
+    if scenario_code == SMART_RUN_S4:
+        first_row = valid_rows[0]
+        if first_row["d001_po"] > 0:
+            followups.append(_make_followup_row(
+                first_row,
+                category="D001無貨但有在途PO",
+                scenario_label=scenario_label,
+                action=(
+                    f"D001 淨庫存={first_row['d001_net']} 件，但有在途 PO={first_row['d001_po']} 件；"
+                    "均分件數調出後待倉庫到貨可能觸發補貨，請按到貨期覆核。"
+                ),
+                sku_level=True,
+            ))
+
+        max_qty_cap = max(1, int(s4_max_qty))
+        open_rf = [r for r in rf_rows if not r.get("is_unopened")]
+        selling_rf = [r for r in open_rf if r["sales"] > 0]
+        zero_rf = [r for r in open_rf if r["sales"] <= 0]
+
+        if not selling_rf:
+            return [], [], 0.0, followups
+
+        # 計算可分配池：有銷量已開業 RF 存貨 + ND 可轉出 + 0 銷量 RF 超出上限部分
+        nd_pool_avail = sum(
+            r["net_stock"] for r in nd_rows
+            if r["net_stock"] > 0 and r["site_key"] not in priority_sites and not r.get("is_unopened")
+        )
+        zero_rf_excess = sum(
+            max(0, min(r["total_avail"] - max_qty_cap, r["net_stock"]))
+            for r in zero_rf
+            if r["net_stock"] > 0 and r["site_key"] not in priority_sites and r["total_avail"] > max_qty_cap
+        )
+        pool_avail = sum(r["total_avail"] for r in selling_rf) + nd_pool_avail + zero_rf_excess
+        avg_qty = pool_avail / float(len(selling_rf))
+        target_qty = min(max_qty_cap, max(1, int(math.floor(avg_qty))))
+
+        sources = []
+        receivers = []
+
+        # Tier 0/1: ND 店（正常限制：全數可轉出、永不接收；未開業新店不參與）
+        for r in nd_rows:
+            if r["net_stock"] <= 0 or r["site_key"] in priority_sites or r.get("is_unopened"):
+                continue
+            src_type = "ND零銷轉出" if r["sales"] <= 0 else "ND有銷轉出"
+            sources.append(_make_source_entry(
+                r,
+                transferable_qty=r["net_stock"],
+                safety_floor_strict=False,
+                floor_avail=0,
+                tier=0 if r["sales"] <= 0 else 1,
+                source_type=src_type,
+            ))
+
+        # Tier 2: 0 銷量已開業 RF 店 — 永不接收；超過上限 N 件可轉出超出部分，低於或等於 N 件不抽貨
+        for r in zero_rf:
+            if r["site_key"] in priority_sites or r["net_stock"] <= 0:
+                continue
+            if r["total_avail"] > max_qty_cap:
+                q_out = max(0, min(r["total_avail"] - max_qty_cap, r["net_stock"]))
+                if q_out > 0:
+                    sources.append(_make_source_entry(
+                        r,
+                        transferable_qty=q_out,
+                        safety_floor_strict=False,
+                        floor_avail=max_qty_cap,
+                        tier=2,
+                        source_type=f"RF零銷超上限({max_qty_cap}件)轉出",
+                    ))
+
+        # 有銷量已開業 RF 店：低於目標件數即補至目標（達上限 N 件以上一律需求為 0）；高於目標件數則轉出超出部分
+        for r in selling_rf:
+            if r["total_avail"] < target_qty:
+                need = target_qty - r["total_avail"]
+                is_urgent = (r["net_stock"] == 0 and r["total_avail"] == 0)
+                rcv_type = "緊急缺貨(0庫存)" if is_urgent else f"低於均分目標({target_qty}件)補貨"
+                rcv_tier = 1 if is_urgent else 2
+                receivers.append(_make_receiver_entry(
+                    r,
+                    needed_qty=need,
+                    target_qty=target_qty,
+                    tier=0 if r["site_key"] in priority_sites else rcv_tier,
+                    is_priority_site=(r["site_key"] in priority_sites),
+                    dest_type=rcv_type,
+                ))
+            elif r["total_avail"] > target_qty and r["site_key"] not in protected_sites and r["net_stock"] > 0:
+                q_out = max(0, min(r["total_avail"] - target_qty, r["net_stock"]))
+                if q_out > 0:
+                    sources.append(_make_source_entry(
+                        r,
+                        transferable_qty=q_out,
+                        safety_floor_strict=False,
+                        floor_avail=target_qty,
+                        tier=3,
+                        source_type=f"RF高於均分目標({target_qty}件)轉出",
+                    ))
+
+        _sort_sources_equal_qty(sources)
+        _sort_receivers_equal_qty(receivers)
+        return sources, receivers, 0.0, followups
 
     # ── 情景 3：D001 無貨 — 集中銷售調撥（標準集中／極致集中）───────────────
     first_row = valid_rows[0]
@@ -1307,6 +1496,31 @@ def _sort_receivers_concentrate(receivers: list[dict[str, Any]], *, nature_prior
     )
 
 
+def _sort_sources_equal_qty(sources: list[dict[str, Any]]) -> None:
+    # 情景 4 來源優先：Tier（ND → 0銷超上限RF → 一般超目標RF）→ 總可用庫存最多優先 → 可轉出量最多 → Site
+    sources.sort(
+        key=lambda s: (
+            s["tier"],
+            -s["total_avail"],
+            -s["transferable_qty"],
+            s["site"],
+        )
+    )
+
+
+def _sort_receivers_equal_qty(receivers: list[dict[str, Any]]) -> None:
+    # 情景 4 接收優先：關注優先店 → 0庫存緊急 → 總可用庫存最少優先 → 缺口最大 → 銷量平手決勝 → Site
+    receivers.sort(
+        key=lambda d: (
+            d["tier"],
+            d["total_avail"],
+            -d["needed_qty"],
+            -d["sales"],
+            d["site"],
+        )
+    )
+
+
 # ─── 配對引擎（支援同 OM Phase 1 ＋ 跨 OM Phase 2，以及後處理優化）─────────────
 
 def _match_phase(
@@ -1366,6 +1580,8 @@ def _match_phase(
                 continue
             if scenario_code in (SMART_RUN_S1, SMART_RUN_S2):
                 q_map = _water_fill_quotas(om_dsts, sup, allow_single_piece=not avoid_single_piece)
+            elif scenario_code == SMART_RUN_S4:
+                q_map = _water_fill_quotas_by_qty(om_dsts, sup, allow_single_piece=not avoid_single_piece)
             else:
                 q_map = _concentrate_quotas(om_dsts, sup)
             phase_quotas.update(q_map)
@@ -1384,6 +1600,8 @@ def _match_phase(
         sup = sum(s["transferable_qty"] for s in eligible_srcs)
         if scenario_code in (SMART_RUN_S1, SMART_RUN_S2):
             phase_quotas = _water_fill_quotas(eligible_dsts, sup, allow_single_piece=not avoid_single_piece)
+        elif scenario_code == SMART_RUN_S4:
+            phase_quotas = _water_fill_quotas_by_qty(eligible_dsts, sup, allow_single_piece=not avoid_single_piece)
         else:
             phase_quotas = _concentrate_quotas(eligible_dsts, sup)
 
@@ -1647,6 +1865,8 @@ def _materialize_plan_rows(
             note += f"｜調後總可用 {s_avail_after} ≥ Safety {src['safety']}"
         elif ln["scenario_code"] == SMART_RUN_S2 and src["rp"] == _TRANSFER_RP_RF and s_avail_after < src["safety"]:
             note += f"｜D001無貨破Safety(原{src['safety']}→調後{s_avail_after})"
+        elif ln["scenario_code"] == SMART_RUN_S4 and src["rp"] == _TRANSFER_RP_RF:
+            note += f"｜D001無貨均分件數(調後保留{s_avail_after}件)"
 
         out.append({
             "套用情景": ln["scenario_label"],
@@ -1709,6 +1929,7 @@ def transform_smart_transfer(
     s3_receiver_mode: int | str | None = "auto",
     s3_nature_priority: bool = False,
     s3_cap_enabled: bool = True,
+    s4_max_qty: int = _DEFAULT_S4_MAX_QTY,
     sales_basis: str = SMART_SALES_P90D,
     protect_new_product: bool = True,
     max_receive_sites_per_source: int | None = None,
@@ -1752,6 +1973,7 @@ def transform_smart_transfer(
     cap_days = max(7, min(90, int(balance_cap_days)))
     min_keep_s2 = max(0, int(s2_min_keep))
     zero_keep_s2 = max(0, int(s2_zero_sales_keep))
+    max_qty_s4 = max(1, int(s4_max_qty))
     max_recv = int(max_receive_sites_per_source) if max_receive_sites_per_source and int(max_receive_sites_per_source) > 0 else None
     prio_set = parse_priority_sites(priority_sites)
     allow_macau_hk = bool(allow_macau_to_hk)
@@ -1801,6 +2023,7 @@ def transform_smart_transfer(
             s3_receiver_mode=s3_receiver_mode,
             s3_nature_priority=bool(s3_nature_priority),
             s3_cap_enabled=bool(s3_cap_enabled),
+            s4_max_qty=max_qty_s4,
             sales_basis=meta["sales_basis"],
             sales_days=meta["sales_days"],
             protect_new_product=bool(protect_new_product),
@@ -1875,10 +2098,11 @@ def transform_smart_transfer(
                 "d001_po": sku_d001_po,
                 "is_true_zero": bool(tz_v),
                 "is_new": bool(nw_v),
+                "is_unopened": bool(uo_v),
             }
             for (
                 ss_v, s_v, sk_v, nm_v, nt_v, nk_v, om_v, ok_v, rp_v,
-                st_v, tr_v, tt_v, sf_v, p9_v, sl_v, dl_v, tz_v, nw_v,
+                st_v, tr_v, tt_v, sf_v, p9_v, sl_v, dl_v, tz_v, nw_v, uo_v,
             ) in zip(
                 gdf["Supply Source"].tolist(),
                 gdf["_site"].tolist(),
@@ -1898,6 +2122,7 @@ def transform_smart_transfer(
                 gdf["_daily"].tolist(),
                 gdf["_is_true_zero"].tolist(),
                 gdf["_is_new"].tolist(),
+                gdf["_is_unopened"].tolist(),
             )
         ]
         prepared_skus.append({
@@ -1989,7 +2214,7 @@ def transform_smart_transfer(
     phase2_all: list[dict[str, Any]] = []
     sku_compare_rows: list[dict[str, Any]] = []
     followup_rows: list[dict[str, Any]] = []
-    scenario_sku_counts = {SMART_RUN_S1: 0, SMART_RUN_S2: 0, SMART_RUN_S3: 0}
+    scenario_sku_counts = {SMART_RUN_S1: 0, SMART_RUN_S2: 0, SMART_RUN_S3: 0, SMART_RUN_S4: 0}
     s1_violations_by_site: dict[str, int] = {}
     macau_source_qty_total = 0
     macau_to_hk_lines_total = 0
@@ -2065,6 +2290,7 @@ def transform_smart_transfer(
             s3_receiver_mode=s3_receiver_mode,
             s3_nature_priority=bool(s3_nature_priority),
             s3_cap_enabled=bool(s3_cap_enabled),
+            s4_max_qty=max_qty_s4,
             protect_new_product=bool(protect_new_product),
             priority_sites=prio_set,
             mch2=mch2,
@@ -2297,7 +2523,7 @@ def transform_smart_transfer(
                 "方案 A：純同 OM": f"{same_skus_moved:,}",
                 "方案 B：跨 OM（同 OM 優先）": f"{cross_skus_moved:,}",
                 "跨 OM 增量／變化": f"+{cross_skus_moved - same_skus_moved:,} SKU",
-                "說明": f"全檔共 {len(grouped):,} 個 SKU（情景1：{scenario_sku_counts[SMART_RUN_S1]:,}｜情景2：{scenario_sku_counts[SMART_RUN_S2]:,}｜情景3：{scenario_sku_counts[SMART_RUN_S3]:,}）",
+                "說明": f"全檔共 {len(grouped):,} 個 SKU（情景1：{scenario_sku_counts[SMART_RUN_S1]:,}｜情景2：{scenario_sku_counts[SMART_RUN_S2]:,}｜情景3：{scenario_sku_counts[SMART_RUN_S3]:,}｜情景4：{scenario_sku_counts[SMART_RUN_S4]:,}）",
             },
             {
                 "指標": "涉及轉出店舖數／接收店舖數",
@@ -2322,6 +2548,7 @@ def transform_smart_transfer(
         "s1_skus": scenario_sku_counts[SMART_RUN_S1],
         "s2_skus": scenario_sku_counts[SMART_RUN_S2],
         "s3_skus": scenario_sku_counts[SMART_RUN_S3],
+        "s4_skus": scenario_sku_counts[SMART_RUN_S4],
         "total_supply_qty": total_supply_all,
         "total_need_qty": total_need_all,
         "same_om_qty": same_qty_all,
@@ -2357,6 +2584,7 @@ def transform_smart_transfer(
         "s3_receiver_mode": s3_receiver_mode,
         "s3_nature_priority": bool(s3_nature_priority),
         "s3_cap_enabled": bool(s3_cap_enabled),
+        "s4_max_qty": max_qty_s4,
         "sales_basis": meta["sales_basis"],
         "sales_days": meta["sales_days"],
         "protect_new_product": bool(protect_new_product),
@@ -2393,6 +2621,7 @@ def _empty_bundle(**params) -> dict[str, Any]:
         "s1_skus": 0,
         "s2_skus": 0,
         "s3_skus": 0,
+        "s4_skus": 0,
         "total_supply_qty": 0,
         "total_need_qty": 0,
         "same_om_qty": 0,
@@ -2652,6 +2881,7 @@ def generate_excel_smart_transfer(
         ("情景 1 目標均衡天數", f"{int(stats.get('target_days', _DEFAULT_TARGET_DAYS))} 日（嚴守調後「淨庫存＋在途」≥ Safety Stock）"),
         ("情景 2 破 Safety 保底", f"有銷量低銷 RF 店最低保留 {int(stats.get('s2_min_keep', _DEFAULT_S2_MIN_KEEP))} 件；均衡水位上限 {int(stats.get('balance_cap_days', _DEFAULT_BALANCE_CAP_DAYS))} 日；零銷 RF 留 {int(stats.get('s2_zero_sales_keep', 0))} 件"),
         ("情景 3 集中強度", smart_s3_intensity_label(stats.get("s3_intensity"))),
+        ("情景 4 均分件數上限", f"{int(stats.get('s4_max_qty', _DEFAULT_S4_MAX_QTY))} 件（D001 無貨不看銷量按件數拉平；總可用 ≥ 此值不接收；未開業新店不參與）"),
         ("銷量計算口徑", f"{smart_sales_basis_label(stats.get('sales_basis'))}（分母 {int(stats.get('sales_days', 90))} 日）"),
         ("澳門／香港區域限制", _macau_desc),
         ("關注優先店舖", "、".join(prio_list) if prio_list else "未指定"),
@@ -2663,6 +2893,7 @@ def generate_excel_smart_transfer(
         "【情景 1：D001 有貨 — 嚴守 Safety 均衡調撥】ND 店全數優先轉出；RF 來源店以「總可用庫存（淨庫存＋在途）」計入底線，調出後總可用庫存嚴格不低於 Adj. Safety Stock，杜絕調出後又觸發自動返貨。接收端以水位拉平法平均分配。",
         "【情景 2：D001 無貨 — 破 Safety 均衡調撥】倉庫無返貨來源，打破 Safety 限制，改以全線 RF 池均衡周轉天數作水位拉平；有銷量低銷店舖預設保留最低 2 件陳列保底，零銷售 RF 店（非 90 天內新品）預設全數轉出。",
         "【情景 3：D001 無貨 — 集中銷售調撥】ND 與無銷售 RF 店全數轉出（新品保護可開關）；低銷售 RF 店依「標準集中」（極低銷全出、一般低銷取 Safety×50% 與 7 日銷量較小值保留）或「極致集中」盡量轉出，按 transfer_rules 階梯集中配給高銷量 RF 店舖。",
+        "【情景 4：D001 無貨 — 均分件數（不看銷量）】以件數拉平全線存貨（目標＝min(上限件數, 全線店均件數)，預設上限 10 件）：已達上限件數的店舖不論銷量高低一律不接收；只抽調高於目標件數的店舖（低於上限絕不抽貨）；0 銷量 RF 店不接收（超過上限才轉出）；ND 維持正常限制（只出不進）；未開業新店不參與調撥。",
         "【安全守衛與後處理】同 SKU 最高銷量 RF 店不作轉出；ND 永不接收；0 銷量店不接收；同一店舖不兼任轉出與接收；Shop Blocked Qty (CM) 已預先扣減；後處理消除 1 件零碎轉貨並避免來源剩 1 件（情景 1 帶 Cap Guard，零違規）。",
     ]
     if stats.get("allow_macau_to_hk"):

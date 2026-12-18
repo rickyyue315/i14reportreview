@@ -69,7 +69,7 @@ from transformer import (
     SMART_TRANSFER_MODE_NAME,
     SMART_RUN_MODE_LABELS, SMART_OOS_STRATEGY_LABELS,
     SMART_S3_INTENSITY_LABELS, SMART_SALES_BASIS_LABELS,
-    SMART_SCENARIO_S1, SMART_SCENARIO_S2, SMART_SCENARIO_S3,
+    SMART_SCENARIO_S1, SMART_SCENARIO_S2, SMART_SCENARIO_S3, SMART_SCENARIO_S4,
     smart_run_mode_label, smart_oos_strategy_label,
     smart_s3_intensity_label, smart_sales_basis_label,
     transform_smart_transfer, generate_excel_smart_transfer,
@@ -5769,6 +5769,7 @@ if uploaded_file is not None:
         _smart_s3_receiver_mode = "auto"
         _smart_s3_nature_priority = False
         _smart_s3_cap_enabled = True
+        _smart_s4_max_qty = 10
         _smart_sales_basis = "p90d"
         _smart_protect_new = True
         _smart_max_recv = None
@@ -6255,6 +6256,24 @@ if uploaded_file is not None:
                     "s3_receiver_mode": "auto",
                     "s3_nature_priority": False,
                     "s3_cap_enabled": True,
+                    "s4_max_qty": 10,
+                },
+                "equal_qty_oos": {
+                    "title": "⚖️ 均分件數（不看銷量）",
+                    "sub": "達上限不收 · 按件數拉平",
+                    "desc": "針對 D001 無貨時只看件數平衡的情景：總可用庫存已達上限（預設 10 件）的店舖不論銷量高低一律不接收；只抽高於目標件數的店舖，ND 維持正常只出不進，未開業新店不參與。",
+                    "plain_rule": "D001 有貨 → 守 Safety 均衡｜D001 無貨 → 不看銷量均分件數（目標＝min(上限, 店均件數)，達上限不接收）",
+                    "run_mode": "auto",
+                    "oos_strategy": "equal_qty",
+                    "d001_threshold": 0,
+                    "target_days": 14,
+                    "balance_cap_days": 30,
+                    "s2_min_keep": 2,
+                    "s3_intensity": "standard",
+                    "s3_receiver_mode": "auto",
+                    "s3_nature_priority": False,
+                    "s3_cap_enabled": True,
+                    "s4_max_qty": 10,
                 },
                 "concentrate_oos": {
                     "title": "🎯 斷貨集中衝銷",
@@ -6335,12 +6354,13 @@ if uploaded_file is not None:
                 st.session_state["smart_s3_receiver_mode"] = _s3_rcv_val_to_label[_p["s3_receiver_mode"]]
                 st.session_state["smart_s3_nature_priority"] = bool(_p["s3_nature_priority"])
                 st.session_state["smart_s3_cap_enabled"] = bool(_p["s3_cap_enabled"])
+                st.session_state["smart_s4_max_qty"] = int(_p.get("s4_max_qty", 10))
 
             _smart_required_widget_keys = (
                 "smart_run_mode", "smart_oos_strategy", "smart_d001_threshold",
                 "smart_target_days", "smart_balance_cap_days", "smart_s2_min_keep",
                 "smart_s3_intensity", "smart_s3_receiver_mode",
-                "smart_s3_nature_priority", "smart_s3_cap_enabled",
+                "smart_s3_nature_priority", "smart_s3_cap_enabled", "smart_s4_max_qty",
             )
             if (
                 st.session_state.get("smart_preset_key") not in _SMART_UI_PRESETS
@@ -6362,23 +6382,39 @@ if uploaded_file is not None:
                     """,
                     unsafe_allow_html=True,
                 )
-                _sp_cols = st.columns(len(_SMART_UI_PRESETS))
-                for _sp_idx, (_sp_k, _sp_cfg) in enumerate(_SMART_UI_PRESETS.items()):
-                    _is_act = (_cur_smart_preset == _sp_k)
-                    _lbl = f"**{_sp_cfg['title']}**  \n{_sp_cfg['sub']}"
-                    with _sp_cols[_sp_idx]:
-                        st.button(
-                            _lbl,
-                            key=f"smart_preset_btn_{_sp_k}",
-                            type="primary" if _is_act else "secondary",
-                            width="stretch",
-                            on_click=_apply_smart_preset,
-                            args=(_sp_k,),
-                            help=_sp_cfg["desc"],
-                        )
+                _sp_items = list(_SMART_UI_PRESETS.items())
+                _sp_per_row = 3
+                for _row_start in range(0, len(_sp_items), _sp_per_row):
+                    _row_slice = _sp_items[_row_start:_row_start + _sp_per_row]
+                    _sp_cols = st.columns(_sp_per_row)
+                    for _sp_idx, (_sp_k, _sp_cfg) in enumerate(_row_slice):
+                        _is_act = (_cur_smart_preset == _sp_k)
+                        _lbl = f"**{_sp_cfg['title']}**  \n{_sp_cfg['sub']}"
+                        with _sp_cols[_sp_idx]:
+                            st.button(
+                                _lbl,
+                                key=f"smart_preset_btn_{_sp_k}",
+                                type="primary" if _is_act else "secondary",
+                                width="stretch",
+                                on_click=_apply_smart_preset,
+                                args=(_sp_k,),
+                                help=_sp_cfg["desc"],
+                            )
 
                 _act_cfg = _SMART_UI_PRESETS[_cur_smart_preset]
-                _sum_col1, _sum_col2 = st.columns([3.1, 1.2], vertical_alignment="center")
+                _is_s4_quick = (
+                    _cur_smart_preset == "equal_qty_oos"
+                    or st.session_state.get("smart_run_mode") == SMART_RUN_MODE_LABELS["s4"]
+                    or (
+                        st.session_state.get("smart_run_mode") == SMART_RUN_MODE_LABELS["auto"]
+                        and st.session_state.get("smart_oos_strategy") == SMART_OOS_STRATEGY_LABELS["equal_qty"]
+                    )
+                )
+                if _is_s4_quick:
+                    _sum_col1, _sum_col2, _sum_col3 = st.columns([2.5, 1.1, 1.1], vertical_alignment="center")
+                else:
+                    _sum_col1, _sum_col2 = st.columns([3.1, 1.2], vertical_alignment="center")
+                    _sum_col3 = None
                 with _sum_col1:
                     st.markdown(
                         f'<div class="scenario-status-box status-active-plum">'
@@ -6395,6 +6431,16 @@ if uploaded_file is not None:
                         key="smart_d001_threshold",
                         help="預設 0（只有 D001 = 0 件才當無貨）；如想把倉存很低的貨（例如 ≤ 10 件）提早視作無貨來破 Safety 或集中銷售，可直接調高此數。",
                     ))
+                if _sum_col3 is not None:
+                    with _sum_col3:
+                        _smart_s4_max_qty = int(st.number_input(
+                            "存貨達幾件以上不接收？",
+                            min_value=1,
+                            max_value=200,
+                            step=1,
+                            key="smart_s4_max_qty",
+                            help="情景 4（均分件數）上限件數，預設 10 件：凡總可用庫存（淨庫存＋在途）≥ 此件數的店舖，不論銷量高低均不產生需求；目標件數 = min(此上限, 全線店均件數)。",
+                        ))
 
             with st.container(border=True):
                 _macau_opt_col1, _macau_opt_col2 = st.columns([1.5, 2])
@@ -6448,7 +6494,7 @@ if uploaded_file is not None:
                     )
                     _smart_oos_strategy = _oos_label_to_code[_oos_choice]
 
-                _p1, _p2, _p3 = st.columns(3)
+                _p1, _p2, _p3, _p4 = st.columns(4)
                 with _p1:
                     st.markdown("**情景 1：D001 有貨（守 Safety）**")
                     _smart_target_days = int(st.slider(
@@ -6497,6 +6543,20 @@ if uploaded_file is not None:
                         "啟用單店接收上限（max(Safety×2, 30日銷量, 3)）",
                         key="smart_s3_cap_enabled",
                     )
+                with _p4:
+                    st.markdown("**情景 4：D001 無貨（均分件數）**")
+                    if _is_s4_quick:
+                        st.caption(f"目前上限：**{_smart_s4_max_qty} 件**（可於上方步驟一直接調整）。")
+                    else:
+                        _smart_s4_max_qty = int(st.number_input(
+                            "存貨上限（≥ 此件數不接收）",
+                            min_value=1,
+                            max_value=200,
+                            step=1,
+                            key="smart_s4_max_qty",
+                            help="情景 4（不看銷量均分件數）上限件數，預設 10 件。",
+                        ))
+                    st.caption("目標＝min(上限, 店均件數)；0 銷量 RF 不接收（超上限可轉出）；未開業新店不參與。")
 
             _smart_mch1_filter = _transfer_mch_filter(
                 df_input,
@@ -6985,6 +7045,7 @@ if uploaded_file is not None:
                         s3_receiver_mode=_smart_s3_receiver_mode,
                         s3_nature_priority=_smart_s3_nature_priority,
                         s3_cap_enabled=_smart_s3_cap_enabled,
+                        s4_max_qty=_smart_s4_max_qty,
                         sales_basis=_smart_sales_basis,
                         protect_new_product=_smart_protect_new,
                         max_receive_sites_per_source=_smart_max_recv,
@@ -8494,7 +8555,7 @@ if uploaded_file is not None:
                 param_chips=[
                     f"運行方式：{smart_run_mode_label(_sst.get('run_mode'))}",
                     f"D001 門檻：> {int(_sst.get('d001_threshold', 0)):,} 件有貨",
-                    f"情景分佈：S1({int(_sst.get('s1_skus', 0)):,}) · S2({int(_sst.get('s2_skus', 0)):,}) · S3({int(_sst.get('s3_skus', 0)):,})",
+                    f"情景分佈：S1({int(_sst.get('s1_skus', 0)):,}) · S2({int(_sst.get('s2_skus', 0)):,}) · S3({int(_sst.get('s3_skus', 0)):,}) · S4({int(_sst.get('s4_skus', 0)):,})",
                     (
                         "已開啟澳門→香港" + ("（指定 SKU）" if _sst.get("macau_to_hk_skus") else "（全部 SKU）")
                         if _sst.get("allow_macau_to_hk") else "澳門 HD／Windy 不跨港"
@@ -8534,7 +8595,7 @@ if uploaded_file is not None:
                 _ai_eval_n = int(_ai_st.get("evaluated_skus", 0))
                 _ai_zero_reason = ""
                 if _ai_eval_n == 0:
-                    if int(_sst.get("s2_skus", 0)) == 0 and int(_sst.get("s3_skus", 0)) == 0:
+                    if int(_sst.get("s2_skus", 0)) == 0 and int(_sst.get("s3_skus", 0)) == 0 and int(_sst.get("s4_skus", 0)) == 0:
                         _ai_zero_reason = (
                             f"\n\nℹ️ **為何評分 0 個 SKU？** 本次檔案全部 {int(_sst.get('total_skus', 0)):,} 個 SKU 的 "
                             f"`D001 Net Stock` 均高於門檻（{int(_sst.get('d001_threshold', 0)):,} 件），全數進入「情景 1（D001 有貨）」；"
