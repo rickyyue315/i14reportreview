@@ -6261,8 +6261,8 @@ if uploaded_file is not None:
                 "equal_qty_oos": {
                     "title": "⚖️ 均分件數（不看銷量）",
                     "sub": "達上限不收 · 按件數拉平",
-                    "desc": "針對 D001 無貨時只看件數平衡的情景：總可用庫存已達上限（預設 10 件）的店舖不論銷量高低一律不接收；只抽高於目標件數的店舖，ND 維持正常只出不進，未開業新店不參與。",
-                    "plain_rule": "D001 有貨 → 守 Safety 均衡｜D001 無貨 → 不看銷量均分件數（目標＝min(上限, 店均件數)，達上限不接收）",
+                    "desc": "針對 D001 無貨時只看件數平衡的情景：總可用庫存已達上限（預設 10 件）的店舖不論銷量高低一律不接收；只抽高於目標件數的店舖，同層級轉出店按 Turnday 由高至低輪流出貨（每輪最多出給 2 間便輪到下一間），ND 維持正常只出不進，未開業新店不參與。",
+                    "plain_rule": "D001 有貨 → 守 Safety 均衡｜D001 無貨 → 不看銷量均分件數（目標＝min(上限, 店均件數)，高 Turnday 輪流出貨・每輪最多 2 間）",
                     "run_mode": "auto",
                     "oos_strategy": "equal_qty",
                     "d001_threshold": 0,
@@ -6439,7 +6439,7 @@ if uploaded_file is not None:
                             max_value=200,
                             step=1,
                             key="smart_s4_max_qty",
-                            help="情景 4（均分件數）上限件數，預設 10 件：凡總可用庫存（淨庫存＋在途）≥ 此件數的店舖，不論銷量高低均不產生需求；目標件數 = min(此上限, 全線店均件數)。",
+                            help="情景 4（均分件數）上限件數，預設 10 件：凡總可用庫存（淨庫存＋在途）≥ 此件數的店舖，不論銷量高低均不產生需求；目標件數 = min(此上限, 全線店均件數)。同層級轉出店按 Turnday 由高至低輪流出貨（每輪最多出給 2 間便輪到下一間）。",
                         ))
 
             with st.container(border=True):
@@ -6554,9 +6554,9 @@ if uploaded_file is not None:
                             max_value=200,
                             step=1,
                             key="smart_s4_max_qty",
-                            help="情景 4（不看銷量均分件數）上限件數，預設 10 件。",
+                            help="情景 4（不看銷量均分件數）上限件數，預設 10 件；同層級轉出店按 Turnday 由高至低輪流出貨（每輪最多出給 2 間便輪到下一間）。",
                         ))
-                    st.caption("目標＝min(上限, 店均件數)；0 銷量 RF 不接收（超上限可轉出）；未開業新店不參與。")
+                    st.caption("目標＝min(上限, 店均件數)；同層級轉出店按 Turnday 由高至低輪流出貨（每輪最多 2 間）；0 銷量 RF 不接收（超上限可轉出）；未開業新店不參與。")
 
             _smart_mch1_filter = _transfer_mch_filter(
                 df_input,

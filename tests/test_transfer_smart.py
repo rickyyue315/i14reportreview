@@ -834,3 +834,101 @@ def test_s4_auto_routes_d001_in_stock_to_s1_and_oos_to_s4():
     )
     assert "情景 4 均分件數上限" in guide_text
     assert "8 件" in guide_text
+
+
+def test_s4_donor_priority_by_turnday_not_stock_qty():
+    """情景 4：同層級轉出店應由高 Turnday（慢轉）優先出貨，而非單純最多貨（可能最好賣）的店舖先出。"""
+    df = _make_df([
+        # HA01：存貨較多（30件），但銷量高（P90D=90，日均1件）→ Turnday = 30 日
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 30, "Sold Qty (P90D)": 90},
+        # HA02：存貨較少（20件），但銷量低（P90D=9，日均0.1件）→ Turnday = 200 日（應先出貨）
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 20, "Sold Qty (P90D)": 9},
+        # 最高銷量保護店（避免 HA01 觸發最高銷量保護，確保兩間皆在來源池內比較排序）
+        {"Site Code": "HA03", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 10, "Sold Qty (P90D)": 180},
+        # 唯一接收店（0 貨），需要 10 件（目標上限 10 件）
+        {"Site Code": "HA04", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 0, "Sold Qty (P90D)": 30},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s4", s4_max_qty=10)
+    plan = bundle["plan_same_om_df"]
+    assert list(plan["轉出 Site Code"]) == ["HA02"]
+    assert list(plan["接收 Site Code"]) == ["HA04"]
+    assert int(plan["轉貨數量 (件)"].iloc[0]) == 10
+
+
+def test_s4_round_robin_max_2_dests_per_turn():
+    """情景 4：同層級轉出店每輪最多出貨給 2 間接收店便輪到下一間出貨，不應單店連續包辦所有接收店。"""
+    df = _make_df([
+        # HA01：高 Turnday（25件，P90D=9 → Turnday=250日），可轉出 15 件（留 10 件）
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 25, "Sold Qty (P90D)": 9},
+        # HA02：次高 Turnday（20件，P90D=18 → Turnday=100日），可轉出 10 件（留 10 件）
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 20, "Sold Qty (P90D)": 18},
+        # 最高銷量保護店（10件，不進不出）
+        {"Site Code": "HA03", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 10, "Sold Qty (P90D)": 200},
+        # 4 間接收店（各 5 件，缺口各 5 件，總需求 20 件 <= 總供給 25 件）
+        {"Site Code": "HA04", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 5, "Sold Qty (P90D)": 50},
+        {"Site Code": "HA05", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 5, "Sold Qty (P90D)": 40},
+        {"Site Code": "HA06", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 5, "Sold Qty (P90D)": 30},
+        {"Site Code": "HA07", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 5, "Sold Qty (P90D)": 20},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s4", s4_max_qty=10)
+    plan = bundle["plan_same_om_df"]
+    # HA01 出前 2 間（HA04, HA05）後輪到 HA02 出後 2 間（HA06, HA07）
+    assert list(zip(plan["轉出 Site Code"], plan["接收 Site Code"])) == [
+        ("HA01", "HA04"),
+        ("HA01", "HA05"),
+        ("HA02", "HA06"),
+        ("HA02", "HA07"),
+    ]
+    assert int(plan["轉貨數量 (件)"].sum()) == 20
+
+
+def test_s4_round_robin_wraps_back_for_second_round():
+    """情景 4：若一輪後仍有接收需求與可轉出量，應輪回第一間轉出店繼續第二輪，且不產生重複配對行。"""
+    df = _make_df([
+        # HA01：高 Turnday（30件，P90D=9 → Turnday=300日），可轉出 20 件
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 30, "Sold Qty (P90D)": 9},
+        # HA02：次高 Turnday（18件，P90D=18 → Turnday=90日），可轉出 8 件
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 18, "Sold Qty (P90D)": 18},
+        # 最高銷量保護店（10件）
+        {"Site Code": "HA03", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 10, "Sold Qty (P90D)": 200},
+        # 5 間接收店（各 5 件，缺口各 5 件，總需求 25 件 <= 總供給 28 件）
+        {"Site Code": "HA04", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 5, "Sold Qty (P90D)": 50},
+        {"Site Code": "HA05", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 5, "Sold Qty (P90D)": 40},
+        {"Site Code": "HA06", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 5, "Sold Qty (P90D)": 30},
+        {"Site Code": "HA07", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 5, "Sold Qty (P90D)": 20},
+        {"Site Code": "HA08", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 5, "Sold Qty (P90D)": 10},
+    ])
+    bundle, _ = transform_smart_transfer(df, run_mode="s4", s4_max_qty=10)
+    plan = bundle["plan_same_om_df"]
+    pairs = list(zip(plan["轉出 Site Code"], plan["接收 Site Code"], plan["轉貨數量 (件)"]))
+    # Round 1: HA01 -> HA04(5), HA05(5); HA02 -> HA06(5), HA07(3)
+    # Round 2: HA01 -> HA07(2), HA08(5)
+    assert pairs == [
+        ("HA01", "HA04", 5),
+        ("HA01", "HA05", 5),
+        ("HA02", "HA06", 5),
+        ("HA02", "HA07", 3),
+        ("HA01", "HA07", 2),
+        ("HA01", "HA08", 5),
+    ]
+    recv_qty = plan.groupby("接收 Site Code")["轉貨數量 (件)"].sum().to_dict()
+    assert recv_qty == {"HA04": 5, "HA05": 5, "HA06": 5, "HA07": 5, "HA08": 5}

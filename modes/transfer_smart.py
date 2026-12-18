@@ -1496,13 +1496,17 @@ def _sort_receivers_concentrate(receivers: list[dict[str, Any]], *, nature_prior
     )
 
 
+_S4_MAX_DESTS_PER_TURN = 2
+
+
 def _sort_sources_equal_qty(sources: list[dict[str, Any]]) -> None:
-    # 情景 4 來源優先：Tier（ND → 0銷超上限RF → 一般超目標RF）→ 總可用庫存最多優先 → 可轉出量最多 → Site
+    # 情景 4 來源優先：Tier（ND → 0銷超上限RF → 一般超目標RF）→ 周轉天數由長至短（高 Turnday 優先；零銷量視為最高）→ 可轉出量最多 → 總可用庫存最多 → Site
     sources.sort(
         key=lambda s: (
             s["tier"],
-            -s["total_avail"],
+            -_turnday(s["total_avail"], s["daily_sales"]) if s["daily_sales"] > 0 else -1e9,
             -s["transferable_qty"],
+            -s["total_avail"],
             s["site"],
         )
     )
@@ -1609,7 +1613,84 @@ def _match_phase(
         return lines
 
     # 逐一配對：將每個來源店的貨依序分配給仍有 phase_quota 的接收店
+    # 情景 4 採用同 Tier 內輪流出貨：每間轉出店每輪最多出貨給 2 間接收店便輪到下一間，
+    # 避免單一高 Turnday 或高存貨店連續出貨給多間店舖。
     remaining_quota = dict(phase_quotas)
+    line_index: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _record_line(src: dict[str, Any], dst: dict[str, Any], qty: int, *, deduct_quota: bool) -> None:
+        key = (src["site_key"], dst["site_key"])
+        existing = line_index.get(key)
+        if existing is not None:
+            existing["qty"] += int(qty)
+        else:
+            ln = {
+                "_src": src,
+                "_dst": dst,
+                "scenario_code": scenario_code,
+                "scenario_label": scenario_label,
+                "phase": phase_label,
+                "qty": int(qty),
+            }
+            lines.append(ln)
+            line_index[key] = ln
+        src["transferable_qty"] -= qty
+        src["transferred_out"] += qty
+        dst["needed_qty"] -= qty
+        dst["received_in"] += qty
+        if deduct_quota:
+            remaining_quota[dst["site"]] = remaining_quota.get(dst["site"], 0) - qty
+        transfer_sites.add(src["site_key"])
+        receive_sites.add(dst["site_key"])
+        source_to_dests.setdefault(src["site_key"], set()).add(dst["site_key"])
+
+    def _run_round_robin_pass(*, use_quota: bool, max_dests_per_turn: int) -> None:
+        tier_order: list[int] = []
+        tier_sources: dict[int, list[dict[str, Any]]] = {}
+        for s in active_sources:
+            t = int(s["tier"])
+            if t not in tier_sources:
+                tier_order.append(t)
+                tier_sources[t] = []
+            tier_sources[t].append(s)
+
+        for t in tier_order:
+            group = tier_sources[t]
+            while True:
+                made_progress = False
+                for src in group:
+                    if src["transferable_qty"] <= 0:
+                        continue
+                    sent_dests_this_turn = 0
+                    for dst in active_receivers:
+                        if src["transferable_qty"] <= 0 or sent_dests_this_turn >= max_dests_per_turn:
+                            break
+                        if dst["needed_qty"] <= 0:
+                            continue
+                        if use_quota:
+                            q_rem = remaining_quota.get(dst["site"], 0)
+                            if q_rem <= 0:
+                                continue
+                        if not _pair_allowed(src, dst):
+                            continue
+                        qty = (
+                            min(src["transferable_qty"], remaining_quota.get(dst["site"], 0), dst["needed_qty"])
+                            if use_quota
+                            else min(src["transferable_qty"], dst["needed_qty"])
+                        )
+                        if qty <= 0:
+                            continue
+                        _record_line(src, dst, qty, deduct_quota=use_quota)
+                        sent_dests_this_turn += 1
+                        made_progress = True
+                if not made_progress:
+                    break
+
+    if scenario_code == SMART_RUN_S4:
+        _run_round_robin_pass(use_quota=True, max_dests_per_turn=_S4_MAX_DESTS_PER_TURN)
+        _run_round_robin_pass(use_quota=False, max_dests_per_turn=_S4_MAX_DESTS_PER_TURN)
+        return lines
+
     for src in active_sources:
         if src["transferable_qty"] <= 0:
             continue
@@ -1626,23 +1707,7 @@ def _match_phase(
             if qty <= 0:
                 continue
 
-            # 記錄調貨行（先保存引用，便於同階段安全後處理再刷新調後數值）
-            lines.append({
-                "_src": src,
-                "_dst": dst,
-                "scenario_code": scenario_code,
-                "scenario_label": scenario_label,
-                "phase": phase_label,
-                "qty": int(qty),
-            })
-            src["transferable_qty"] -= qty
-            src["transferred_out"] += qty
-            dst["needed_qty"] -= qty
-            dst["received_in"] += qty
-            remaining_quota[dst["site"]] = q_rem - qty
-            transfer_sites.add(src["site_key"])
-            receive_sites.add(dst["site_key"])
-            source_to_dests.setdefault(src["site_key"], set()).add(dst["site_key"])
+            _record_line(src, dst, qty, deduct_quota=True)
 
     # 若配額分配因 OM／邊界約束仍有剩餘可配對空間，做一次補漏（保持同規則）
     for src in active_sources:
@@ -1657,29 +1722,7 @@ def _match_phase(
             qty = min(src["transferable_qty"], dst["needed_qty"])
             if qty <= 0:
                 continue
-            # 避免製造 1 件碎片：若 qty == 1 且來源還有餘量給已有行，交由後處理
-            existing = next(
-                (ln for ln in lines if ln["_src"]["site_key"] == src["site_key"] and ln["_dst"]["site_key"] == dst["site_key"]),
-                None,
-            )
-            if existing is not None:
-                existing["qty"] += qty
-            else:
-                lines.append({
-                    "_src": src,
-                    "_dst": dst,
-                    "scenario_code": scenario_code,
-                    "scenario_label": scenario_label,
-                    "phase": phase_label,
-                    "qty": int(qty),
-                })
-            src["transferable_qty"] -= qty
-            src["transferred_out"] += qty
-            dst["needed_qty"] -= qty
-            dst["received_in"] += qty
-            transfer_sites.add(src["site_key"])
-            receive_sites.add(dst["site_key"])
-            source_to_dests.setdefault(src["site_key"], set()).add(dst["site_key"])
+            _record_line(src, dst, qty, deduct_quota=False)
 
     return lines
 
@@ -2893,7 +2936,7 @@ def generate_excel_smart_transfer(
         "【情景 1：D001 有貨 — 嚴守 Safety 均衡調撥】ND 店全數優先轉出；RF 來源店以「總可用庫存（淨庫存＋在途）」計入底線，調出後總可用庫存嚴格不低於 Adj. Safety Stock，杜絕調出後又觸發自動返貨。接收端以水位拉平法平均分配。",
         "【情景 2：D001 無貨 — 破 Safety 均衡調撥】倉庫無返貨來源，打破 Safety 限制，改以全線 RF 池均衡周轉天數作水位拉平；有銷量低銷店舖預設保留最低 2 件陳列保底，零銷售 RF 店（非 90 天內新品）預設全數轉出。",
         "【情景 3：D001 無貨 — 集中銷售調撥】ND 與無銷售 RF 店全數轉出（新品保護可開關）；低銷售 RF 店依「標準集中」（極低銷全出、一般低銷取 Safety×50% 與 7 日銷量較小值保留）或「極致集中」盡量轉出，按 transfer_rules 階梯集中配給高銷量 RF 店舖。",
-        "【情景 4：D001 無貨 — 均分件數（不看銷量）】以件數拉平全線存貨（目標＝min(上限件數, 全線店均件數)，預設上限 10 件）：已達上限件數的店舖不論銷量高低一律不接收；只抽調高於目標件數的店舖（低於上限絕不抽貨）；0 銷量 RF 店不接收（超過上限才轉出）；ND 維持正常限制（只出不進）；未開業新店不參與調撥。",
+        "【情景 4：D001 無貨 — 均分件數（不看銷量）】以件數拉平全線存貨（目標＝min(上限件數, 全線店均件數)，預設上限 10 件）：已達上限件數的店舖不論銷量高低一律不接收；只抽調高於目標件數的店舖（低於上限絕不抽貨）；同層級轉出店按周轉天數（Turnday）由高至低排序出貨，並輪流出貨（每間店每輪最多出給 2 間接收店便輪到下一間）；0 銷量 RF 店不接收（超過上限才轉出）；ND 維持正常限制（只出不進）；未開業新店不參與調撥。",
         "【安全守衛與後處理】同 SKU 最高銷量 RF 店不作轉出；ND 永不接收；0 銷量店不接收；同一店舖不兼任轉出與接收；Shop Blocked Qty (CM) 已預先扣減；後處理消除 1 件零碎轉貨並避免來源剩 1 件（情景 1 帶 Cap Guard，零違規）。",
     ]
     if stats.get("allow_macau_to_hk"):

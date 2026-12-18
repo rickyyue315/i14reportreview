@@ -97,7 +97,7 @@ def get_smart_formula_df() -> pd.DataFrame:
             "環節": "情景 4（D001 無貨）",
             "項目": "均分件數（不看銷量）",
             "計算公式": "Target = min(上限 N 件, floor(可分配總量 ÷ 有銷已開業 RF 店數))；A ≥ N 不接收；A > Target 出 A − Target",
-            "業務意義": "以件數拉平各店存貨（預設上限 10 件），高銷店達上限不接收；0 銷量 RF 不接收（超上限可出）；ND 只出不進；未開業新店不參與",
+            "業務意義": "以件數拉平各店存貨（預設上限 10 件），高銷店達上限不接收；同層級轉出店按 Turnday 由高至低輪流出貨（每輪最多出給 2 間便輪到下一間）；0 銷量 RF 不接收（超上限可出）；ND 只出不進；未開業新店不參與",
         },
     ])
 
@@ -260,7 +260,7 @@ def render_smart_transfer_guide_streamlit(
 - **情景 1（D001 有貨）**：$D_{{\\text{{eq}}}} = \\min({int(target_days)},\\ \\sum A_i / \\sum r_i)$；RF 來源保留 $\\max(\\text{{Safety}}_i, \\lceil r_i \\times D_{{\\text{{eq}}}} \\rceil)$，可轉出 $\\max(0, \\min(A_i - \\text{{保留}}, N_i))$（調後 $A \\ge \\text{{Safety}}$）。
 - **情景 2（D001 無貨平均）**：$D_{{\\text{{eq}}}} = \\min(30,\\ \\sum A_i / \\sum r_i)$；低銷 RF 打破 Safety，保留 $\\max({int(s2_min_keep)}\\text{{ 件}}, \\lceil r_i \\times D_{{\\text{{eq}}}} \\rceil)$，水位拉平平均分配。
 - **情景 3（D001 無貨集中）**：ND 與零銷全出；標準集中下極低銷（$\\le 2$ 件）全出、一般低銷保留 $\\min(\\lfloor \\text{{Safety}}\\times 50\\% \\rfloor, \\max(1, \\lceil 7r \\rceil))$，按 `transfer_rules` 階梯集中配予高銷主力店。
-- **情景 4（D001 無貨均分件數・不看銷量）**：目標件數 $= \\min(N_{{\\text{{上限}}}},\\ \\lfloor \\text{{可分配總量}} / \\text{{有銷已開業 RF 店數}} \\rfloor)$（預設上限 10 件）；總可用 $\\ge N_{{\\text{{上限}}}}$ 一律不接收，高於目標件數者轉出超出部分；0 銷量 RF 不接收（超上限可轉出）；ND 維持只出不進；未開業新店不參與。
+- **情景 4（D001 無貨均分件數・不看銷量）**：目標件數 $= \\min(N_{{\\text{{上限}}}},\\ \\lfloor \\text{{可分配總量}} / \\text{{有銷已開業 RF 店數}} \\rfloor)$（預設上限 10 件）；總可用 $\\ge N_{{\\text{{上限}}}}$ 一律不接收，高於目標件數者轉出超出部分；同層級轉出店按 Turnday 由高至低輪流出貨（每輪最多出給 2 間便輪到下一間）；0 銷量 RF 不接收（超上限可轉出）；ND 維持只出不進；未開業新店不參與。
             """
         )
         st_module.dataframe(get_smart_formula_df(), width="stretch", hide_index=True)
