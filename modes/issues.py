@@ -51,6 +51,8 @@ __all__ = [
     "_HYBRID_SHOP_ISSUE_NUM_COLUMNS",
     "_SAFETY_FLOOR3_HYBRID_NOTE",
     "_SAFETY_FLOOR3_SSR_NOTE",
+    "_SSR_OM_CONSULT_ADVICE_NOTE",
+    "_SSR_OM_CONSULT_SITES",
     "_SHOP_ISSUE_BASE_COLUMNS",
     "_SHOP_ISSUE_SEVERITY",
     "_STOCK_CHECKING_SHOP_ISSUE_COLUMNS",
@@ -124,6 +126,11 @@ _COMBINED_SHOP_ISSUE_COLUMNS = _SHOP_ISSUE_BASE_COLUMNS + _COMBINED_SHOP_ISSUE_N
 _HYBRID_SHOP_ISSUE_COLUMNS = _SHOP_ISSUE_BASE_COLUMNS + _HYBRID_SHOP_ISSUE_NUM_COLUMNS
 
 
+
+# Safety Stock Review：指定店舖（HB87／HC72／HB41）「Safety 設定不足」列需特別標示，
+# 建議方法加註先向相關 OM 查詢（比對前去除前後空白、轉大寫）
+_SSR_OM_CONSULT_SITES = ("HB87", "HC72", "HB41")
+_SSR_OM_CONSULT_ADVICE_NOTE = "(需向OM查詢)"
 
 # 店內問題嚴重度（數字越小越優先；缺口最緊急）
 _SHOP_ISSUE_SEVERITY = {
@@ -444,6 +451,7 @@ def _build_combined_shop_issues(raw: pd.DataFrame) -> pd.DataFrame:
     max_drop_w = pd.to_numeric(
         work.get("_safety_max_drop_pct", _safe_default_series(np.nan, work.index)), errors="coerce"
     )
+    site_w = work.get("Site Code", _safe_default_series("", work.index)).fillna("").astype(str).str.strip().str.upper()
 
     issue, desc, advice, sev = [], [], [], []
     for i in range(len(work)):
@@ -466,9 +474,10 @@ def _build_combined_shop_issues(raw: pd.DataFrame) -> pd.DataFrame:
         if delta > 0:
             issue.append("Safety 設定不足")
             desc.append(f"現時 Safety {adj_txt} 件不足{status_tag}{reason_txt}")
-            advice.append(
-                f"建議調高至 {rec_val_txt} 件（{_safety_delta_text(delta)}{td_clause}）{floor_note}"
-            )
+            _advice_txt = f"建議調高至 {rec_val_txt} 件（{_safety_delta_text(delta)}{td_clause}）{floor_note}"
+            if str(site_w.iloc[i]).strip().upper() in _SSR_OM_CONSULT_SITES:
+                _advice_txt += _SSR_OM_CONSULT_ADVICE_NOTE
+            advice.append(_advice_txt)
             sev.append(_SHOP_ISSUE_SEVERITY["Safety 設定不足"])
         elif delta < 0:
             issue.append("Safety 設定過高")
@@ -672,6 +681,7 @@ def _write_shop_issue_sheet(ws, issue_df, *, title, progress_callback=None, prog
     - 綠底深綠字：增加 Safety（Safety 設定不足／正數調整）
     - 紅底深紅字：減少 Safety（Safety 設定過高／負數調整）
     - 黃底深棕字：ND 退場
+    - 橘底深橘字：指定店舖（HB87／HC72／HB41）之 Safety 設定不足（需向 OM 查詢）
     - 另設適當欄寬、自動換行列高、淺灰格線與 85% 檢視縮放，方便直接閱讀變更原因。
     """
     grid_side = Side(style="thin", color="BFBFBF")
@@ -686,6 +696,9 @@ def _write_shop_issue_sheet(ws, issue_df, *, title, progress_callback=None, prog
     dec_font = Font(bold=True, color="9C0006", size=11)
     nd_fill = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
     nd_font = Font(bold=True, color="7F6000", size=11)
+    # 指定店舖（HB87／HC72／HB41）Safety 設定不足＝橘底深橘字
+    consult_fill = PatternFill(start_color="F8CBAD", end_color="F8CBAD", fill_type="solid")
+    consult_font = Font(bold=True, color="843C0B", size=11)
     # 調貨問題類型（Stock Checking / Hybrid 共用）
     gap_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
     gap_font = Font(bold=True, color="9C0006", size=11)
@@ -725,11 +738,21 @@ def _write_shop_issue_sheet(ws, issue_df, *, title, progress_callback=None, prog
     ws.cell(row=1, column=1, value=title).font = Font(bold=True, size=12, color="1E40AF")
     ws.row_dimensions[1].height = 22
     has_safety_cols = bool(_delta_cols & set(headers))
-    if has_safety_cols:
-        legend = ws.cell(
-            row=2, column=1,
-            value="圖例：綠底＝增加 Safety（設定不足）｜紅底＝減少 Safety（設定過高）｜黃底＝ND 退場",
+    _is_ssr_sheet = "Safety Qty Change" in headers
+    _has_consult_rows = False
+    if _is_ssr_sheet and "Site Code" in headers and "問題類型" in headers:
+        _site_s = issue_df["Site Code"].fillna("").astype(str).str.strip().str.upper()
+        _type_s = issue_df["問題類型"].fillna("").astype(str).str.strip()
+        _has_consult_rows = bool(
+            (_site_s.isin(_SSR_OM_CONSULT_SITES) & (_type_s == "Safety 設定不足")).any()
         )
+    if has_safety_cols:
+        legend_text = "圖例：綠底＝增加 Safety（設定不足）｜紅底＝減少 Safety（設定過高）｜黃底＝ND 退場"
+        if _has_consult_rows:
+            legend_text += (
+                f"｜橘底＝{'／'.join(_SSR_OM_CONSULT_SITES)} 增加 Safety{_SSR_OM_CONSULT_ADVICE_NOTE}"
+            )
+        legend = ws.cell(row=2, column=1, value=legend_text)
         legend.font = Font(size=9.5, italic=True, color="4B5563")
         ws.row_dimensions[2].height = 18
     for col_idx, (raw_h, disp_h) in enumerate(zip(headers, header_labels), 1):
@@ -747,10 +770,20 @@ def _write_shop_issue_sheet(ws, issue_df, *, title, progress_callback=None, prog
     # P0：itertuples＋set 查詢取代 iterrows＋list 查詢；值與格式語意不變
     _text_set = set(_text_keys)
     _issue_col_idx = headers.index("問題類型") if "問題類型" in headers else None
+    _site_col_idx = headers.index("Site Code") if "Site Code" in headers else None
     for r_idx, _vals in enumerate(_iter_header_rows(issue_df, headers)):
         excel_row = r_idx + 4
         is_band = (r_idx % 2 == 1)
         row_issue_type = str(_vals[_issue_col_idx]).strip() if _issue_col_idx is not None and pd.notna(_vals[_issue_col_idx]) else ""
+        row_site = (
+            str(_vals[_site_col_idx]).strip().upper()
+            if _site_col_idx is not None and pd.notna(_vals[_site_col_idx]) else ""
+        )
+        is_consult_row = bool(
+            _is_ssr_sheet
+            and row_site in _SSR_OM_CONSULT_SITES
+            and row_issue_type == "Safety 設定不足"
+        )
         for col_idx, h in enumerate(headers, 1):
             val = _vals[col_idx - 1]
             cell = ws.cell(row=excel_row, column=col_idx, value=None if pd.isna(val) else val)
@@ -762,20 +795,23 @@ def _write_shop_issue_sheet(ws, issue_df, *, title, progress_callback=None, prog
             if is_band:
                 cell.fill = band_fill
             if h == "問題類型" and row_issue_type in _issue_styles:
-                c_fill, c_font = _issue_styles[row_issue_type]
+                if is_consult_row:
+                    c_fill, c_font = consult_fill, consult_font
+                else:
+                    c_fill, c_font = _issue_styles[row_issue_type]
                 cell.fill = c_fill
                 cell.font = c_font
             elif h in _delta_cols and is_num:
                 if val > 0:
-                    cell.fill = inc_fill
-                    cell.font = inc_font
+                    cell.fill = consult_fill if is_consult_row else inc_fill
+                    cell.font = consult_font if is_consult_row else inc_font
                 elif val < 0:
                     cell.fill = dec_fill
                     cell.font = dec_font
             elif h in _rec_cols and is_num:
                 if row_issue_type == "Safety 設定不足":
-                    cell.fill = inc_fill
-                    cell.font = inc_font
+                    cell.fill = consult_fill if is_consult_row else inc_fill
+                    cell.font = consult_font if is_consult_row else inc_font
                 elif row_issue_type == "Safety 設定過高":
                     cell.fill = dec_fill
                     cell.font = dec_font

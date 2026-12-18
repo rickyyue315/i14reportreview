@@ -1,5 +1,14 @@
 # 版本記錄
 
+## v1.127.8 (2026-12-18)
+
+Safety Stock Review Excel「店舖問題 SKU」指定店舖「Safety 設定不足」列加註及橘色標示（HB87／HC72／HB41）：
+
+- **Excel 橘色標示** — 指定店舖且問題類型為「Safety 設定不足」的列，問題類型、Safety Qty Change、Recommend Safety Stock 由綠底改為橘底深橘字（`F8CBAD`／`843C0B`）；圖例新增「橘底＝HB87／HC72／HB41 增加 Safety(需向OM查詢)」
+- **建議方法加註** — `_build_combined_shop_issues` 對指定店舖的增加 Safety 列於建議方法末尾加註「(需向OM查詢)」；減少、其他店舖及 ND 退場不加註（串流介面共用同一建議方法文字）
+- **適用範圍** — 橘色只套用於 Safety Stock Review（以 `Safety Qty Change` 欄辨識），Hybrid／Stock Checking 表不受影響
+- **測試** — `tests/test_shop_issues.py` 新增 2 個（建議方法加註只在指定店舖增加列、Excel 橘色與綠色／紅色對照及圖例）；全套 2048 passed、1 skipped
+
 ## v1.127.7 (2026-12-18)
 
 - **試算結果正負配色** — Safety Stock Review「步驟 3：執行前本檔試算預計結果」統一顏色語言：正數／上調用青綠色（`#0f766e`）、負數／下調用紅色（`#dc2626`）、零／不變／無變動用灰色（`#64748b`）。套用於：頂部摘要句、四張 KPI 卡（改為自訂卡片，統一 132px 等高，含 +件數／−件數／淨變動膠囊）、按店舖性質表格（上調件數、下調件數、淨變動件數按正負著色；表格改為自訂 HTML 以逐格上色）、店舖層面摘要與增幅／減幅最大店舖清單；數值或件數為 0 時自動轉灰。只改顯示樣式，試算統計、數字與文字內容不變。

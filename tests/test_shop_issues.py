@@ -439,3 +439,88 @@ def test_combined_excel_reason_and_color_layout():
 
     ws_sum = wb["SUMMARY"]
     assert ws_sum.sheet_view.zoomScale == 85
+
+
+def _consult_raw(**kw):
+    base = {
+        "Site Code": "HB87", "Shop Name": "Shop", "OM": "OM1", "Brand": "B1",
+        "SKU": "1", "SKU Desc": "Desc", "Buyer": "B", "Shop Nature": "Tourist",
+        "Adj. Safety Stock": 3.0, "Recommend Safety Stock": 5.0,
+        "Safety Qty Change": 2.0, "Recommendation of new Safety Qty / ND": "",
+        "Recommend Safety Stock Turnday": 10.0, "Shop Stock Status": "Normal",
+    }
+    base.update(kw)
+    return base
+
+
+def test_combined_shop_issues_om_consult_advice_suffix_only_for_sites_increase():
+    raw = pd.DataFrame([
+        _consult_raw(),
+        _consult_raw(**{"Site Code": " hc72 ", "SKU": "2"}),
+        _consult_raw(**{"Site Code": "HB41", "SKU": "3"}),
+        _consult_raw(**{"SKU": "4", "Adj. Safety Stock": 50.0, "Recommend Safety Stock": 40.0,
+                        "Safety Qty Change": -10.0}),
+        _consult_raw(**{"Site Code": "S01", "SKU": "5"}),
+        _consult_raw(**{"SKU": "6", "Adj. Safety Stock": 0.0, "Recommend Safety Stock": 0.0,
+                        "Safety Qty Change": 0.0, "Recommendation of new Safety Qty / ND": "ND"}),
+    ])
+    issues = _build_combined_shop_issues(raw)
+    by_sku = {str(r["SKU"]): r for _, r in issues.iterrows()}
+    for sku in ("1", "2", "3"):
+        assert str(by_sku[sku]["問題類型"]) == "Safety 設定不足"
+        assert str(by_sku[sku]["建議方法"]).endswith("(需向OM查詢)")
+        assert str(by_sku[sku]["建議方法"]).count("(需向OM查詢)") == 1
+    assert str(by_sku["4"]["問題類型"]) == "Safety 設定過高"
+    assert "(需向OM查詢)" not in str(by_sku["4"]["建議方法"])
+    assert "(需向OM查詢)" not in str(by_sku["5"]["建議方法"])
+    assert str(by_sku["6"]["問題類型"]) == "ND 退場"
+    assert "(需向OM查詢)" not in str(by_sku["6"]["建議方法"])
+
+
+def test_combined_excel_marks_consult_sites_orange_and_advice_note():
+    df = pd.DataFrame([
+        _cb_row(**{"SKU": "101", "Site Code": "HB87", "Shop Stock Status": "Normal", "RP Type": "RF",
+                   "Shop Monthly Sold Qty (P90D)": 30.0, "Sold Qty (CM - MTD)": 8.0}),
+        _cb_row(**{"SKU": "102", "Site Code": "S99", "Shop Stock Status": "Normal", "RP Type": "RF",
+                   "Shop Monthly Sold Qty (P90D)": 30.0, "Sold Qty (CM - MTD)": 8.0}),
+        _cb_row(**{"SKU": "103", "Site Code": "HB41", "Shop Stock Status": "Overstock", "RP Type": "RF",
+                   "Shop Monthly Sold Qty (P90D)": 15.0, "Sold Qty (P90D)": 45.0,
+                   "Sold Qty (CM - MTD)": 7.0, "Adj. Safety Stock": 50}),
+    ])
+    s, r, c, _ = transform_combined(
+        df, rates_overstock=CB_RATES_O, rates_oos=CB_RATES_P,
+        mtd_days=15, month_total_days=30, safety_mode="allow_both",
+    )
+    buf = generate_excel_combined(s, r, c)
+    wb = load_workbook(buf)
+    ws = wb["店舖問題 SKU"]
+    legend = str(ws.cell(row=2, column=1).value)
+    assert "橘底" in legend and "HB87／HC72／HB41" in legend and "(需向OM查詢)" in legend
+    headers = [ws.cell(row=3, column=i).value for i in range(1, ws.max_column + 1)]
+
+    def col(name):
+        return headers.index(name) + 1
+
+    rows = {}
+    for i in range(4, ws.max_row + 1):
+        site = str(ws.cell(row=i, column=col("Site Code")).value or "").strip().upper()
+        if site:
+            rows[site] = i
+
+    hb87_type = ws.cell(row=rows["HB87"], column=col("問題類型"))
+    assert str(hb87_type.value) == "Safety 設定不足"
+    assert hb87_type.fill.start_color.rgb.endswith("F8CBAD")
+    assert str(hb87_type.font.color.rgb).endswith("843C0B")
+    assert ws.cell(row=rows["HB87"], column=col("Safety Qty Change")).fill.start_color.rgb.endswith("F8CBAD")
+    assert ws.cell(row=rows["HB87"], column=col("Recommend Safety Stock")).fill.start_color.rgb.endswith("F8CBAD")
+    assert "(需向OM查詢)" in str(ws.cell(row=rows["HB87"], column=col("建議方法")).value)
+
+    s99_type = ws.cell(row=rows["S99"], column=col("問題類型"))
+    assert str(s99_type.value) == "Safety 設定不足"
+    assert s99_type.fill.start_color.rgb.endswith("C6EFCE")
+    assert "(需向OM查詢)" not in str(ws.cell(row=rows["S99"], column=col("建議方法")).value)
+
+    hb41_type = ws.cell(row=rows["HB41"], column=col("問題類型"))
+    assert str(hb41_type.value) == "Safety 設定過高"
+    assert hb41_type.fill.start_color.rgb.endswith("FFC7CE")
+    assert "(需向OM查詢)" not in str(ws.cell(row=rows["HB41"], column=col("建議方法")).value)
