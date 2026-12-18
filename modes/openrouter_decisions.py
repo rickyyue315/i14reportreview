@@ -11,7 +11,7 @@
    所有 Safety 底線、留 2 件、水位拉平、同 OM 優先與澳門 HD 守衛 100% 留在本機程式碼執行。
 4. **免費失效自動備援與優雅降級**：
    - 預設模型：``perplexity/pplx-decider-v1.3:free``（首選免費）
-   - 免費失效備援：``google/gemini-decision-1``（遇到 429 限速／404 下線／5xx 異常自動切換）
+   - 免費失效備援：``google/gemini-decision-2``（遇到 429 限速／404 下線／5xx 異常自動切換）
    - 其他支援：``perplexity/pplx-decider-flash-v1.2``、``typesafe/jev-1.14``、自訂 OpenRouter Model ID
    - 任何網路／金鑰／限速失敗一律自動降級回本機規則，絕不中斷報表產出。
 
@@ -52,7 +52,7 @@ __all__ = [
 OPENROUTER_DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions"
 
 DECISION_MODEL_FREE_DEFAULT = "perplexity/pplx-decider-v1.3:free"
-DECISION_MODEL_FALLBACK = "google/gemini-decision-1"
+DECISION_MODEL_FALLBACK = "google/gemini-decision-2"
 DECISION_MODEL_PPLX_FLASH = "perplexity/pplx-decider-flash-v1.2"
 DECISION_MODEL_JEV = "typesafe/jev-1.14"
 DECISION_MODEL_CUSTOM = "__custom__"
@@ -67,7 +67,7 @@ DECISION_MODEL_OPTIONS = [
 
 DECISION_MODEL_LABELS = {
     DECISION_MODEL_FREE_DEFAULT: "perplexity/pplx-decider-v1.3:free（首選免費・預設）",
-    DECISION_MODEL_FALLBACK: "google/gemini-decision-1（免費失效自動改用／穩健備援）",
+    DECISION_MODEL_FALLBACK: "google/gemini-decision-2（免費失效自動改用／穩健備援）",
     DECISION_MODEL_PPLX_FLASH: "perplexity/pplx-decider-flash-v1.2（低成本高速）",
     DECISION_MODEL_JEV: "typesafe/jev-1.14（高精度信心校準）",
     DECISION_MODEL_CUSTOM: "自訂 OpenRouter Decision Model ID",
@@ -567,7 +567,7 @@ def evaluate_skus_with_openrouter(
             cache[cache_key] = parsed
             return sku, parsed, None
         except Exception as err1:
-            # 免費模型（或首選模型）失敗時自動切換至備援模型（預設 google/gemini-decision-1）
+            # 免費模型（或首選模型）失敗時自動切換至備援模型（預設 google/gemini-decision-2）
             if can_fallback and cur_model == active_model:
                 fb_model = str(fallback_model).strip()
                 fallback_state["switched"] = True

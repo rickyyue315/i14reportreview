@@ -6620,10 +6620,10 @@ if uploaded_file is not None:
                             _smart_ai_model = _picked_id
                     with _aic2:
                         _auto_fb = st.checkbox(
-                            "免費失效自動改用 google/gemini-decision-1",
+                            "免費失效自動改用 google/gemini-decision-2",
                             value=True,
                             key="smart_ai_auto_fallback",
-                            help="當免費模型遇 429 限速、額度用罄或失效時，自動切換至 google/gemini-decision-1；若仍失敗則無縫降級回本機規則。",
+                            help="當免費模型遇 429 限速、額度用罄或失效時，自動切換至 google/gemini-decision-2；若仍失敗則無縫降級回本機規則。",
                         )
                         _smart_ai_fallback_model = DECISION_MODEL_FALLBACK if _auto_fb else None
 

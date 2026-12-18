@@ -608,8 +608,8 @@ def test_openrouter_ai_high_and_low_confidence_routing_and_s1_skipped():
     assert "AI低信心待覆核" in sku_df.loc["100000000003", "決策來源"]
 
 
-def test_openrouter_free_model_auto_fallback_to_gemini_decision_1():
-    """免費模型 perplexity/pplx-decider-v1.3:free 遇 429 失效時，自動改用 google/gemini-decision-1。"""
+def test_openrouter_free_model_auto_fallback_to_gemini_decision_2():
+    """免費模型 perplexity/pplx-decider-v1.3:free 遇 429 失效時，自動改用 google/gemini-decision-2。"""
     import urllib.error
     from transformer import DECISION_MODEL_FALLBACK, DECISION_MODEL_FREE_DEFAULT
 
