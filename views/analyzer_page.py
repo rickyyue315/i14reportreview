@@ -136,6 +136,7 @@ from views.analyzer_helpers import (
     ssr_summarize_preview_raw,
 )
 from views.ui_components import (
+    harmonize_metric_color,
     is_mode_processed,
     now_hkt_time_str,
     params_snapshot_is_stale,
@@ -363,11 +364,11 @@ _TRANSFER_MODE_THEME = {
     "P90D 0 Sales Review(轉貨模式)": {
         "short": "🟠 90 日零銷轉貨",
         "accent": "#ea580c",
-        "border": "#f59e0b",
-        "bg_light": "linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)",
+        "border": "#fdba74",
+        "bg_light": "linear-gradient(135deg, #fffbeb 0%, #fff7ed 100%)",
         "bg_active": "linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)",
         "text_dark": "#9a3412",
-        "shadow": "rgba(245, 158, 11, 0.36)",
+        "shadow": "rgba(234, 88, 12, 0.24)",
         "purpose": "清走「90 日完全無賣出」的積壓貨品",
         "when": "想把滯銷舊貨全數調去全線賣得最好的店舖（不限 OM）",
         "how": "您只需選出「轉出店舖」，系統會自動把該店 90 日零銷貨品（不包括新上架貨品）集中派給全線銷量最高的店舖。",
@@ -375,11 +376,11 @@ _TRANSFER_MODE_THEME = {
     "ND SKU with Stock Review(轉貨模式)": {
         "short": "🟢 ND 停補派貨轉貨",
         "accent": "#059669",
-        "border": "#10b981",
-        "bg_light": "linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)",
+        "border": "#6ee7b7",
+        "bg_light": "linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%)",
         "bg_active": "linear-gradient(135deg, #10b981 0%, #059669 100%)",
         "text_dark": "#065f46",
-        "shadow": "rgba(16, 185, 129, 0.34)",
+        "shadow": "rgba(5, 150, 105, 0.24)",
         "purpose": "清走「已停補 (ND)」但仍有庫存的貨品",
         "when": "某店舖已停補某款貨品，想把餘貨全數派給全線仍有正常補貨 (RF) 且有銷量的店舖（不限 OM）；亦可指定個別 SKU 只轉走部分件數",
         "how": "您只需選出「轉出店舖」，系統會把該店所有 ND 庫存（不論有否銷量）按銷量集中派給全線 RF 店舖；如只想轉走部分庫存，可於步驟五填寫「目標轉走件數」（例如現有 10 件、只轉 4 件）。",
@@ -387,11 +388,11 @@ _TRANSFER_MODE_THEME = {
     "ND 清貨轉貨(同 OM) (轉貨模式)": {
         "short": "🟣 同 OM 清 ND 補缺",
         "accent": "#7c3aed",
-        "border": "#8b5cf6",
-        "bg_light": "linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)",
+        "border": "#c4b5fd",
+        "bg_light": "linear-gradient(135deg, #f5f3ff 0%, #faf5ff 100%)",
         "bg_active": "linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)",
         "text_dark": "#5b21b6",
-        "shadow": "rgba(139, 92, 246, 0.34)",
+        "shadow": "rgba(124, 58, 237, 0.24)",
         "purpose": "只在同一個 OM 內，用停補貨品 (ND) 補缺貨店",
         "when": "不想跨 OM 協調調貨，只想把「已停補 (ND)」的貨優先補給同一個 OM 內正在缺貨的店舖",
         "how": "系統只會把選定店舖的 ND 貨品，配對給同一 OM 內有安全庫存缺口的店舖（緊急缺貨優先）。",
@@ -399,23 +400,23 @@ _TRANSFER_MODE_THEME = {
     "強制清貨（全 SKU） (轉貨模式)": {
         "short": "🔴 強制清貨（退倉／換季）",
         "accent": "#e11d48",
-        "border": "#f43f5e",
-        "bg_light": "linear-gradient(135deg, #fff1f2 0%, #ffe4e6 100%)",
+        "border": "#fda4af",
+        "bg_light": "linear-gradient(135deg, #fff1f2 0%, #fef2f2 100%)",
         "bg_active": "linear-gradient(135deg, #f43f5e 0%, #e11d48 100%)",
         "text_dark": "#9f1239",
-        "shadow": "rgba(244, 63, 94, 0.34)",
+        "shadow": "rgba(225, 29, 72, 0.24)",
         "purpose": "退倉、換季或轉陳列時，強制清空指定店舖庫存",
         "when": "需要把某間店舖的貨品強制清走（停補貨品全清、常規補貨貨品只保留安全庫存，接收店不必缺貨）",
         "how": "選出要清貨的店舖後，系統會盡量把貨清出至其他有容量的常規店舖（預設同 OM，可改跨 OM）。",
     },
     SMART_TRANSFER_MODE_NAME: {
         "short": "✨ 智能情景調撥（D001 自動分流 · 已引入 AI 協助）",
-        "accent": "#c026d3",
-        "border": "#d946ef",
-        "bg_light": "linear-gradient(135deg, #fae8ff 0%, #f5d0fe 55%, #fbcfe8 100%)",
-        "bg_active": "linear-gradient(135deg, #e879f9 0%, #c026d3 55%, #db2777 100%)",
-        "text_dark": "#86198f",
-        "shadow": "rgba(217, 70, 239, 0.36)",
+        "accent": "#9333ea",
+        "border": "#d8b4fe",
+        "bg_light": "linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%)",
+        "bg_active": "linear-gradient(135deg, #a855f7 0%, #7e22ce 100%)",
+        "text_dark": "#6b21a8",
+        "shadow": "rgba(147, 51, 234, 0.24)",
         "purpose": "按 D001 有無貨自動分流三大情景（已引入 AI 協助），同步對比「同 OM」與「跨 OM（同 OM 優先）」",
         "when": "想按倉庫 D001 有貨／無貨自動做平均分配或集中銷售（已引入 AI 協助為 D001 無貨 SKU 建議合適情景），並一次比較不跨 OM 與跨 OM（同 OM 優先）的調撥成效",
         "how": "無須手動勾選轉出店，系統按 D001 存量自動切分情景 1（守 Safety 均衡）、情景 2（破 Safety 均衡）及情景 3（集中銷售），並可於步驟三 B 啟用 AI Decision Model 協助判斷 D001 無貨情景（全脫敏，算數與守衛 100% 由本機執行），同步產出兩套方案對照（澳門 HD 限制不跨往香港）。",
@@ -436,7 +437,7 @@ st.markdown("""
 .transfer-guide-box {
     border-radius: 12px;
     padding: 0.85rem 1.05rem;
-    margin: 0.5rem 0 0.9rem 0;
+    margin: 0.5rem 0 0.85rem 0;
     border-left: 5px solid #0284c7;
 }
 .transfer-guide-title {
@@ -445,39 +446,44 @@ st.markdown("""
     margin-bottom: 0.35rem;
 }
 .transfer-guide-row {
-    font-size: 0.86rem;
+    font-size: 0.85rem;
     line-height: 1.55;
     margin: 0.18rem 0;
 }
 .site-picker-box {
     border-radius: 12px;
-    padding: 0.75rem 1rem 0.35rem 1rem;
-    margin: 0.5rem 0 0.4rem 0;
+    padding: 0.72rem 1rem;
+    margin: 0.45rem 0 0.45rem 0;
+    min-height: 64px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
 }
 .site-picker-empty {
-    background: linear-gradient(135deg, #fff7ed 0%, #fef2f2 100%);
-    border: 2px solid #f97316;
+    background: linear-gradient(135deg, #fff7ed 0%, #fffbeb 100%);
+    border: 1.5px solid #fb923c;
 }
 .site-picker-ready {
     background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%);
-    border: 2px solid #10b981;
+    border: 1.5px solid #34d399;
 }
 .ssr-om-consult-box {
     background: linear-gradient(135deg, #fff7ed 0%, #fef2f2 100%);
-    border: 2px solid #f97316;
-    border-left: 7px solid #dc2626;
+    border: 1.5px solid #fb923c;
+    border-left: 6px solid #dc2626;
     border-radius: 12px;
     padding: 0.85rem 1.05rem;
     margin: 0.6rem 0 0.9rem 0;
 }
 .ssr-om-consult-title {
-    font-size: 0.98rem;
+    font-size: 0.96rem;
     font-weight: 800;
     color: #b91c1c;
     margin-bottom: 0.35rem;
 }
 .ssr-om-consult-row {
-    font-size: 0.88rem;
+    font-size: 0.87rem;
     line-height: 1.65;
     color: #7c2d12;
 }
@@ -489,21 +495,8 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# 判斷先前是否已有分析結果（已有結果時自動收摺步驟 1–2，讓結果儀表板躍居視線中心）
-_has_any_prev_result = any(
-    bool(st.session_state.get(_pk))
-    for _pk in (
-        "processed", "oos_processed", "carry_processed", "nd_processed",
-        "shopslim_processed", "shopslimsite_processed", "assort_processed",
-        "ndrf_comp_processed", "combined_processed", "stock_impact_processed",
-        "stock_impact_simp_processed", "p90ds_processed", "op90d_processed",
-        "op90ds_processed", "op90dt_processed", "ndtr_processed", "fclr_processed",
-        "ndclr_processed", "smarttr_processed", "stock_chk_processed",
-        "hybrid_processed", "safm_processed", "rawc_processed",
-    )
-)
-
-with st.expander("🎯 步驟 1：選擇分析模式（點此展開切換）", expanded=not _has_any_prev_result):
+# 步驟 1 維持固定預設展開（避免執行分析或切換模式後因 expanded 動態翻轉而引致整頁上下跳動）
+with st.expander("🎯 步驟 1：選擇分析模式（可點此收合）", expanded=True):
     current_mode = render_mode_picker(
         mode_options,
         _TRANSFER_MODE_THEME,
@@ -694,7 +687,7 @@ def _render_site_picker_callout(
     def _clear_all_cb(_k=f"{prefix}sites"):
         st.session_state[_k] = []
 
-    _btn_c1, _btn_c2, _btn_c3 = st.columns([1.4, 1.0, 2.6])
+    _btn_c1, _btn_c2, _btn_c3 = st.columns([1.75, 1.05, 2.2], vertical_alignment="center")
     with _btn_c1:
         st.button(
             f"☑️ 全選全部候選店舖（{len(_all_labels):,} 間）",
@@ -1161,10 +1154,11 @@ def _render_transfer_results(mode_key: str) -> None:
     _excel_data = st.session_state[f"{_prefix}excel_data"]
 
     def _card(title, value, desc, color):
+        _c_hex = harmonize_metric_color(color)
         st.markdown(f"""
-        <div class="metric-card" style="border-left-color: {color};">
+        <div class="metric-card" style="border-left-color: {_c_hex};">
             <div class="metric-title">{title}</div>
-            <div class="metric-value" style="color: {color};">{value}</div>
+            <div class="metric-value" style="color: {_c_hex};">{value}</div>
             <div class="metric-desc">{desc}</div>
         </div>
         """, unsafe_allow_html=True)
@@ -1407,8 +1401,8 @@ mode = current_mode
 
 _is_curr_processed = is_mode_processed(mode, st.session_state, MODE_KEYS)
 
-# 6. 檔案上傳區域（已有分析結果時自動收摺，釋放畫面空間；widget key 不變，不會重設已上傳檔案）
-with st.expander("📂 步驟 2：上傳來源 Excel 檔案（點此展開更換檔案）", expanded=not _is_curr_processed):
+# 6. 檔案上傳區域（維持固定預設展開，避免執行分析後首次點擊結果分頁或篩選時整頁因自動收摺而跳動）
+with st.expander("📂 步驟 2：上傳來源 Excel 檔案（可點此收合）", expanded=True):
     uploaded_file = st.file_uploader(
         "📂 上傳 By SKUxShop 原始 Excel 檔案 (.xlsx)",
         type=["xlsx"],
@@ -1734,119 +1728,13 @@ if uploaded_file is not None:
         _sel_sc_key = _ss_status["matched_key"]
         _ss_scenario_label = _ss_status["label"]
 
-        # ── 主畫面步驟 1：兩層情境卡（日常／季節 5 張 ＋ 特別情境 3 張 ＋ 指定總量入口 1 張）──
-        st.markdown(
-            """
-            <style>
-            /* 情境卡：兩排共用同一組欄寬、卡片等寬等高、文字置中；選中卡以藍底＋右上角勾號標示 */
-            [class*="st-key-ss_sc_btn_"] button[kind="primary"],
-            [class*="st-key-ss_sc_btn_"] button[kind="secondary"] {
-                position: relative !important;
-                display: flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                width: 100% !important;
-                min-height: 78px !important;
-                padding: 10px 12px !important;
-                border-radius: 12px !important;
-                line-height: 1.35 !important;
-                text-align: center !important;
-                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06) !important;
-                transition: all 0.18s ease !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button[kind="secondary"] {
-                background: #ffffff !important;
-                border: 1.5px solid #dbe2ea !important;
-                color: #1e293b !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button[kind="secondary"]:hover:not(:disabled) {
-                border-color: #38bdf8 !important;
-                background: #f0f9ff !important;
-                box-shadow: 0 4px 12px rgba(2, 132, 199, 0.14) !important;
-                transform: translateY(-1px) !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button[kind="primary"] {
-                background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%) !important;
-                border: 1.5px solid #0369a1 !important;
-                color: #ffffff !important;
-                box-shadow: 0 4px 12px rgba(2, 132, 199, 0.32) !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button[kind="primary"]:hover:not(:disabled) {
-                filter: brightness(1.05) !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button p {
-                display: flex !important;
-                flex-direction: column !important;
-                align-items: center !important;
-                justify-content: center !important;
-                gap: 3px !important;
-                margin: 0 !important;
-                width: 100% !important;
-                font-size: 11.5px !important;
-                font-weight: 500 !important;
-                line-height: 1.35 !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button strong {
-                font-size: 14px !important;
-                font-weight: 700 !important;
-                letter-spacing: 0.1px !important;
-                line-height: 1.35 !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button[kind="secondary"] p {
-                color: #64748b !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button[kind="secondary"] strong {
-                color: #1e293b !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button[kind="secondary"]:hover:not(:disabled) strong {
-                color: #0369a1 !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button[kind="primary"] p {
-                color: rgba(255, 255, 255, 0.88) !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button[kind="primary"] strong {
-                color: #ffffff !important;
-            }
-            [class*="st-key-ss_sc_btn_"] button[kind="primary"]::after {
-                content: "✓";
-                position: absolute;
-                top: 7px;
-                right: 7px;
-                width: 18px;
-                height: 18px;
-                border-radius: 50%;
-                background: #ffffff;
-                color: #0369a1;
-                font-size: 11px;
-                font-weight: 800;
-                line-height: 18px;
-                text-align: center;
-                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
-            }
-            @media (max-width: 1080px) {
-                [class*="st-key-ss_sc_btn_"] button[kind="primary"],
-                [class*="st-key-ss_sc_btn_"] button[kind="secondary"] {
-                    min-height: 72px !important;
-                    padding: 8px 6px !important;
-                }
-                [class*="st-key-ss_sc_btn_"] button p {
-                    font-size: 10.5px !important;
-                }
-                [class*="st-key-ss_sc_btn_"] button strong {
-                    font-size: 12.5px !important;
-                }
-            }
-            </style>
-            """,
-            unsafe_allow_html=True,
-        )
-
+        # ── 主畫面步驟 1：兩層情境卡（日常／季節 5 張 ＋ 特別情境 3 張 ＋ 指定總量入口 1 張；樣式由全域情景卡 CSS 統一提供）──
         with st.container(border=True):
             st.markdown(
                 """
-                <div style="border-left: 4px solid #FF4B4B; background: #FFF7ED; padding: 10px 14px; border-radius: 8px; margin-bottom: 10px;">
-                    <div style="font-size: 16px; font-weight: 700; color: #9A3412;">⚡ 步驟 1：選擇營運情境（無須手動設定繁複參數）</div>
-                    <div style="font-size: 13px; color: #7C2D12; margin-top: 2px;">
+                <div class="scenario-header-bar">
+                    <div class="scenario-header-title">⚡ 步驟 1：選擇營運情境（無須手動設定繁複參數）</div>
+                    <div class="scenario-header-sub">
                         點選最貼近目前營運狀況的情境卡，系統即自動套用建議公式與保護規則，並於下方清晰列出計算邏輯與預計結果；如無特別情況，維持預設「平季日常」即可。
                     </div>
                 </div>
@@ -1920,10 +1808,10 @@ if uploaded_file is not None:
                 with _sp_cols[-1]:
                     st.markdown(
                         """
-                        <div style="min-height: 78px; height: 100%; box-sizing: border-box; border: 1.5px dashed #cbd5e1; border-radius: 12px;
+                        <div style="height: 84px; min-height: 84px; box-sizing: border-box; border: 1.5px dashed #cbd5e1; border-radius: 12px;
                                     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
                                     background: #f8fafc; text-align: center; line-height: 1.35;">
-                            <span style="font-size: 13.5px; font-weight: 700; color: #475569;">💡 未確定？</span>
+                            <span style="font-size: 13.8px; font-weight: 700; color: #475569;">💡 未確定？</span>
                             <span style="font-size: 11.5px; color: #64748b;">可用下方三問幫手</span>
                         </div>
                         """,
@@ -2016,7 +1904,7 @@ if uploaded_file is not None:
                     st.dataframe(pd.DataFrame(_cmp_rows), hide_index=True, width="stretch")
 
         # ── 必核事實項：報表數據截止日期（精簡列）──
-        _dt_c1, _dt_c2 = st.columns([2, 3])
+        _dt_c1, _dt_c2 = st.columns([2, 3], vertical_alignment="bottom")
         with _dt_c1:
             mtd_date = st.date_input(
                 "📅 報表數據截止日期（預設昨日）",
@@ -2027,7 +1915,6 @@ if uploaded_file is not None:
         mtd_days = mtd_date.day
         month_total_days = calendar.monthrange(mtd_date.year, mtd_date.month)[1]
         with _dt_c2:
-            st.markdown("<div style='height: 30px;'></div>", unsafe_allow_html=True)
             st.caption(f"已選截止日期：**{mtd_date}**（本月已過 {mtd_days}／{month_total_days} 日；用於判斷 90 日內新品及報表對照欄）")
 
         # ── 摺疊區 1：指定全線總量分配（Target Safety，由特別情境卡可一鍵展開）──
@@ -2428,7 +2315,7 @@ if uploaded_file is not None:
         _logic_info = ssr_build_logic_and_expectation(_live_params)
 
         with st.container(border=True):
-            _hdr_l, _hdr_r = st.columns([5, 1])
+            _hdr_l, _hdr_r = st.columns([4.8, 1.2], vertical_alignment="center")
             with _hdr_l:
                 _when_txt = (
                     f"適用時機：{_SSR_SCENARIO_PRESETS[_sel_sc_key].get('when', '')}"
@@ -2442,7 +2329,7 @@ if uploaded_file is not None:
                 _hdr_fg = "#92400E" if _ss_status["is_modified"] else "#0C4A6E"
                 st.markdown(
                     f"""
-                    <div style="background:{_hdr_bg}; border:1px solid {_hdr_bd}; border-radius:10px; padding:10px 14px; margin-bottom:8px;">
+                    <div style="background:{_hdr_bg}; border:1px solid {_hdr_bd}; border-radius:10px; padding:10px 14px; margin-bottom:4px;">
                         <div style="font-size:15px; font-weight:700; color:{_hdr_fg};">
                             📋 步驟 2：目前套用 — {html.escape(_ss_scenario_label)}
                         </div>
@@ -2452,17 +2339,17 @@ if uploaded_file is not None:
                     unsafe_allow_html=True,
                 )
             with _hdr_r:
-                if _ss_status["is_modified"] and _ss_status["base_key"]:
-                    st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
-                    st.button(
-                        "↩️ 恢復情境預設",
-                        key="ss_sc_btn_reset_base",
-                        type="secondary",
-                        width="stretch",
-                        on_click=_apply_ssr_scenario_key,
-                        args=(_ss_status["base_key"],),
-                        help="還原為所選情境的原始建議參數。",
-                    )
+                _can_reset_ss = bool(_ss_status["is_modified"] and _ss_status["base_key"])
+                st.button(
+                    "↩️ 恢復情境預設",
+                    key="ss_sc_btn_reset_base",
+                    type="secondary",
+                    width="stretch",
+                    disabled=not _can_reset_ss,
+                    on_click=_apply_ssr_scenario_key,
+                    args=(_ss_status.get("base_key") or "normal",),
+                    help="還原為所選情境的原始建議參數。",
+                )
 
             _col_logic, _col_exp = st.columns([3, 2])
             with _col_logic:
@@ -2593,53 +2480,56 @@ if uploaded_file is not None:
                     """
                     <style>
                     .ss-kpi-card {
-                        border: 1px solid #e2e8f0;
+                        border: 1px solid #dce4ee;
                         background: #ffffff;
                         border-radius: 12px;
-                        padding: 12px 16px;
-                        min-height: 132px;
+                        padding: 13px 16px;
+                        min-height: 136px;
                         height: 100%;
                         box-sizing: border-box;
                         display: flex;
                         flex-direction: column;
-                        justify-content: center;
-                        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+                        justify-content: space-between;
+                        box-shadow: 0 2px 6px -1px rgba(15, 23, 42, 0.04);
                     }
                     .ss-kpi-label {
-                        font-size: 13px;
+                        font-size: 0.82rem;
                         font-weight: 600;
                         color: #475569;
                         line-height: 1.3;
                     }
                     .ss-kpi-value {
-                        font-size: 30px;
+                        font-family: 'JetBrains Mono', 'Inter', 'Noto Sans TC', sans-serif;
+                        font-size: 1.65rem;
                         font-weight: 700;
                         color: #0f172a;
                         line-height: 1.25;
-                        margin: 2px 0 6px;
+                        margin: 4px 0 6px;
+                        font-variant-numeric: tabular-nums;
                     }
                     .ss-kpi-delta {
                         display: inline-block;
                         align-self: flex-start;
-                        font-size: 12.5px;
+                        font-size: 12px;
                         font-weight: 700;
-                        border-radius: 12px;
+                        border-radius: 999px;
                         padding: 2px 10px;
-                        line-height: 1.5;
+                        line-height: 1.45;
                         white-space: normal;
                     }
-                    .ss-delta-pos { color: #0f766e; background: #ccfbf1; }
-                    .ss-delta-neg { color: #b91c1c; background: #fee2e2; }
-                    .ss-delta-mut { color: #475569; background: #f1f5f9; }
+                    .ss-delta-pos { color: #0f766e; background: #ccfbf1; border: 1px solid #99f6e4; }
+                    .ss-delta-neg { color: #b91c1c; background: #fee2e2; border: 1px solid #fecaca; }
+                    .ss-delta-mut { color: #475569; background: #f1f5f9; border: 1px solid #e2e8f0; }
                     .ss-preview-table {
                         width: 100%;
                         border-collapse: separate;
                         border-spacing: 0;
                         font-size: 13px;
-                        border: 1px solid #e2e8f0;
+                        border: 1px solid #dce4ee;
                         border-radius: 10px;
                         overflow: hidden;
                         background: #ffffff;
+                        margin-top: 8px;
                     }
                     .ss-preview-table th {
                         background: #f8fafc;
@@ -2655,13 +2545,30 @@ if uploaded_file is not None:
                         border-bottom: 1px solid #f1f5f9;
                         color: #334155;
                         white-space: nowrap;
+                        font-variant-numeric: tabular-nums;
                     }
                     .ss-preview-table tr:last-child td { border-bottom: none; }
                     .ss-num-pos { color: #0f766e; font-weight: 700; }
                     .ss-num-neg { color: #dc2626; font-weight: 700; }
                     .ss-num-mut { color: #94a3b8; font-weight: 600; }
-                    .ss-shop-block { font-size: 0.875rem; color: #64748b; line-height: 1.75; }
-                    .ss-shop-block .ss-shop-title { font-size: 0.95rem; font-weight: 700; color: #334155; }
+                    .ss-shop-block {
+                        font-size: 0.85rem;
+                        color: #475569;
+                        line-height: 1.7;
+                        background: #f8fafc;
+                        border: 1px solid #e2e8f0;
+                        border-radius: 10px;
+                        padding: 10px 14px;
+                        margin-top: 10px;
+                        height: 100%;
+                        box-sizing: border-box;
+                    }
+                    .ss-shop-block .ss-shop-title {
+                        font-size: 0.9rem;
+                        font-weight: 700;
+                        color: #0f172a;
+                        margin-bottom: 4px;
+                    }
                     </style>
                     """,
                     unsafe_allow_html=True,
@@ -3037,33 +2944,34 @@ if uploaded_file is not None:
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #ef4444;">
+                <div class="metric-card" style="border-left-color: #dc2626;">
                     <div class="metric-title">總 Safety Stock 審查行數</div>
-                    <div class="metric-value" style="color: #ef4444;">{total_combined:,}</div>
+                    <div class="metric-value" style="color: #dc2626;">{total_combined:,}</div>
                     <div class="metric-desc">所有 Safety Stock 審查之總計行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f59e0b;">
+                <div class="metric-card" style="border-left-color: #d97706;">
                     <div class="metric-title">Overstock 分類行數</div>
-                    <div class="metric-value" style="color: #f59e0b;">{int(cat_counts.get(categories[0], 0)):,}</div>
+                    <div class="metric-value" style="color: #d97706;">{int(cat_counts.get(categories[0], 0)):,}</div>
                     <div class="metric-desc">庫存過剩分類行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #db2777;">
+                <div class="metric-card" style="border-left-color: #be185d;">
                     <div class="metric-title">OOS 分類行數</div>
-                    <div class="metric-value" style="color: #db2777;">{int(cat_counts.get(categories[1], 0)):,}</div>
+                    <div class="metric-value" style="color: #be185d;">{int(cat_counts.get(categories[1], 0)):,}</div>
                     <div class="metric-desc">缺貨分類行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col4:
+                _chg_col = "#0f766e" if safety_change_total > 0 else ("#dc2626" if safety_change_total < 0 else "#475569")
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8b5cf6;">
+                <div class="metric-card" style="border-left-color: {_chg_col};">
                     <div class="metric-title">Safety 調整總量</div>
-                    <div class="metric-value" style="color: #8b5cf6;">{safety_change_total:+,}</div>
+                    <div class="metric-value" style="color: {_chg_col};">{safety_change_total:+,}</div>
                     <div class="metric-desc">Safety Qty Change 淨總和</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -3423,13 +3331,13 @@ if uploaded_file is not None:
             _hy_sc_key = None
 
         with st.container(border=True):
-            _hy_hl, _hy_hr = st.columns([5, 1])
+            _hy_hl, _hy_hr = st.columns([4.8, 1.2], vertical_alignment="center")
             with _hy_hl:
                 st.markdown(
                     """
-                    <div style="border-left: 4px solid #2563EB; background: #EFF6FF; padding: 10px 14px; border-radius: 8px; margin-bottom: 8px;">
-                        <div style="font-size: 16px; font-weight: 700; color: #1E3A8A;">⚡ 步驟 0：選擇調貨與安全庫存檢視情景（一鍵載入建議組合）</div>
-                        <div style="font-size: 13px; color: #1E40AF; margin-top: 2px;">
+                    <div class="scenario-header-bar accent-indigo">
+                        <div class="scenario-header-title">⚡ 步驟 0：選擇調貨與安全庫存檢視情景（一鍵載入建議組合）</div>
+                        <div class="scenario-header-sub">
                             一鍵自動設定雙向調貨、ND 優先轉出、銷量再平衡及 TurnDay／D001 門檻；載入後仍可於下方微調。
                         </div>
                     </div>
@@ -3437,9 +3345,8 @@ if uploaded_file is not None:
                     unsafe_allow_html=True,
                 )
             with _hy_hr:
-                st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
                 st.button(
-                    "恢復自訂參數",
+                    "↩️ 恢復自訂參數",
                     key="hy_sc_btn_custom",
                     type="secondary",
                     width="stretch",
@@ -3452,7 +3359,7 @@ if uploaded_file is not None:
             _hy_cols = st.columns(len(_HY_SCENARIO_PRESETS))
             for _idx, (_hk, _hcfg) in enumerate(_HY_SCENARIO_PRESETS.items()):
                 _active = (_hy_sc_key == _hk)
-                _blbl = f"{_hcfg['btn_title']}（已套用）\n{_hcfg['btn_sub']}" if _active else f"{_hcfg['btn_title']}\n{_hcfg['btn_sub']}"
+                _blbl = f"**{_hcfg['btn_title']}**  \n{_hcfg['btn_sub']}"
                 with _hy_cols[_idx]:
                     st.button(
                         _blbl,
@@ -3477,28 +3384,33 @@ if uploaded_file is not None:
                     (f"同 OM 優先：{'開啟' if _hcfg['same_om_first'] else '關閉'}", bool(_hcfg["same_om_first"])),
                 ]
                 _hchips_html = "".join(
-                    (
-                        "<span style='display:inline-block; padding:4px 11px; margin:3px 6px 3px 0; border-radius:999px; font-size:12.5px; "
-                        + ("background:#DBEAFE; color:#1D4ED8; border:1px solid #93C5FD; font-weight:600;'>"
-                           if _hi else "background:#FFFFFF; color:#334155; border:1px solid #E2E8F0;'>")
-                        + f"{_txt}</span>"
-                    )
+                    f"<span class='scenario-chip{' hi-blue' if _hi else ''}'>{_txt}</span>"
                     for _txt, _hi in _hchips
                 )
                 st.markdown(
                     f"""
-                    <div style="background:#EFF6FF; border:1px solid #BFDBFE; border-radius:10px; padding:12px 14px; margin-top:8px;">
-                        <div style="font-size:14px; font-weight:700; color:#1E3A8A; margin-bottom:4px;">
+                    <div class="scenario-status-box status-active-blue">
+                        <div class="scenario-status-title">
                             目前套用：{_hcfg['label']}
-                            <span style="font-weight:400; color:#1E40AF; font-size:13px; margin-left:8px;">{_hcfg['desc']}</span>
+                            <span class="scenario-status-desc">{_hcfg['desc']}</span>
                         </div>
-                        <div style="margin-top:6px;">{_hchips_html}</div>
+                        <div>{_hchips_html}</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
             else:
-                st.caption("目前為「**自訂參數**」：可點選上方任一情景一鍵載入建議設定，或直接於下方手動微調。")
+                st.markdown(
+                    """
+                    <div class="scenario-status-box">
+                        <div class="scenario-status-title">
+                            目前為「自訂參數」
+                            <span class="scenario-status-desc">可點選上方任一情景卡一鍵載入建議設定，或直接於下方手動微調各項門檻與開關。</span>
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
 
         with st.expander("🔀 調貨事件 Review Safety 設定說明（點選展開）", expanded=False):
             st.caption("🔀 **調貨事件 Review Safety 設定**：沿用 Stock Checking 調貨規則（14 日目標、NT 優先→Mix 補足）後，以 **Safety 基準周轉天數**（按 Shop Nature 分別設定，預設 Tourist 10 / Mix 9 / Non Tourist 7 日，可調 7–10）Review Safety Stock 設定 — 需調入列若現有設定低於所需量 → 「Safety 設定不足」；有貨可轉出列若現有設定高於生效基準 → 「Safety 設定過高」，並給出建議調整值與調整量（**下調建議補底 3 件**——受限 SAP MOQ，Safety 1–2 件難以補貨：現有 ≥ 3 件而下調至 1–2 件者建議最低 3 件；現有本身 1–2 件不強制上調；零銷售歸零建議不受保底；上調建議照常）。另附 **全列預防性 Safety 設定建議**（統計範圍為全部店舖×SKU 列，不依賴調貨事件；ND 列不作上調）：RAW「全列」五欄與「🛡️ Safety 設定建議 (全列)」分頁供一次過設定適合的 Safety Stock，減少日後調貨次數。主表另附「建議 Safety 設定值 Turnday」（建議值 ÷ (P90D 月均 ÷ 30)，月均 0 留空），受保底影響的建議在店舖問題 SKU 建議方法加註保底原因。Safety 基準與調貨的 14 日線**互相獨立**（調整 Safety 天數不會改變任何調貨數字）。調貨結果分 **不限OM** 與 **同OM**（來源店須與需求店同 OM）兩套對照；OM 限制只影響調貨分配，不影響 Safety Review 與建議調整。調貨段除 Stock Checking 規則外，另含本模式的資料品質補正（Shop Nature 正規化、月銷空白／為 0 但有 P90D 銷售時逐列回補、D001 逐列 Net→Stock 回補），同檔與 Stock Checking 模式的結果可能有細微差異。可勾選 **允許雙向調貨**：存貨偏重遊客區時，Mix / Non Tourist 缺貨店舖亦可調入、遊客區店舖可轉出。可選擇 **分類維度**（預設 Shop Nature）：改以 RP Type（RF＝可補貨／ND＝不可補貨）、Shop Nature＋RP Type、OM、Shop Nature＋OM、銷量（高銷／中銷／低銷／零銷 四帶）或 銷量＋Shop Nature（Nature×銷量帶 12 組）分類；其中 OM／銷量／銷量＋Shop Nature 維度計算與預設相同，僅 Summary／交叉表改按 OM、Nature×OM、銷量帶或 Nature×銷量帶分組（TurnDay 與 Safety 基準天數恆按 Shop Nature）；**RP Type 為 ND 的店舖列一律不作調貨需求方（仍可作供應方轉出）**。來源缺「OM」欄或全欄空白時，OM 兩個維度退回 Shop Nature。可勾選 **ND 優先轉出**（預設關閉）：同一 Shop Nature 池內 **RP Type＝ND 的店舖先於 RF 店舖轉出**（池間順序仍為 Non Tourist → Mix → Tourist，轉出資格一律不放寬），只改變逐列轉出量與調貨來源，**不影響 Safety Review 與建議調整量**。RAW／主表恆附 **銷量帶**（同 SKU 內按 Sold Qty (P90D) 排名分帶）與 **銷量存貨分類**（高銷缺貨／低銷積壓／零銷積壓／正常；店舖周轉日數門檻預設缺貨 7 日、積壓 30 日、保底 2 件，與調貨 14 日線及 Safety 基準天數互相獨立）；「Review 摘要」另附 **⑤ 銷量 × 存貨分類交叉表**（統計範圍為全部店舖×SKU 列）與 **⑥ 全列 Safety 調整方向分類／明細**。可勾選 **啟用銷量再平衡**（預設關閉）：高銷缺貨的 RF 店舖列即使所屬 Nature 池不缺貨亦可加入調貨需求方（仍須 D001 低於門檻、補到 14 日需求 > 0 且同 SKU 有貨可調），積壓列經既有轉出判定提供來源；跟隨單向／雙向框架，自我調貨／同 Nature／同OM 守衛與池級歸零不放寬。另附 SKU 級 **Summary**（按所選維度分組的庫存/銷量佔比與「存貨偏重提示」，偏重數值以醒目橘色底色加強顯示，存貨偏低分組另以淺藍底標示庫存佔比欄；以銷量／銷量＋Shop Nature 分類時，零銷組「加總 - Shop Stock Qty (CM) %」大於 0% 另以醒目紅底標示——零銷售而仍有存貨，理論上全屬 Overstock）。")
@@ -4011,15 +3923,15 @@ if uploaded_file is not None:
             for _row_m in _hyb_rows:
                 _cols = st.columns(4)
                 for _c, (_name, _val, _desc, _color) in zip(_cols, _row_m):
+                    _c_hex = harmonize_metric_color(_color)
                     with _c:
                         st.markdown(f"""
-                        <div class="metric-card" style="border-left-color: #{_color};">
+                        <div class="metric-card" style="border-left-color: {_c_hex};">
                             <div class="metric-title">{_name}</div>
-                            <div class="metric-value" style="color: #{_color};">{_val:,}</div>
+                            <div class="metric-value" style="color: {_c_hex};">{_val:,}</div>
                             <div class="metric-desc">{_desc}</div>
                         </div>
                         """, unsafe_allow_html=True)
-                st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
 
             try:
                 _hyb_buyer_combined = _hybrid_buyer_combined_detail(raw_df)
@@ -4489,53 +4401,53 @@ if uploaded_file is not None:
                 """, unsafe_allow_html=True)
             with r1_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #F59E0B;">
+                <div class="metric-card" style="border-left-color: #d97706;">
                     <div class="metric-title">Non Tourist 可釋存貨</div>
-                    <div class="metric-value" style="color: #F59E0B;">{nt_excess_total:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">件</span></div>
+                    <div class="metric-value" style="color: #d97706;">{nt_excess_total:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">件</span></div>
                     <div class="metric-desc">超過14日標準可釋放｜單位：件數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #F97316;">
+                <div class="metric-card" style="border-left-color: #ea580c;">
                     <div class="metric-title">Mix 可釋放存貨</div>
-                    <div class="metric-value" style="color: #F97316;">{mix_excess_total:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">件</span></div>
+                    <div class="metric-value" style="color: #ea580c;">{mix_excess_total:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">件</span></div>
                     <div class="metric-desc">超過14日標準可釋放｜單位：件數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col4:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #EF4444;">
+                <div class="metric-card" style="border-left-color: #dc2626;">
                     <div class="metric-title">存貨失衡 SKU 數</div>
-                    <div class="metric-value" style="color: #EF4444;">{imbalance_count:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">個</span></div>
+                    <div class="metric-value" style="color: #dc2626;">{imbalance_count:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">個</span></div>
                     <div class="metric-desc">Tourist缺貨+其他過剩｜單位：SKU數</div>
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
             r2_col1, r2_col2, r2_col3, r2_col4 = st.columns(4)
             with r2_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8B5CF6;">
+                <div class="metric-card" style="border-left-color: #7c3aed;">
                     <div class="metric-title">Tourist 平均Turnday</div>
-                    <div class="metric-value" style="color: #8B5CF6;">{tourist_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
+                    <div class="metric-value" style="color: #7c3aed;">{tourist_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
                     <div class="metric-desc">Tourist 平均存貨天數｜單位：日</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #3B82F6;">
+                <div class="metric-card" style="border-left-color: #0284c7;">
                     <div class="metric-title">Mix 平均Turnday</div>
-                    <div class="metric-value" style="color: #3B82F6;">{mix_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
+                    <div class="metric-value" style="color: #0284c7;">{mix_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
                     <div class="metric-desc">Mix 平均存貨天數｜單位：日</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #06B6D4;">
+                <div class="metric-card" style="border-left-color: #0891b2;">
                     <div class="metric-title">Non Tourist 平均Turnday</div>
-                    <div class="metric-value" style="color: #06B6D4;">{nt_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
+                    <div class="metric-value" style="color: #0891b2;">{nt_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
                     <div class="metric-desc">Non Tourist 平均存貨天數｜單位：日</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -4548,7 +4460,7 @@ if uploaded_file is not None:
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
             r3_col1, r3_col2, r3_col3, r3_col4 = st.columns(4)
             with r3_col1:
@@ -4585,7 +4497,7 @@ if uploaded_file is not None:
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
             low_stock_total = 0
             low_stock_item_class = pd.DataFrame()
@@ -4858,17 +4770,17 @@ if uploaded_file is not None:
                     """, unsafe_allow_html=True)
                 with r1_col2:
                     st.markdown(f"""
-                    <div class="metric-card" style="border-left-color: #F59E0B;">
+                    <div class="metric-card" style="border-left-color: #d97706;">
                         <div class="metric-title">Non Tourist 可釋存貨</div>
-                        <div class="metric-value" style="color: #F59E0B;">{nt_excess_total:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">件</span></div>
+                        <div class="metric-value" style="color: #d97706;">{nt_excess_total:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">件</span></div>
                         <div class="metric-desc">超過14日標準可釋放｜單位：件數</div>
                     </div>
                     """, unsafe_allow_html=True)
                 with r1_col3:
                     st.markdown(f"""
-                    <div class="metric-card" style="border-left-color: #F97316;">
+                    <div class="metric-card" style="border-left-color: #ea580c;">
                         <div class="metric-title">Mix 可釋放存貨</div>
-                        <div class="metric-value" style="color: #F97316;">{mix_excess_total:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">件</span></div>
+                        <div class="metric-value" style="color: #ea580c;">{mix_excess_total:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">件</span></div>
                         <div class="metric-desc">超過14日標準可釋放｜單位：件數</div>
                     </div>
                     """, unsafe_allow_html=True)
@@ -4881,30 +4793,30 @@ if uploaded_file is not None:
                     </div>
                     """, unsafe_allow_html=True)
 
-                st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+                st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
                 r2_col1, r2_col2, r2_col3, r2_col4 = st.columns(4)
                 with r2_col1:
                     st.markdown(f"""
-                    <div class="metric-card" style="border-left-color: #8B5CF6;">
+                    <div class="metric-card" style="border-left-color: #7c3aed;">
                         <div class="metric-title">Tourist 平均Turnday</div>
-                        <div class="metric-value" style="color: #8B5CF6;">{tourist_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
+                        <div class="metric-value" style="color: #7c3aed;">{tourist_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
                         <div class="metric-desc">Tourist 平均存貨天數｜單位：日</div>
                     </div>
                     """, unsafe_allow_html=True)
                 with r2_col2:
                     st.markdown(f"""
-                    <div class="metric-card" style="border-left-color: #3B82F6;">
+                    <div class="metric-card" style="border-left-color: #0284c7;">
                         <div class="metric-title">Mix 平均Turnday</div>
-                        <div class="metric-value" style="color: #3B82F6;">{mix_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
+                        <div class="metric-value" style="color: #0284c7;">{mix_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
                         <div class="metric-desc">Mix 平均存貨天數｜單位：日</div>
                     </div>
                     """, unsafe_allow_html=True)
                 with r2_col3:
                     st.markdown(f"""
-                    <div class="metric-card" style="border-left-color: #06B6D4;">
+                    <div class="metric-card" style="border-left-color: #0891b2;">
                         <div class="metric-title">Non Tourist 平均Turnday</div>
-                        <div class="metric-value" style="color: #06B6D4;">{nt_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
+                        <div class="metric-value" style="color: #0891b2;">{nt_avg_td:.1f}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">日</span></div>
                         <div class="metric-desc">Non Tourist 平均存貨天數｜單位：日</div>
                     </div>
                     """, unsafe_allow_html=True)
@@ -4916,7 +4828,7 @@ if uploaded_file is not None:
                         <div class="metric-desc">任何一期曾缺貨的Tourist RF行數｜含已恢復供貨</div>
                     </div>
                     """, unsafe_allow_html=True)
-                st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+                st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
                 low_stock_total_s = 0
                 low_stock_item_class_s = pd.DataFrame()
@@ -4949,9 +4861,9 @@ if uploaded_file is not None:
                     """, unsafe_allow_html=True)
                 with r3_col2:
                     st.markdown(f"""
-                    <div class="metric-card" style="border-left-color: #F97316;">
+                    <div class="metric-card" style="border-left-color: #ea580c;">
                         <div class="metric-title">📉 CM 有賣/有貨&lt;50% SKU</div>
-                        <div class="metric-value" style="color: #F97316;">{cm_lt50_s:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">個</span></div>
+                        <div class="metric-value" style="color: #ea580c;">{cm_lt50_s:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">個</span></div>
                         <div class="metric-desc">有貨店舖>0 且 有賣÷有貨&lt;50%｜單位：SKU數</div>
                     </div>
                     """, unsafe_allow_html=True)
@@ -4965,9 +4877,9 @@ if uploaded_file is not None:
                     """, unsafe_allow_html=True)
                 with r3_col4:
                     st.markdown(f"""
-                    <div class="metric-card" style="border-left-color: #6B7280;">
+                    <div class="metric-card" style="border-left-color: #475569;">
                         <div class="metric-title">⬜ CM 完全無貨 SKU</div>
-                        <div class="metric-value" style="color: #6B7280;">{cm_no_stock_s:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">個</span></div>
+                        <div class="metric-value" style="color: #475569;">{cm_no_stock_s:,}<span style="font-size:0.45em; font-weight:normal; margin-left:4px;">個</span></div>
                         <div class="metric-desc">有貨店舖 (CM)=0｜單位：SKU數</div>
                     </div>
                     """, unsafe_allow_html=True)
@@ -5211,13 +5123,13 @@ if uploaded_file is not None:
                 _sl_sc_key = None
 
             with st.container(border=True):
-                _sl_hl, _sl_hr = st.columns([5, 1])
+                _sl_hl, _sl_hr = st.columns([4.8, 1.2], vertical_alignment="center")
                 with _sl_hl:
                     st.markdown(
                         """
-                        <div style="border-left: 4px solid #0D9488; background: #F0FDFA; padding: 10px 14px; border-radius: 8px; margin-bottom: 8px;">
-                            <div style="font-size: 16px; font-weight: 700; color: #115E59;">⚡ 步驟 0：選擇精簡力度與分組情景（一鍵載入建議設定）</div>
-                            <div style="font-size: 13px; color: #134E4A; margin-top: 2px;">
+                        <div class="scenario-header-bar accent-teal">
+                            <div class="scenario-header-title">⚡ 步驟 0：選擇精簡力度與分組情景（一鍵載入建議設定）</div>
+                            <div class="scenario-header-sub">
                                 一鍵配齊 Top 比例、分類粒度與 SCT 建議開關；載入後仍可於下方自由修改。
                             </div>
                         </div>
@@ -5225,9 +5137,8 @@ if uploaded_file is not None:
                         unsafe_allow_html=True,
                     )
                 with _sl_hr:
-                    st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
                     st.button(
-                        "恢復自訂參數",
+                        "↩️ 恢復自訂參數",
                         key="shopslim_sc_btn_custom",
                         type="secondary",
                         width="stretch",
@@ -5238,7 +5149,7 @@ if uploaded_file is not None:
                 _sl_cols = st.columns(len(_SS_SLIM_PRESETS))
                 for _idx, (_sk, _scfg) in enumerate(_SS_SLIM_PRESETS.items()):
                     _act = (_sl_sc_key == _sk)
-                    _lbl = f"{_scfg['btn_title']}（已套用）\n{_scfg['btn_sub']}" if _act else f"{_scfg['btn_title']}\n{_scfg['btn_sub']}"
+                    _lbl = f"**{_scfg['btn_title']}**  \n{_scfg['btn_sub']}"
                     with _sl_cols[_idx]:
                         st.button(
                             _lbl,
@@ -5257,26 +5168,33 @@ if uploaded_file is not None:
                         ("SCT 建議：自動填寫（4 種情況）", True),
                     ]
                     _sl_chips_html = "".join(
-                        "<span style='display:inline-block; padding:4px 11px; margin:3px 6px 3px 0; border-radius:999px; font-size:12.5px; "
-                        + ("background:#CCFBF1; color:#0F766E; border:1px solid #5EEAD4; font-weight:600;'>"
-                           if _hi else "background:#FFFFFF; color:#334155; border:1px solid #E2E8F0;'>")
-                        + f"{_txt}</span>"
+                        f"<span class='scenario-chip{' hi-teal' if _hi else ''}'>{_txt}</span>"
                         for _txt, _hi in _sl_chips
                     )
                     st.markdown(
                         f"""
-                        <div style="background:#F0FDFA; border:1px solid #99F6E4; border-radius:10px; padding:12px 14px; margin-top:8px;">
-                            <div style="font-size:14px; font-weight:700; color:#115E59; margin-bottom:4px;">
+                        <div class="scenario-status-box status-active-teal">
+                            <div class="scenario-status-title">
                                 目前套用：{_scfg['label']}
-                                <span style="font-weight:400; color:#134E4A; font-size:13px; margin-left:8px;">{_scfg['desc']}</span>
+                                <span class="scenario-status-desc">{_scfg['desc']}</span>
                             </div>
-                            <div style="margin-top:6px;">{_sl_chips_html}</div>
+                            <div>{_sl_chips_html}</div>
                         </div>
                         """,
                         unsafe_allow_html=True,
                     )
                 else:
-                    st.caption("目前為「**自訂參數**」：可點選上方情景一鍵載入，或直接於下方手動微調。")
+                    st.markdown(
+                        """
+                        <div class="scenario-status-box">
+                            <div class="scenario-status-title">
+                                目前為「自訂參數」
+                                <span class="scenario-status-desc">可點選上方情景卡一鍵載入建議設定，或直接於下方手動微調。</span>
+                            </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
 
             st.markdown("#### 🎯 Top 比例與金額視窗")
             _SHOPSLIM_RATIO_OPTIONS = {"Top 80%（預設）": 0.8, "Top 70%": 0.7}
@@ -5468,13 +5386,13 @@ if uploaded_file is not None:
                 _sls_sc_key = None
 
             with st.container(border=True):
-                _sls_hl, _sls_hr = st.columns([5, 1])
+                _sls_hl, _sls_hr = st.columns([4.8, 1.2], vertical_alignment="center")
                 with _sls_hl:
                     st.markdown(
                         """
-                        <div style="border-left: 4px solid #0D9488; background: #F0FDFA; padding: 10px 14px; border-radius: 8px; margin-bottom: 8px;">
-                            <div style="font-size: 16px; font-weight: 700; color: #115E59;">⚡ 步驟 0：選擇精簡力度與檢視情景（一鍵載入 Top 比例、分組及合併方式）</div>
-                            <div style="font-size: 13px; color: #134E4A; margin-top: 2px;">
+                        <div class="scenario-header-bar accent-teal">
+                            <div class="scenario-header-title">⚡ 步驟 0：選擇精簡力度與檢視情景（一鍵載入 Top 比例、分組及合併方式）</div>
+                            <div class="scenario-header-sub">
                                 無須再逐項設定 Top 80%/70%、MCH2/MC 分組、多店合併與 SCT 建議開關；載入後仍可於下方自由微調。
                             </div>
                         </div>
@@ -5482,9 +5400,8 @@ if uploaded_file is not None:
                         unsafe_allow_html=True,
                     )
                 with _sls_hr:
-                    st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
                     st.button(
-                        "恢復自訂參數",
+                        "↩️ 恢復自訂參數",
                         key="shopslimsite_sc_btn_custom",
                         type="secondary",
                         width="stretch",
@@ -5495,7 +5412,7 @@ if uploaded_file is not None:
                 _sls_cols = st.columns(len(_SS_SITE_PRESETS))
                 for _idx, (_sk, _scfg) in enumerate(_SS_SITE_PRESETS.items()):
                     _act = (_sls_sc_key == _sk)
-                    _lbl = f"{_scfg['btn_title']}（已套用）\n{_scfg['btn_sub']}" if _act else f"{_scfg['btn_title']}\n{_scfg['btn_sub']}"
+                    _lbl = f"**{_scfg['btn_title']}**  \n{_scfg['btn_sub']}"
                     with _sls_cols[_idx]:
                         st.button(
                             _lbl,
@@ -5517,26 +5434,33 @@ if uploaded_file is not None:
                         ("SCT 建議：自動填寫（16 種情況）", True),
                     ]
                     _sls_chips_html = "".join(
-                        "<span style='display:inline-block; padding:4px 11px; margin:3px 6px 3px 0; border-radius:999px; font-size:12.5px; "
-                        + ("background:#CCFBF1; color:#0F766E; border:1px solid #5EEAD4; font-weight:600;'>"
-                           if _hi else "background:#FFFFFF; color:#334155; border:1px solid #E2E8F0;'>")
-                        + f"{_txt}</span>"
+                        f"<span class='scenario-chip{' hi-teal' if _hi else ''}'>{_txt}</span>"
                         for _txt, _hi in _sls_chips
                     )
                     st.markdown(
                         f"""
-                        <div style="background:#F0FDFA; border:1px solid #99F6E4; border-radius:10px; padding:12px 14px; margin-top:8px;">
-                            <div style="font-size:14px; font-weight:700; color:#115E59; margin-bottom:4px;">
+                        <div class="scenario-status-box status-active-teal">
+                            <div class="scenario-status-title">
                                 目前套用：{_scfg['label']}
-                                <span style="font-weight:400; color:#134E4A; font-size:13px; margin-left:8px;">{_scfg['desc']}</span>
+                                <span class="scenario-status-desc">{_scfg['desc']}</span>
                             </div>
-                            <div style="margin-top:6px;">{_sls_chips_html}</div>
+                            <div>{_sls_chips_html}</div>
                         </div>
                         """,
                         unsafe_allow_html=True,
                     )
                 else:
-                    st.caption("目前為「**自訂參數**」：可點選上方情景一鍵載入，或直接於下方手動微調。")
+                    st.markdown(
+                        """
+                        <div class="scenario-status-box">
+                            <div class="scenario-status-title">
+                                目前為「自訂參數」
+                                <span class="scenario-status-desc">可點選上方情景卡一鍵載入建議設定，或直接於下方手動微調。</span>
+                            </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
 
             st.markdown("#### 🏪 指定店舖（Top 比例與判定）")
             _SHOPSLIM_RATIO_OPTIONS = {"Top 80%（預設）": 0.8, "Top 70%": 0.7}
@@ -6429,10 +6353,10 @@ if uploaded_file is not None:
             with st.container(border=True):
                 st.markdown(
                     """
-                    <div style="border-left: 4px solid #c026d3; background: linear-gradient(135deg, #fdf4ff 0%, #fae8ff 100%); padding: 10px 14px; border-radius: 8px; margin-bottom: 10px;">
-                        <div style="font-size: 16px; font-weight: 700; color: #86198f;">⚡ 步驟一：選擇你的營運情景（一鍵套用，毋須懂技術參數）</div>
-                        <div style="font-size: 13px; color: #a21caf; margin-top: 2px;">
-                            點選最符合目前需要的按鈕，系統即自動填好所有規則；每次執行都會<b>同時計算「純同 OM」與「跨 OM（同 OM 優先）」</b>供直接對比。澳門 HD／Windy 預設不去香港；如個別 SKU 因澳門大幅落後需要由澳門調回香港，可於下方勾選<b>「允許澳門調貨至香港」</b>（可自選指定 SKU）。
+                    <div class="scenario-header-bar accent-plum">
+                        <div class="scenario-header-title">⚡ 步驟一：選擇你的營運情景（一鍵套用，毋須懂技術參數）</div>
+                        <div class="scenario-header-sub">
+                            點選最符合目前需要的情景卡，系統即自動填好所有規則；每次執行都會<b>同時計算「純同 OM」與「跨 OM（同 OM 優先）」</b>供直接對比。澳門 HD／Windy 預設不去香港；如個別 SKU 需要由澳門調回香港，可於下方勾選<b>「允許澳門調貨至香港」</b>。
                         </div>
                     </div>
                     """,
@@ -6441,7 +6365,7 @@ if uploaded_file is not None:
                 _sp_cols = st.columns(len(_SMART_UI_PRESETS))
                 for _sp_idx, (_sp_k, _sp_cfg) in enumerate(_SMART_UI_PRESETS.items()):
                     _is_act = (_cur_smart_preset == _sp_k)
-                    _lbl = f"{_sp_cfg['title']}（已選）\n{_sp_cfg['sub']}" if _is_act else f"{_sp_cfg['title']}\n{_sp_cfg['sub']}"
+                    _lbl = f"**{_sp_cfg['title']}**  \n{_sp_cfg['sub']}"
                     with _sp_cols[_sp_idx]:
                         st.button(
                             _lbl,
@@ -6454,12 +6378,12 @@ if uploaded_file is not None:
                         )
 
                 _act_cfg = _SMART_UI_PRESETS[_cur_smart_preset]
-                _sum_col1, _sum_col2 = st.columns([3, 1.2])
+                _sum_col1, _sum_col2 = st.columns([3.1, 1.2], vertical_alignment="center")
                 with _sum_col1:
                     st.markdown(
-                        f'<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:9px 12px;margin-top:6px;font-size:0.86rem;line-height:1.55;">'
-                        f'<b>目前情景：</b>{_act_cfg["title"]} — {_act_cfg["plain_rule"]}<br>'
-                        f'<span style="color:#475569;">{_act_cfg["desc"]}</span></div>',
+                        f'<div class="scenario-status-box status-active-plum">'
+                        f'<div class="scenario-status-title">目前情景：{_act_cfg["title"]} — {_act_cfg["plain_rule"]}</div>'
+                        f'<div style="color:#475569;font-size:12.8px;margin-top:3px;line-height:1.45;">{_act_cfg["desc"]}</div></div>',
                         unsafe_allow_html=True,
                     )
                 with _sum_col2:
@@ -7269,38 +7193,38 @@ if uploaded_file is not None:
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #ef4444;">
+                <div class="metric-card" style="border-left-color: #dc2626;">
                     <div class="metric-title">總 Overstock 行數</div>
-                    <div class="metric-value" style="color: #ef4444;">{int(total_overstock):,}</div>
+                    <div class="metric-value" style="color: #dc2626;">{int(total_overstock):,}</div>
                     <div class="metric-desc">所有庫存異常之總計行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #3b82f6;">
+                <div class="metric-card" style="border-left-color: #0284c7;">
                     <div class="metric-title">影響採購人員數 (Buyers)</div>
-                    <div class="metric-value" style="color: #3b82f6;">{total_buyers:,}</div>
+                    <div class="metric-value" style="color: #0284c7;">{total_buyers:,}</div>
                     <div class="metric-desc">位採購人員名下有異常品項</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8b5cf6;">
+                <div class="metric-card" style="border-left-color: #7c3aed;">
                     <div class="metric-title">影響品牌總數 (Brands)</div>
-                    <div class="metric-value" style="color: #8b5cf6;">{total_brands:,}</div>
+                    <div class="metric-value" style="color: #7c3aed;">{total_brands:,}</div>
                     <div class="metric-desc">個品牌包含異常庫存商品</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col4:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
+                <div class="metric-card" style="border-left-color: #059669;">
                     <div class="metric-title">影響SKU總數</div>
-                    <div class="metric-value" style="color: #10b981;">{total_skus:,}</div>
+                    <div class="metric-value" style="color: #059669;">{total_skus:,}</div>
                     <div class="metric-desc">個包含異常庫存商品(SKUs)</div>
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
             _transfer_col_name = "After new Safety Qty / ND can transfer out of QTY"
             transfer_col_resolved = _resolve_column_name(_transfer_col_name, set(summary_df.columns))
@@ -7314,17 +7238,17 @@ if uploaded_file is not None:
             r2_col1, r2_col2, r2_col3 = st.columns(3)
             with r2_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f59e0b;">
+                <div class="metric-card" style="border-left-color: #d97706;">
                     <div class="metric-title">P90D 0 Sales</div>
-                    <div class="metric-value" style="color: #f59e0b;">{int(cat_counts.get(categories[0], 0)):,}</div>
+                    <div class="metric-value" style="color: #d97706;">{int(cat_counts.get(categories[0], 0)):,}</div>
                     <div class="metric-desc">「過去 90 天內零銷售」之異常行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #db2777;">
+                <div class="metric-card" style="border-left-color: #be185d;">
                     <div class="metric-title">Overstock (>2*Monthly Sold Qty & >2pcs)</div>
-                    <div class="metric-value" style="color: #db2777;">{int(cat_counts.get(categories[1], 0)):,}</div>
+                    <div class="metric-value" style="color: #be185d;">{int(cat_counts.get(categories[1], 0)):,}</div>
                     <div class="metric-desc">「大於月均銷售量兩倍且庫存大於 2 件」之異常行數</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -7408,69 +7332,69 @@ if uploaded_file is not None:
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #ef4444;">
+                <div class="metric-card" style="border-left-color: #dc2626;">
                     <div class="metric-title">總 OOS 行數</div>
-                    <div class="metric-value" style="color: #ef4444;">{total_oos:,}</div>
+                    <div class="metric-value" style="color: #dc2626;">{total_oos:,}</div>
                     <div class="metric-desc">所有 OOS 異常之總計行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #3b82f6;">
+                <div class="metric-card" style="border-left-color: #0284c7;">
                     <div class="metric-title">影響採購人員數 (Buyers)</div>
-                    <div class="metric-value" style="color: #3b82f6;">{total_buyers:,}</div>
+                    <div class="metric-value" style="color: #0284c7;">{total_buyers:,}</div>
                     <div class="metric-desc">位採購人員名下有 OOS 品項</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8b5cf6;">
+                <div class="metric-card" style="border-left-color: #7c3aed;">
                     <div class="metric-title">影響品牌總數 (Brands)</div>
-                    <div class="metric-value" style="color: #8b5cf6;">{total_brands:,}</div>
+                    <div class="metric-value" style="color: #7c3aed;">{total_brands:,}</div>
                     <div class="metric-desc">個品牌包含 OOS 商品</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col4:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
+                <div class="metric-card" style="border-left-color: #059669;">
                     <div class="metric-title">影響SKU總數</div>
-                    <div class="metric-value" style="color: #10b981;">{total_skus:,}</div>
+                    <div class="metric-value" style="color: #059669;">{total_skus:,}</div>
                     <div class="metric-desc">個包含 OOS 商品(SKUs)</div>
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
             r2_col1, r2_col2, r2_col3, r2_col4 = st.columns(4)
             with r2_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f59e0b;">
+                <div class="metric-card" style="border-left-color: #d97706;">
                     <div class="metric-title">OOS (0 Stock)</div>
-                    <div class="metric-value" style="color: #f59e0b;">{int(cat_counts.get(categories[0], 0)):,}</div>
+                    <div class="metric-value" style="color: #d97706;">{int(cat_counts.get(categories[0], 0)):,}</div>
                     <div class="metric-desc">現有庫存為 0 之 OOS 行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #db2777;">
+                <div class="metric-card" style="border-left-color: #be185d;">
                     <div class="metric-title">Potential OOS (<7 Turnday)</div>
-                    <div class="metric-value" style="color: #db2777;">{int(cat_counts.get(categories[1], 0)):,}</div>
+                    <div class="metric-value" style="color: #be185d;">{int(cat_counts.get(categories[1], 0)):,}</div>
                     <div class="metric-desc">Turnday 不足 7 之潛在 OOS 行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #06b6d4;">
+                <div class="metric-card" style="border-left-color: #0891b2;">
                     <div class="metric-title">Normal (Safety Qty Insufficient)</div>
-                    <div class="metric-value" style="color: #06b6d4;">{int(cat_counts.get(categories[2], 0)):,}</div>
+                    <div class="metric-value" style="color: #0891b2;">{int(cat_counts.get(categories[2], 0)):,}</div>
                     <div class="metric-desc">正常庫存但安全庫存不足行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col4:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8b5cf6;">
+                <div class="metric-card" style="border-left-color: #7c3aed;">
                     <div class="metric-title">建議 Safety Qty 修改</div>
-                    <div class="metric-value" style="color: #8b5cf6;">{safety_increase_total:,}</div>
+                    <div class="metric-value" style="color: #7c3aed;">{safety_increase_total:,}</div>
                     <div class="metric-desc">建議 Safety Qty 修改 之總量</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -7567,53 +7491,53 @@ if uploaded_file is not None:
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #ef4444;">
+                <div class="metric-card" style="border-left-color: #dc2626;">
                     <div class="metric-title">總 ND SKU 行數</div>
-                    <div class="metric-value" style="color: #ef4444;">{total_nd:,}</div>
+                    <div class="metric-value" style="color: #dc2626;">{total_nd:,}</div>
                     <div class="metric-desc">所有 ND SKU 總計行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
+                <div class="metric-card" style="border-left-color: #059669;">
                     <div class="metric-title">Warehouse 可退倉行數</div>
-                    <div class="metric-value" style="color: #10b981;">{nd_warehouse_rows:,}</div>
+                    <div class="metric-value" style="color: #059669;">{nd_warehouse_rows:,}</div>
                     <div class="metric-desc">Supply Source=Warehouse 可退倉之 ND 行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f59e0b;">
+                <div class="metric-card" style="border-left-color: #d97706;">
                     <div class="metric-title">Vendor 另有安排行數</div>
-                    <div class="metric-value" style="color: #f59e0b;">{nd_vendor_rows:,}</div>
+                    <div class="metric-value" style="color: #d97706;">{nd_vendor_rows:,}</div>
                     <div class="metric-desc">Supply Source=Vendor 不可退倉、另有安排之 ND 行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col4:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #3b82f6;">
+                <div class="metric-card" style="border-left-color: #0284c7;">
                     <div class="metric-title">影響採購人員數 (Buyers)</div>
-                    <div class="metric-value" style="color: #3b82f6;">{total_buyers:,}</div>
+                    <div class="metric-value" style="color: #0284c7;">{total_buyers:,}</div>
                     <div class="metric-desc">位採購人員名下有 ND SKU</div>
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
             r2_col1, r2_col2, r2_col3, r2_col4 = st.columns(4)
             with r2_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8b5cf6;">
+                <div class="metric-card" style="border-left-color: #7c3aed;">
                     <div class="metric-title">影響品牌總數 (Brands)</div>
-                    <div class="metric-value" style="color: #8b5cf6;">{total_brands:,}</div>
+                    <div class="metric-value" style="color: #7c3aed;">{total_brands:,}</div>
                     <div class="metric-desc">個品牌包含 ND SKU</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
+                <div class="metric-card" style="border-left-color: #059669;">
                     <div class="metric-title">影響SKU總數</div>
-                    <div class="metric-value" style="color: #10b981;">{total_skus:,}</div>
+                    <div class="metric-value" style="color: #059669;">{total_skus:,}</div>
                     <div class="metric-desc">個包含 ND SKU (SKUs)</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -7627,9 +7551,9 @@ if uploaded_file is not None:
                 """, unsafe_allow_html=True)
             with r2_col4:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f97316;">
+                <div class="metric-card" style="border-left-color: #ea580c;">
                     <div class="metric-title">預計另有安排總數量</div>
-                    <div class="metric-value" style="color: #f97316;">{other_arranged_qty_total:,}</div>
+                    <div class="metric-value" style="color: #ea580c;">{other_arranged_qty_total:,}</div>
                     <div class="metric-desc">Vendor 另有安排之庫存數量總和</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -7724,9 +7648,9 @@ if uploaded_file is not None:
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
+                <div class="metric-card" style="border-left-color: #059669;">
                     <div class="metric-title">影響店舖數</div>
-                    <div class="metric-value" style="color: #10b981;">{shop_count:,}</div>
+                    <div class="metric-value" style="color: #059669;">{shop_count:,}</div>
                     <div class="metric-desc">個店舖含有 Carry SKU</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -7734,9 +7658,9 @@ if uploaded_file is not None:
                 _dc = total_carry_b - total_carry_a
                 _sc = "+" if _dc >= 0 else ""
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #3B82F6;">
+                <div class="metric-card" style="border-left-color: #0284c7;">
                     <div class="metric-title">Carry SKU 變化</div>
-                    <div class="metric-value" style="color: #3B82F6;">{total_carry_a:,} → {total_carry_b:,}</div>
+                    <div class="metric-value" style="color: #0284c7;">{total_carry_a:,} → {total_carry_b:,}</div>
                     <div class="metric-desc" style="color: {'#ef4444' if _dc > 0 else '#10b981'};">變化: {_sc}{_dc:,}</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -7744,9 +7668,9 @@ if uploaded_file is not None:
                 _dc = total_rf_b - total_rf_a
                 _sc = "+" if _dc >= 0 else ""
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8B5CF6;">
+                <div class="metric-card" style="border-left-color: #7c3aed;">
                     <div class="metric-title">RF SKU 變化</div>
-                    <div class="metric-value" style="color: #8B5CF6;">{total_rf_a:,} → {total_rf_b:,}</div>
+                    <div class="metric-value" style="color: #7c3aed;">{total_rf_a:,} → {total_rf_b:,}</div>
                     <div class="metric-desc" style="color: {'#ef4444' if _dc > 0 else '#10b981'};">變化: {_sc}{_dc:,}</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -7754,9 +7678,9 @@ if uploaded_file is not None:
                 _dc = total_nd_b - total_nd_a
                 _sc = "+" if _dc >= 0 else ""
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #F59E0B;">
+                <div class="metric-card" style="border-left-color: #d97706;">
                     <div class="metric-title">ND With Stock 變化</div>
-                    <div class="metric-value" style="color: #F59E0B;">{total_nd_a:,} → {total_nd_b:,}</div>
+                    <div class="metric-value" style="color: #d97706;">{total_nd_a:,} → {total_nd_b:,}</div>
                     <div class="metric-desc" style="color: {'#ef4444' if _dc > 0 else '#10b981'};">變化: {_sc}{_dc:,}</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -7862,53 +7786,53 @@ if uploaded_file is not None:
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #ef4444;">
+                <div class="metric-card" style="border-left-color: #dc2626;">
                     <div class="metric-title">影響店舖數</div>
-                    <div class="metric-value" style="color: #ef4444;">{shop_count:,}</div>
+                    <div class="metric-value" style="color: #dc2626;">{shop_count:,}</div>
                     <div class="metric-desc">個店舖含有 Carry SKU</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #3b82f6;">
+                <div class="metric-card" style="border-left-color: #0284c7;">
                     <div class="metric-title">Carry SKU 總數</div>
-                    <div class="metric-value" style="color: #3b82f6;">{total_sku:,}</div>
+                    <div class="metric-value" style="color: #0284c7;">{total_sku:,}</div>
                     <div class="metric-desc">所有店舖 Carry SKU 總列數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8b5cf6;">
+                <div class="metric-card" style="border-left-color: #7c3aed;">
                     <div class="metric-title">RF SKU 總數</div>
-                    <div class="metric-value" style="color: #8b5cf6;">{total_rf:,}</div>
+                    <div class="metric-value" style="color: #7c3aed;">{total_rf:,}</div>
                     <div class="metric-desc">RP Type 為 RF 的 Carry SKU</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col4:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
+                <div class="metric-card" style="border-left-color: #059669;">
                     <div class="metric-title">ND SKU 總數</div>
-                    <div class="metric-value" style="color: #10b981;">{total_nd:,}</div>
+                    <div class="metric-value" style="color: #059669;">{total_nd:,}</div>
                     <div class="metric-desc">RP Type 為 ND 的 Carry SKU</div>
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
             r2_col1, r2_col2, r2_col3 = st.columns(3)
             with r2_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f59e0b;">
+                <div class="metric-card" style="border-left-color: #d97706;">
                     <div class="metric-title">P90D 0 Sales SKU 總數</div>
-                    <div class="metric-value" style="color: #f59e0b;">{total_p90d0:,}</div>
+                    <div class="metric-value" style="color: #d97706;">{total_p90d0:,}</div>
                     <div class="metric-desc">「過去 90 天內零銷售」之 SKU 行數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #db2777;">
+                <div class="metric-card" style="border-left-color: #be185d;">
                     <div class="metric-title">SKU Stock Value (CM)</div>
-                    <div class="metric-value" style="color: #db2777;">{total_stock_val:,.0f}</div>
+                    <div class="metric-value" style="color: #be185d;">{total_stock_val:,.0f}</div>
                     <div class="metric-desc">所有 Carry SKU 庫存金額總和</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -7921,30 +7845,30 @@ if uploaded_file is not None:
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
             r3_col1, r3_col2, r3_col3 = st.columns(3)
             with r3_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
+                <div class="metric-card" style="border-left-color: #059669;">
                     <div class="metric-title">建議ND SKU 總數</div>
-                    <div class="metric-value" style="color: #10b981;">{total_suggested_nd:,}</div>
+                    <div class="metric-value" style="color: #059669;">{total_suggested_nd:,}</div>
                     <div class="metric-desc">建議轉 ND 的 SKU 行數 (RF + P90D 0 Sales)</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r3_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f97316;">
+                <div class="metric-card" style="border-left-color: #ea580c;">
                     <div class="metric-title">建議ND Stock Value (CM)</div>
-                    <div class="metric-value" style="color: #f97316;">{total_suggested_nd_stock_val:,.0f}</div>
+                    <div class="metric-value" style="color: #ea580c;">{total_suggested_nd_stock_val:,.0f}</div>
                     <div class="metric-desc">建議轉 ND 的 SKU 庫存金額總和</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r3_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #06b6d4;">
+                <div class="metric-card" style="border-left-color: #0891b2;">
                     <div class="metric-title">建議ND Shop Stock Qty (CM)</div>
-                    <div class="metric-value" style="color: #06b6d4;">{total_suggested_nd_stock_qty:,.0f}</div>
+                    <div class="metric-value" style="color: #0891b2;">{total_suggested_nd_stock_qty:,.0f}</div>
                     <div class="metric-desc">建議轉 ND 的 SKU 庫存數量總和</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -8022,33 +7946,33 @@ if uploaded_file is not None:
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #ef4444;">
+                <div class="metric-card" style="border-left-color: #dc2626;">
                     <div class="metric-title">符合行數</div>
-                    <div class="metric-value" style="color: #ef4444;">{total_rows:,}</div>
+                    <div class="metric-value" style="color: #dc2626;">{total_rows:,}</div>
                     <div class="metric-desc">Sold Qty 三期(M-2/M-1/MTD)皆≤0 且庫存LM/CM>0</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f59e0b;">
+                <div class="metric-card" style="border-left-color: #d97706;">
                     <div class="metric-title">SKU 數（已刪除重複）</div>
-                    <div class="metric-value" style="color: #f59e0b;">{total_skus:,}</div>
+                    <div class="metric-value" style="color: #d97706;">{total_skus:,}</div>
                     <div class="metric-desc">符合條件的 SKU 總數（已刪除重複）</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #3b82f6;">
+                <div class="metric-card" style="border-left-color: #0284c7;">
                     <div class="metric-title">店舖庫存 (LM)</div>
-                    <div class="metric-value" style="color: #3b82f6;">{total_stock_lm:,.0f}</div>
+                    <div class="metric-value" style="color: #0284c7;">{total_stock_lm:,.0f}</div>
                     <div class="metric-desc">Shop Stock Qty (LM) 總數</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col4:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
+                <div class="metric-card" style="border-left-color: #059669;">
                     <div class="metric-title">店舖庫存 (CM)</div>
-                    <div class="metric-value" style="color: #10b981;">{total_stock_cm:,.0f}</div>
+                    <div class="metric-value" style="color: #059669;">{total_stock_cm:,.0f}</div>
                     <div class="metric-desc">Shop Stock Qty (CM) 總數</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -8162,53 +8086,53 @@ if uploaded_file is not None:
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #ef4444;">
+                <div class="metric-card" style="border-left-color: #dc2626;">
                     <div class="metric-title">P90D 0 Sales 行數</div>
-                    <div class="metric-value" style="color: #ef4444;">{total_rows:,}</div>
+                    <div class="metric-value" style="color: #dc2626;">{total_rows:,}</div>
                     <div class="metric-desc">P90D 0 Sales 狀態且 Shop Stock Qty (LM)／(CM) 大於 0 的列數（LLM 欄存在時另須 (LLM) 大於 0）</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f59e0b;">
+                <div class="metric-card" style="border-left-color: #d97706;">
                     <div class="metric-title">P90D 0 Sales SKU 數</div>
-                    <div class="metric-value" style="color: #f59e0b;">{total_skus:,}</div>
+                    <div class="metric-value" style="color: #d97706;">{total_skus:,}</div>
                     <div class="metric-desc">符合條件的 SKU 總數（已刪除重複）</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #3b82f6;">
+                <div class="metric-card" style="border-left-color: #0284c7;">
                     <div class="metric-title">MAKE UP 行數／SKU 數</div>
-                    <div class="metric-value" style="color: #3b82f6;">{mk_rows:,}</div>
+                    <div class="metric-value" style="color: #0284c7;">{mk_rows:,}</div>
                     <div class="metric-desc">其中 MAKE UP SKU {mk_skus:,} 個（已刪除重複）</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col4:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
+                <div class="metric-card" style="border-left-color: #059669;">
                     <div class="metric-title">Non-MAKE UP 行數／SKU 數</div>
-                    <div class="metric-value" style="color: #10b981;">{nm_rows:,}</div>
+                    <div class="metric-value" style="color: #059669;">{nm_rows:,}</div>
                     <div class="metric-desc">其中 Non-MAKE UP SKU {nm_skus:,} 個（已刪除重複）</div>
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
             r2_col1, r2_col2, r2_col3, r2_col4 = st.columns(4)
             with r2_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8b5cf6;">
+                <div class="metric-card" style="border-left-color: #7c3aed;">
                     <div class="metric-title">涉及店舖數</div>
-                    <div class="metric-value" style="color: #8b5cf6;">{total_shops:,}</div>
+                    <div class="metric-value" style="color: #7c3aed;">{total_shops:,}</div>
                     <div class="metric-desc">有 P90D 0 Sales SKU 的店舖數目</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #06b6d4;">
+                <div class="metric-card" style="border-left-color: #0891b2;">
                     <div class="metric-title">店舖回覆列數</div>
-                    <div class="metric-value" style="color: #06b6d4;">{len(top10_df) if top10_df is not None else 0:,}</div>
+                    <div class="metric-value" style="color: #0891b2;">{len(top10_df) if top10_df is not None else 0:,}</div>
                     <div class="metric-desc">各店舖最高庫存 Top 10 合計列數</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -8225,9 +8149,9 @@ if uploaded_file is not None:
                     _top_ns_value = "—"
                     _top_ns_desc = "無符合資料"
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f97316;">
+                <div class="metric-card" style="border-left-color: #ea580c;">
                     <div class="metric-title">最多店舖無銷售 SKU</div>
-                    <div class="metric-value" style="color: #f97316;">{_top_ns_value}</div>
+                    <div class="metric-value" style="color: #ea580c;">{_top_ns_value}</div>
                     <div class="metric-desc">{_top_ns_desc}</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -8253,9 +8177,9 @@ if uploaded_file is not None:
                     _blk_value = "—"
                     _blk_desc = "來源檔無「Shop Blocked Qty (CM)」或全部為 0"
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #14b8a6;">
+                <div class="metric-card" style="border-left-color: #0d9488;">
                     <div class="metric-title">待退件數（Blocked）</div>
-                    <div class="metric-value" style="color: #14b8a6;">{_blk_value}</div>
+                    <div class="metric-value" style="color: #0d9488;">{_blk_value}</div>
                     <div class="metric-desc">{_blk_desc}</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -8437,53 +8361,53 @@ if uploaded_file is not None:
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #ef4444;">
+                <div class="metric-card" style="border-left-color: #dc2626;">
                     <div class="metric-title">P90D 0 Sales 行數</div>
-                    <div class="metric-value" style="color: #ef4444;">{total_rows:,}</div>
+                    <div class="metric-value" style="color: #dc2626;">{total_rows:,}</div>
                     <div class="metric-desc">P90D 0 Sales 狀態且 Shop Stock Qty (LM)／(CM) 大於 0 的列數（LLM 欄存在時另須 (LLM) 大於 0）</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f59e0b;">
+                <div class="metric-card" style="border-left-color: #d97706;">
                     <div class="metric-title">P90D 0 Sales SKU 數</div>
-                    <div class="metric-value" style="color: #f59e0b;">{total_skus:,}</div>
+                    <div class="metric-value" style="color: #d97706;">{total_skus:,}</div>
                     <div class="metric-desc">符合條件的 SKU 總數（已刪除重複）</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #3b82f6;">
+                <div class="metric-card" style="border-left-color: #0284c7;">
                     <div class="metric-title">MAKE UP 行數／SKU 數</div>
-                    <div class="metric-value" style="color: #3b82f6;">{mk_rows:,}</div>
+                    <div class="metric-value" style="color: #0284c7;">{mk_rows:,}</div>
                     <div class="metric-desc">其中 MAKE UP SKU {mk_skus:,} 個（已刪除重複）</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col4:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
+                <div class="metric-card" style="border-left-color: #059669;">
                     <div class="metric-title">Non-MAKE UP 行數／SKU 數</div>
-                    <div class="metric-value" style="color: #10b981;">{nm_rows:,}</div>
+                    <div class="metric-value" style="color: #059669;">{nm_rows:,}</div>
                     <div class="metric-desc">其中 Non-MAKE UP SKU {nm_skus:,} 個（已刪除重複）</div>
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
             r2_col1, r2_col2 = st.columns(2)
             with r2_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8b5cf6;">
+                <div class="metric-card" style="border-left-color: #7c3aed;">
                     <div class="metric-title">涉及店舖數</div>
-                    <div class="metric-value" style="color: #8b5cf6;">{total_shops:,}</div>
+                    <div class="metric-value" style="color: #7c3aed;">{total_shops:,}</div>
                     <div class="metric-desc">有 P90D 0 Sales SKU 的店舖數目</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #06b6d4;">
+                <div class="metric-card" style="border-left-color: #0891b2;">
                     <div class="metric-title">ALL SKU 列數</div>
-                    <div class="metric-value" style="color: #06b6d4;">{len(top10_df) if top10_df is not None else 0:,}</div>
+                    <div class="metric-value" style="color: #0891b2;">{len(top10_df) if top10_df is not None else 0:,}</div>
                     <div class="metric-desc">各店舖全部 SKU 合計列數（包括全部 SKU）</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -8628,10 +8552,11 @@ if uploaded_file is not None:
                 )
 
             def _scard(title, val, desc, color):
+                _c_hex = harmonize_metric_color(color)
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: {color};">
+                <div class="metric-card" style="border-left-color: {_c_hex};">
                     <div class="metric-title">{title}</div>
-                    <div class="metric-value" style="color: {color};">{val}</div>
+                    <div class="metric-value" style="color: {_c_hex};">{val}</div>
                     <div class="metric-desc">{desc}</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -8833,61 +8758,61 @@ if uploaded_file is not None:
             r1_col1, r1_col2, r1_col3, r1_col4 = st.columns(4)
             with r1_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #ef4444;">
+                <div class="metric-card" style="border-left-color: #dc2626;">
                     <div class="metric-title">需要調貨列數</div>
-                    <div class="metric-value" style="color: #ef4444;">{need_rows:,}</div>
+                    <div class="metric-value" style="color: #dc2626;">{need_rows:,}</div>
                     <div class="metric-desc">Tourist 加總 TurnDay &amp; D001 皆低於門檻的 SKU</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f59e0b;">
+                <div class="metric-card" style="border-left-color: #d97706;">
                     <div class="metric-title">需調貨 SKU 數</div>
-                    <div class="metric-value" style="color: #f59e0b;">{need_skus:,}</div>
+                    <div class="metric-value" style="color: #d97706;">{need_skus:,}</div>
                     <div class="metric-desc">符合條件的 SKU 總數（已刪除重複）</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #3b82f6;">
+                <div class="metric-card" style="border-left-color: #0284c7;">
                     <div class="metric-title">調入需求量</div>
-                    <div class="metric-value" style="color: #3b82f6;">{total_demand:,}</div>
+                    <div class="metric-value" style="color: #0284c7;">{total_demand:,}</div>
                     <div class="metric-desc">補到 14 日周轉的總需求（件）</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r1_col4:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #10b981;">
+                <div class="metric-card" style="border-left-color: #059669;">
                     <div class="metric-title">實際調入量</div>
-                    <div class="metric-value" style="color: #10b981;">{total_actual:,}</div>
+                    <div class="metric-value" style="color: #059669;">{total_actual:,}</div>
                     <div class="metric-desc">NT 優先、Mix 補足後的總調入（件）</div>
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
 
             r2_col1, r2_col2, r2_col3, r2_col4 = st.columns(4)
             with r2_col1:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #8b5cf6;">
+                <div class="metric-card" style="border-left-color: #7c3aed;">
                     <div class="metric-title">Non Tourist 轉出量</div>
-                    <div class="metric-value" style="color: #8b5cf6;">{nt_transfer:,}</div>
+                    <div class="metric-value" style="color: #7c3aed;">{nt_transfer:,}</div>
                     <div class="metric-desc">優先由 Non Tourist 店舖轉出（件）</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col2:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #06b6d4;">
+                <div class="metric-card" style="border-left-color: #0891b2;">
                     <div class="metric-title">Mix 轉出量</div>
-                    <div class="metric-value" style="color: #06b6d4;">{mix_transfer:,}</div>
+                    <div class="metric-value" style="color: #0891b2;">{mix_transfer:,}</div>
                     <div class="metric-desc">NT 不足時由 Mix 店舖補足（件）</div>
                 </div>
                 """, unsafe_allow_html=True)
             with r2_col3:
                 st.markdown(f"""
-                <div class="metric-card" style="border-left-color: #f97316;">
+                <div class="metric-card" style="border-left-color: #ea580c;">
                     <div class="metric-title">無法足額缺口</div>
-                    <div class="metric-value" style="color: #f97316;">{total_gap:,}</div>
+                    <div class="metric-value" style="color: #ea580c;">{total_gap:,}</div>
                     <div class="metric-desc">來源可轉出量不足的缺口（件）</div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -8901,7 +8826,7 @@ if uploaded_file is not None:
                 """, unsafe_allow_html=True)
 
             buyer_stats = (stats or {}).get("buyer_need_skus") or []
-            st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
             st.markdown("#### 👤 Buyer 需調貨 SKU 統計")
             if buyer_stats:
                 _b_total = sum(c for _, c in buyer_stats)
@@ -9012,15 +8937,15 @@ if uploaded_file is not None:
             for _row_m in _safm_rows:
                 _cols = st.columns(4)
                 for _c, (_name, _val, _desc, _color) in zip(_cols, _row_m):
+                    _c_hex = harmonize_metric_color(_color)
                     with _c:
                         st.markdown(f"""
-                        <div class="metric-card" style="border-left-color: #{_color};">
+                        <div class="metric-card" style="border-left-color: {_c_hex};">
                             <div class="metric-title">{_name}</div>
-                            <div class="metric-value" style="color: #{_color};">{_val:,}</div>
+                            <div class="metric-value" style="color: {_c_hex};">{_val:,}</div>
                             <div class="metric-desc">{_desc}</div>
                         </div>
                         """, unsafe_allow_html=True)
-                st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
             _ym_txt = "、".join(stats.get("ym_list", []))
             _factor_txt = stats.get("annual_factor", 1.0)
             st.caption(f"覆蓋月份：{_ym_txt}；最新月份 {stats.get('latest_ym', '')} 月化係數 {_factor_txt}（Sold Qty 與 Net Sales 同時月化；數據截止日 {stats.get('ref_date', '')}）。Safety Stock Qty 只看原始值增減；Sold Qty／Net Sales 變化以月化基準計算。")
@@ -9304,11 +9229,12 @@ if uploaded_file is not None:
             ]
             _shop_cols = st.columns(4)
             for _col, (_title, _value, _desc, _color) in zip(_shop_cols, _shop_cards):
+                _c_hex = harmonize_metric_color(_color)
                 with _col:
                     st.markdown(f"""
-                    <div class="metric-card" style="border-left-color: {_color};">
+                    <div class="metric-card" style="border-left-color: {_c_hex};">
                         <div class="metric-title">{_title}</div>
-                        <div class="metric-value" style="color: {_color};">{int(_value):,}</div>
+                        <div class="metric-value" style="color: {_c_hex};">{int(_value):,}</div>
                         <div class="metric-desc">{_desc}</div>
                     </div>
                     """, unsafe_allow_html=True)
@@ -9323,11 +9249,12 @@ if uploaded_file is not None:
                 ]
                 _shop_cols_2 = st.columns(4)
                 for _col, (_title, _value, _desc, _color) in zip(_shop_cols_2, _shop_cards_2):
+                    _c_hex = harmonize_metric_color(_color)
                     with _col:
                         st.markdown(f"""
-                        <div class="metric-card" style="border-left-color: {_color};">
+                        <div class="metric-card" style="border-left-color: {_c_hex};">
                             <div class="metric-title">{_title}</div>
-                            <div class="metric-value" style="color: {_color};">{int(_value):,}</div>
+                            <div class="metric-value" style="color: {_c_hex};">{int(_value):,}</div>
                             <div class="metric-desc">{_desc}</div>
                         </div>
                         """, unsafe_allow_html=True)
@@ -9547,11 +9474,12 @@ if uploaded_file is not None:
             def _render_cards(cards, columns=4):
                 _cols = st.columns(columns)
                 for _col, (_title, _value, _desc, _color) in zip(_cols, cards):
+                    _c_hex = harmonize_metric_color(_color)
                     with _col:
                         st.markdown(f"""
-                        <div class="metric-card" style="border-left-color: {_color};">
+                        <div class="metric-card" style="border-left-color: {_c_hex};">
                             <div class="metric-title">{_title}</div>
-                            <div class="metric-value" style="color: {_color};">{int(_value):,}</div>
+                            <div class="metric-value" style="color: {_c_hex};">{int(_value):,}</div>
                             <div class="metric-desc">{_desc}</div>
                         </div>
                         """, unsafe_allow_html=True)
@@ -9833,11 +9761,12 @@ if uploaded_file is not None:
             ]
             _acols_1 = st.columns(4)
             for _col, (_title, _val, _desc, _color) in zip(_acols_1, _a_cards_1):
+                _c_hex = harmonize_metric_color(_color)
                 with _col:
                     st.markdown(f"""
-                    <div class="metric-card" style="border-left-color: {_color};">
+                    <div class="metric-card" style="border-left-color: {_c_hex};">
                         <div class="metric-title">{_title}</div>
-                        <div class="metric-value" style="color: {_color};">{_val}</div>
+                        <div class="metric-value" style="color: {_c_hex};">{_val}</div>
                         <div class="metric-desc">{_desc}</div>
                     </div>
                     """, unsafe_allow_html=True)
@@ -9856,11 +9785,12 @@ if uploaded_file is not None:
             ]
             _acols_2 = st.columns(4)
             for _col, (_title, _val, _desc, _color) in zip(_acols_2, _a_cards_2):
+                _c_hex = harmonize_metric_color(_color)
                 with _col:
                     st.markdown(f"""
-                    <div class="metric-card" style="border-left-color: {_color};">
+                    <div class="metric-card" style="border-left-color: {_c_hex};">
                         <div class="metric-title">{_title}</div>
-                        <div class="metric-value" style="color: {_color};">{_val}</div>
+                        <div class="metric-value" style="color: {_c_hex};">{_val}</div>
                         <div class="metric-desc">{_desc}</div>
                     </div>
                     """, unsafe_allow_html=True)

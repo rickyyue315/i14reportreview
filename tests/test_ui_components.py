@@ -19,6 +19,7 @@ from views.ui_components import (
     filter_modes,
     get_category_for_mode,
     get_mode_meta,
+    harmonize_metric_color,
     is_mode_processed,
     params_snapshot_is_stale,
 )
@@ -147,6 +148,17 @@ def test_analyzer_page_boots_cleanly_with_apptest():
     assert at.session_state["mode"] == "Shop Nature SKU結構分析"
 
 
+def test_harmonize_metric_color_maps_low_contrast_palette():
+    assert harmonize_metric_color("#f59e0b") == "#d97706"
+    assert harmonize_metric_color("F59E0B") == "#d97706"
+    assert harmonize_metric_color("#06b6d4") == "#0891b2"
+    assert harmonize_metric_color("#10b981") == "#059669"
+    assert harmonize_metric_color("#ef4444") == "#dc2626"
+    assert harmonize_metric_color("#3b82f6") == "#0284c7"
+    assert harmonize_metric_color("#c026d3") == "#9333ea"
+    assert harmonize_metric_color("#0f766e") == "#0f766e"
+
+
 def test_app_entrypoint_boots_cleanly_with_apptest():
     """以 Streamlit AppTest 冒煙啟動 app.py（含自訂 CSS 與多頁導航）。"""
     from streamlit.testing.v1 import AppTest
@@ -155,3 +167,42 @@ def test_app_entrypoint_boots_cleanly_with_apptest():
     at = AppTest.from_file(str(app_file), default_timeout=20)
     at.run()
     assert not at.exception, f"app.py 啟動異常：{at.exception}"
+
+
+def test_usage_page_boots_cleanly_with_apptest():
+    """以 Streamlit AppTest 冒煙啟動 views/usage_page.py，確認任務導向速選卡正常切換。"""
+    from streamlit.testing.v1 import AppTest
+
+    usage_file = Path(__file__).resolve().parents[1] / "views" / "usage_page.py"
+    at = AppTest.from_file(str(usage_file), default_timeout=20)
+    at.run()
+    assert not at.exception, f"usage_page.py 啟動異常：{at.exception}"
+    task_radio = at.radio(key="usage_task_selector")
+    assert len(task_radio.options) >= 5
+    task_radio.set_value(task_radio.options[1]).run()
+    assert not at.exception, f"切換任務速選異常：{at.exception}"
+
+
+def test_ui_stability_and_uniform_scenario_card_invariants():
+    """確保全域 CSS 涵蓋五大情景卡與等高指標卡，且無動態收摺跳動或文字加長換行。"""
+    root = Path(__file__).resolve().parents[1]
+    app_css = (root / "app.py").read_text(encoding="utf-8")
+    analyzer_src = (root / "views" / "analyzer_page.py").read_text(encoding="utf-8")
+
+    # 五大情景卡家族均納入全域統一等高樣式
+    for key_prefix in (
+        "st-key-ss_sc_btn_",
+        "st-key-smart_preset_btn_",
+        "st-key-hy_sc_btn_",
+        "st-key-shopslim_sc_btn_",
+        "st-key-shopslimsite_sc_btn_",
+    ):
+        assert key_prefix in app_css, f"app.py 缺少情景卡統一選擇器：{key_prefix}"
+
+    # 確保已移除會導致滑鼠移過或點擊時跳動的 translateY 與按鈕標題動態加字
+    assert "translateY(" not in app_css
+    assert "translateY(" not in analyzer_src
+    assert "（已套用）\\n" not in analyzer_src
+    assert "（已選）\\n" not in analyzer_src
+    assert "expanded=not _has_any_prev_result" not in analyzer_src
+    assert "expanded=not _is_curr_processed" not in analyzer_src

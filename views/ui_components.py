@@ -220,7 +220,7 @@ MODE_CATALOG: dict[str, dict[str, str]] = {
         "first_sheet": "方案對比摘要 → SKU 情景與對比總表 → 轉貨單",
         "req_cols": "共用必要欄位 ＋ Site Code、Sold Qty (P90D)、Shop Stock Qty (CM)、RP Type、Adj. Safety Stock（建議含 D001 Net Stock、OM、在途欄）。",
         "keywords": "智能 情景 調撥 轉貨 d001 om 澳門 ai 預設",
-        "accent": "#c026d3",
+        "accent": "#9333ea",
     },
     "Stock Checking": {
         "category": CAT_TRANSFER,
@@ -362,6 +362,28 @@ def params_snapshot_is_stale(applied: dict | None, current: dict | None) -> bool
     return applied != current
 
 
+def harmonize_metric_color(color: str) -> str:
+    """將網頁指標卡色碼統一映射至高對比、柔和專業色階（只影響網頁顯示，不影響 Excel）。"""
+    c = (color or "#0284c7").strip()
+    if not c.startswith("#"):
+        c = f"#{c}"
+    mapping = {
+        "#ef4444": "#dc2626",
+        "#f59e0b": "#d97706",
+        "#10b981": "#059669",
+        "#3b82f6": "#0284c7",
+        "#0ea5e9": "#0284c7",
+        "#8b5cf6": "#7c3aed",
+        "#06b6d4": "#0891b2",
+        "#14b8a6": "#0d9488",
+        "#f97316": "#ea580c",
+        "#db2777": "#be185d",
+        "#c026d3": "#9333ea",
+        "#6b7280": "#475569",
+    }
+    return mapping.get(c.lower(), c)
+
+
 # ---------------------------------------------------------------------------
 # UI 渲染元件
 # ---------------------------------------------------------------------------
@@ -477,8 +499,8 @@ def render_mode_picker(
     cat_label_to_id = {v: k for k, v in cat_id_to_label.items()}
     cat_labels = [cat_id_to_label[c["id"]] for c in MODE_CATEGORIES]
 
-    # 頂部橫列：分類膠囊 + 關鍵字搜尋框
-    c_left, c_right = st.columns([3.2, 1.3], vertical_alignment="bottom")
+    # 頂部橫列：分類膠囊 + 關鍵字搜尋框（頂端對齊，分類換行時搜尋框不上下跳動）
+    c_left, c_right = st.columns([3.2, 1.3], vertical_alignment="top")
     with c_left:
         saved_cat_id = st.session_state.get("ui_mode_category", get_category_for_mode(fallback_mode))
         default_cat_idx = next(
@@ -500,7 +522,6 @@ def render_mode_picker(
             value="",
             placeholder="輸入：缺貨、ND、OM、GMROI、90...",
             key="ui_mode_search",
-            label_visibility="collapsed",
         )
 
     filtered = filter_modes(mode_options, selected_cat_id, search_q)
