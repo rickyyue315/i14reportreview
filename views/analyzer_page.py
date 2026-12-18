@@ -1735,6 +1735,112 @@ if uploaded_file is not None:
         _ss_scenario_label = _ss_status["label"]
 
         # ── 主畫面步驟 1：兩層情境卡（日常／季節 5 張 ＋ 特別情境 3 張 ＋ 指定總量入口 1 張）──
+        st.markdown(
+            """
+            <style>
+            /* 情境卡：兩排共用同一組欄寬、卡片等寬等高、文字置中；選中卡以藍底＋右上角勾號標示 */
+            [class*="st-key-ss_sc_btn_"] button[kind="primary"],
+            [class*="st-key-ss_sc_btn_"] button[kind="secondary"] {
+                position: relative !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                width: 100% !important;
+                min-height: 78px !important;
+                padding: 10px 12px !important;
+                border-radius: 12px !important;
+                line-height: 1.35 !important;
+                text-align: center !important;
+                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+                transition: all 0.18s ease !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button[kind="secondary"] {
+                background: #ffffff !important;
+                border: 1.5px solid #dbe2ea !important;
+                color: #1e293b !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button[kind="secondary"]:hover:not(:disabled) {
+                border-color: #38bdf8 !important;
+                background: #f0f9ff !important;
+                box-shadow: 0 4px 12px rgba(2, 132, 199, 0.14) !important;
+                transform: translateY(-1px) !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button[kind="primary"] {
+                background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%) !important;
+                border: 1.5px solid #0369a1 !important;
+                color: #ffffff !important;
+                box-shadow: 0 4px 12px rgba(2, 132, 199, 0.32) !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button[kind="primary"]:hover:not(:disabled) {
+                filter: brightness(1.05) !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button p {
+                display: flex !important;
+                flex-direction: column !important;
+                align-items: center !important;
+                justify-content: center !important;
+                gap: 3px !important;
+                margin: 0 !important;
+                width: 100% !important;
+                font-size: 11.5px !important;
+                font-weight: 500 !important;
+                line-height: 1.35 !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button strong {
+                font-size: 14px !important;
+                font-weight: 700 !important;
+                letter-spacing: 0.1px !important;
+                line-height: 1.35 !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button[kind="secondary"] p {
+                color: #64748b !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button[kind="secondary"] strong {
+                color: #1e293b !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button[kind="secondary"]:hover:not(:disabled) strong {
+                color: #0369a1 !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button[kind="primary"] p {
+                color: rgba(255, 255, 255, 0.88) !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button[kind="primary"] strong {
+                color: #ffffff !important;
+            }
+            [class*="st-key-ss_sc_btn_"] button[kind="primary"]::after {
+                content: "✓";
+                position: absolute;
+                top: 7px;
+                right: 7px;
+                width: 18px;
+                height: 18px;
+                border-radius: 50%;
+                background: #ffffff;
+                color: #0369a1;
+                font-size: 11px;
+                font-weight: 800;
+                line-height: 18px;
+                text-align: center;
+                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+            }
+            @media (max-width: 1080px) {
+                [class*="st-key-ss_sc_btn_"] button[kind="primary"],
+                [class*="st-key-ss_sc_btn_"] button[kind="secondary"] {
+                    min-height: 72px !important;
+                    padding: 8px 6px !important;
+                }
+                [class*="st-key-ss_sc_btn_"] button p {
+                    font-size: 10.5px !important;
+                }
+                [class*="st-key-ss_sc_btn_"] button strong {
+                    font-size: 12.5px !important;
+                }
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+
         with st.container(border=True):
             st.markdown(
                 """
@@ -1748,13 +1854,23 @@ if uploaded_file is not None:
                 unsafe_allow_html=True,
             )
 
-            st.markdown("**日常／季節情境（常用）**")
-            _reg_cols = st.columns(len(_SS_REGULAR_KEYS))
+            _ss_grid_n = max(len(_SS_REGULAR_KEYS), len(_SS_SPECIAL_KEYS) + 1)
+
+            st.markdown(
+                """
+                <div style="display: flex; align-items: center; gap: 8px; margin: 14px 0 7px;">
+                    <span style="font-size: 13.5px; font-weight: 700; color: #0f172a; letter-spacing: 0.2px;">日常／季節情境（常用）</span>
+                    <span style="font-size: 11px; font-weight: 700; color: #0369a1; background: #e0f2fe; border-radius: 999px; padding: 2px 9px;">5 種</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            _reg_cols = st.columns(_ss_grid_n)
             for _idx, _sc_k in enumerate(_SS_REGULAR_KEYS):
                 _sc_cfg = _SSR_SCENARIO_PRESETS[_sc_k]
                 _btn_title, _btn_sub = _SS_SCENARIO_UI_META[_sc_k]
                 _is_active = (_sel_sc_key == _sc_k)
-                _btn_label = f"{_btn_title}（已套用）\n{_btn_sub}" if _is_active else f"{_btn_title}\n{_btn_sub}"
+                _btn_label = f"**{_btn_title}**  \n{_btn_sub}"
                 with _reg_cols[_idx]:
                     st.button(
                         _btn_label,
@@ -1766,13 +1882,21 @@ if uploaded_file is not None:
                         help=f"適用時機：{_sc_cfg.get('when', '')}\n{_sc_cfg['desc']}",
                     )
 
-            st.markdown("**特別情境（按需選用）**")
-            _sp_cols = st.columns(len(_SS_SPECIAL_KEYS) + 1)
+            st.markdown(
+                """
+                <div style="display: flex; align-items: center; gap: 8px; margin: 14px 0 7px;">
+                    <span style="font-size: 13.5px; font-weight: 700; color: #0f172a; letter-spacing: 0.2px;">特別情境（按需選用）</span>
+                    <span style="font-size: 11px; font-weight: 700; color: #9a3412; background: #ffedd5; border-radius: 999px; padding: 2px 9px;">3 種</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            _sp_cols = st.columns(_ss_grid_n)
             for _idx, _sc_k in enumerate(_SS_SPECIAL_KEYS):
                 _sc_cfg = _SSR_SCENARIO_PRESETS[_sc_k]
                 _btn_title, _btn_sub = _SS_SCENARIO_UI_META[_sc_k]
                 _is_active = (_sel_sc_key == _sc_k)
-                _btn_label = f"{_btn_title}（已套用）\n{_btn_sub}" if _is_active else f"{_btn_title}\n{_btn_sub}"
+                _btn_label = f"**{_btn_title}**  \n{_btn_sub}"
                 with _sp_cols[_idx]:
                     st.button(
                         _btn_label,
@@ -1783,15 +1907,28 @@ if uploaded_file is not None:
                         args=(_sc_k,),
                         help=f"適用時機：{_sc_cfg.get('when', '')}\n{_sc_cfg['desc']}",
                     )
-            with _sp_cols[-1]:
+            with _sp_cols[len(_SS_SPECIAL_KEYS)]:
                 st.button(
-                    "🎯 公司指定全線總量\n推廣／陳列 · 覆寫指定 SKU",
+                    "**🎯 公司指定全線總量**  \n推廣／陳列 · 覆寫指定 SKU",
                     key="ss_sc_btn_target_entry",
                     type="secondary",
                     width="stretch",
                     on_click=_open_ssr_target_section,
                     help="如公司已指定個別 SKU 的全線 Safety 總件數，按此展開下方「指定全線總量分配（Target Safety）」區塊上載或填寫；其餘 SKU 仍按上方所選情境計算。",
                 )
+            if _ss_grid_n > len(_SS_SPECIAL_KEYS) + 1:
+                with _sp_cols[-1]:
+                    st.markdown(
+                        """
+                        <div style="min-height: 78px; height: 100%; box-sizing: border-box; border: 1.5px dashed #cbd5e1; border-radius: 12px;
+                                    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+                                    background: #f8fafc; text-align: center; line-height: 1.35;">
+                            <span style="font-size: 13.5px; font-weight: 700; color: #475569;">💡 未確定？</span>
+                            <span style="font-size: 11.5px; color: #64748b;">可用下方三問幫手</span>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
 
             _help_c1, _help_c2 = st.columns(2)
             with _help_c1:
@@ -2437,74 +2574,251 @@ if uploaded_file is not None:
                 _changed_cnt = _ps["up_rows"] + _ps["down_rows"]
                 _net_sign = "+" if _ps["net_change"] > 0 else ""
                 _net_pct_sign = "+" if _ps["net_pct"] > 0 else ""
+                # 顏色約定：正數＝青綠（#0f766e）、負數＝紅（#dc2626）、零／不變＝灰（#64748b）
+                _ss_pos_hex, _ss_neg_hex, _ss_mut_hex = "#0f766e", "#dc2626", "#64748b"
+
+                def _ss_sign_cls(_v):
+                    if _v > 0:
+                        return "ss-num-pos"
+                    if _v < 0:
+                        return "ss-num-neg"
+                    return "ss-num-mut"
+
+                def _ss_signed_txt(_v, _with_plus=True):
+                    if _v > 0:
+                        return f"+{_v:,}" if _with_plus else f"{_v:,}"
+                    return f"{_v:,}"
+
+                st.markdown(
+                    """
+                    <style>
+                    .ss-kpi-card {
+                        border: 1px solid #e2e8f0;
+                        background: #ffffff;
+                        border-radius: 12px;
+                        padding: 12px 16px;
+                        min-height: 132px;
+                        height: 100%;
+                        box-sizing: border-box;
+                        display: flex;
+                        flex-direction: column;
+                        justify-content: center;
+                        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+                    }
+                    .ss-kpi-label {
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: #475569;
+                        line-height: 1.3;
+                    }
+                    .ss-kpi-value {
+                        font-size: 30px;
+                        font-weight: 700;
+                        color: #0f172a;
+                        line-height: 1.25;
+                        margin: 2px 0 6px;
+                    }
+                    .ss-kpi-delta {
+                        display: inline-block;
+                        align-self: flex-start;
+                        font-size: 12.5px;
+                        font-weight: 700;
+                        border-radius: 12px;
+                        padding: 2px 10px;
+                        line-height: 1.5;
+                        white-space: normal;
+                    }
+                    .ss-delta-pos { color: #0f766e; background: #ccfbf1; }
+                    .ss-delta-neg { color: #b91c1c; background: #fee2e2; }
+                    .ss-delta-mut { color: #475569; background: #f1f5f9; }
+                    .ss-preview-table {
+                        width: 100%;
+                        border-collapse: separate;
+                        border-spacing: 0;
+                        font-size: 13px;
+                        border: 1px solid #e2e8f0;
+                        border-radius: 10px;
+                        overflow: hidden;
+                        background: #ffffff;
+                    }
+                    .ss-preview-table th {
+                        background: #f8fafc;
+                        color: #475569;
+                        font-weight: 600;
+                        text-align: left;
+                        padding: 9px 14px;
+                        border-bottom: 1px solid #e2e8f0;
+                        white-space: nowrap;
+                    }
+                    .ss-preview-table td {
+                        padding: 9px 14px;
+                        border-bottom: 1px solid #f1f5f9;
+                        color: #334155;
+                        white-space: nowrap;
+                    }
+                    .ss-preview-table tr:last-child td { border-bottom: none; }
+                    .ss-num-pos { color: #0f766e; font-weight: 700; }
+                    .ss-num-neg { color: #dc2626; font-weight: 700; }
+                    .ss-num-mut { color: #94a3b8; font-weight: 600; }
+                    .ss-shop-block { font-size: 0.875rem; color: #64748b; line-height: 1.75; }
+                    .ss-shop-block .ss-shop-title { font-size: 0.95rem; font-weight: 700; color: #334155; }
+                    </style>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+                _up_col = _ss_pos_hex if _ps["up_qty"] > 0 else _ss_mut_hex
+                _dn_col = _ss_neg_hex if _ps["down_qty"] < 0 else _ss_mut_hex
+                _up_sum = f"+{_ps['up_qty']:,}" if _ps["up_qty"] > 0 else "0"
+                _dn_sum = f"{_ps['down_qty']:,}" if _ps["down_qty"] < 0 else "0"
                 st.markdown(
                     f"預計改動 **{_changed_cnt:,} 個（店 × SKU）**："
-                    f"上調 **{_ps['up_rows']:,} 個（+{_ps['up_qty']:,} 件）**、"
-                    f"下調 **{_ps['down_rows']:,} 個（{_ps['down_qty']:,} 件）**，"
-                    f"其餘 **{_ps['unchanged_rows']:,} 個維持不變**"
-                    f"（試算耗時 {_p_cache['elapsed']:.2f} 秒）。"
+                    f"上調 <b style='color:{_up_col}'>{_ps['up_rows']:,} 個（{_up_sum} 件）</b>、"
+                    f"下調 <b style='color:{_dn_col}'>{_ps['down_rows']:,} 個（{_dn_sum} 件）</b>，"
+                    f"其餘 <b style='color:{_ss_mut_hex}'>{_ps['unchanged_rows']:,} 個維持不變</b>"
+                    f"（試算耗時 {_p_cache['elapsed']:.2f} 秒）。",
+                    unsafe_allow_html=True,
                 )
+
+                _net_dir = "pos" if _ps["net_change"] > 0 else ("neg" if _ps["net_change"] < 0 else "mut")
+                _net_arrow = "↑" if _ps["net_change"] > 0 else ("↓" if _ps["net_change"] < 0 else "→")
+                _zero_dir = "neg" if _ps["zeroed_rows"] > 0 else "mut"
+
                 _pm1, _pm2, _pm3, _pm4 = st.columns(4)
                 with _pm1:
-                    st.metric("▲ 預計上調", f"{_ps['up_rows']:,} 個", f"+{_ps['up_qty']:,} 件")
+                    st.markdown(
+                        f"""
+                        <div class="ss-kpi-card">
+                            <div class="ss-kpi-label">▲ 預計上調</div>
+                            <div class="ss-kpi-value">{_ps['up_rows']:,} 個</div>
+                            <div class="ss-kpi-delta ss-delta-{'pos' if _ps['up_qty'] > 0 else 'mut'}">↑ +{_ps['up_qty']:,} 件</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
                 with _pm2:
-                    st.metric("▼ 預計下調", f"{_ps['down_rows']:,} 個", f"{_ps['down_qty']:,} 件", delta_color="inverse")
+                    st.markdown(
+                        f"""
+                        <div class="ss-kpi-card">
+                            <div class="ss-kpi-label">▼ 預計下調</div>
+                            <div class="ss-kpi-value">{_ps['down_rows']:,} 個</div>
+                            <div class="ss-kpi-delta ss-delta-{'neg' if _ps['down_qty'] < 0 else 'mut'}">↓ {_ps['down_qty']:,} 件</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
                 with _pm3:
-                    st.metric(
-                        "🧹 預計歸零",
-                        f"{_ps['zeroed_rows']:,} 個",
-                        f"涉 {_ps['zeroed_qty']:,} 件" if _ps["zeroed_rows"] > 0 else "無清零",
-                        delta_color="off",
+                    _zero_txt = f"涉 {_ps['zeroed_qty']:,} 件" if _ps["zeroed_rows"] > 0 else "無清零"
+                    st.markdown(
+                        f"""
+                        <div class="ss-kpi-card">
+                            <div class="ss-kpi-label">🧹 預計歸零</div>
+                            <div class="ss-kpi-value">{_ps['zeroed_rows']:,} 個</div>
+                            <div class="ss-kpi-delta ss-delta-{_zero_dir}">{_zero_txt}</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
                     )
                 with _pm4:
-                    st.metric(
-                        "📦 全線 Safety 合計",
-                        f"{_ps['rec_total']:,} 件",
-                        f"{_net_sign}{_ps['net_change']:,} 件（{_net_pct_sign}{_ps['net_pct']:.1f}%，現有 {_ps['cur_total']:,}）",
-                        delta_color="off",
+                    st.markdown(
+                        f"""
+                        <div class="ss-kpi-card">
+                            <div class="ss-kpi-label">📦 全線 Safety 合計</div>
+                            <div class="ss-kpi-value">{_ps['rec_total']:,} 件</div>
+                            <div class="ss-kpi-delta ss-delta-{_net_dir}">{_net_arrow} {_net_sign}{_ps['net_change']:,} 件（{_net_pct_sign}{_ps['net_pct']:.1f}%，現有 {_ps['cur_total']:,}）</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
                     )
 
                 if _ps["by_nature"]:
-                    _nat_rows = [
-                        {
-                            "店舖性質": _nr["nature"],
-                            "上調（個）": _nr["up_rows"],
-                            "上調件數": f"+{_nr['up_qty']:,}",
-                            "下調（個）": _nr["down_rows"],
-                            "下調件數": f"{_nr['down_qty']:,}",
-                            "維持不變": _nr["unchanged_rows"],
-                            "淨變動件數": f"{'+' if _nr['net_change'] > 0 else ''}{_nr['net_change']:,}",
-                        }
-                        for _nr in _ps["by_nature"]
-                    ]
-                    st.dataframe(pd.DataFrame(_nat_rows), hide_index=True, width="stretch")
+                    _nat_tr = []
+                    for _nr in _ps["by_nature"]:
+                        _up_q = _nr["up_qty"]
+                        _dn_q = _nr["down_qty"]
+                        _net_c = _nr["net_change"]
+                        _up_q_txt = f"+{_up_q:,}" if _up_q > 0 else "0"
+                        _dn_q_txt = f"{_dn_q:,}" if _dn_q != 0 else "0"
+                        _net_txt = _ss_signed_txt(_net_c)
+                        _nat_tr.append(
+                            "<tr>"
+                            f"<td>{html.escape(str(_nr['nature']))}</td>"
+                            f"<td>{_nr['up_rows']:,}</td>"
+                            f"<td class='{_ss_sign_cls(_up_q)}'>{_up_q_txt}</td>"
+                            f"<td>{_nr['down_rows']:,}</td>"
+                            f"<td class='{_ss_sign_cls(_dn_q)}'>{_dn_q_txt}</td>"
+                            f"<td>{_nr['unchanged_rows']:,}</td>"
+                            f"<td class='{_ss_sign_cls(_net_c)}'>{_net_txt}</td>"
+                            "</tr>"
+                        )
+                    _nat_html = f"""
+                        <table class="ss-preview-table">
+                            <thead><tr>
+                                <th>店舖性質</th><th>上調（個）</th><th>上調件數</th>
+                                <th>下調（個）</th><th>下調件數</th><th>維持不變</th><th>淨變動件數</th>
+                            </tr></thead>
+                            <tbody>{''.join(_nat_tr)}</tbody>
+                        </table>
+                    """
+                    st.markdown(_nat_html, unsafe_allow_html=True)
 
                 if _ps["total_shops"] > 0:
                     _sh_c1, _sh_c2, _sh_c3 = st.columns(3)
                     with _sh_c1:
-                        st.caption(
-                            f"**店舖層面（共 {_ps['total_shops']:,} 間店）**\n\n"
-                            f"受影響 **{_ps['affected_shops']:,}** 間｜淨增 **{_ps['net_up_shops']:,}** 間｜"
-                            f"淨減 **{_ps['net_down_shops']:,}** 間｜無變動 **{_ps['flat_shops']:,}** 間"
+                        _up_sh_col = _ss_pos_hex if _ps["net_up_shops"] > 0 else _ss_mut_hex
+                        _dn_sh_col = _ss_neg_hex if _ps["net_down_shops"] > 0 else _ss_mut_hex
+                        st.markdown(
+                            f"""
+                            <div class="ss-shop-block">
+                                <div class="ss-shop-title">店舖層面（共 {_ps['total_shops']:,} 間店）</div>
+                                <span style="white-space:nowrap">受影響 <b style="color:#334155">{_ps['affected_shops']:,}</b> 間</span>｜
+                                <span style="white-space:nowrap">淨增 <b style="color:{_up_sh_col}">{_ps['net_up_shops']:,}</b> 間</span>｜
+                                <span style="white-space:nowrap">淨減 <b style="color:{_dn_sh_col}">{_ps['net_down_shops']:,}</b> 間</span>｜
+                                <span style="white-space:nowrap">無變動 <b style="color:{_ss_mut_hex}">{_ps['flat_shops']:,}</b> 間</span>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
                         )
                     with _sh_c2:
                         if _ps["top_up_shops"]:
-                            _up_lines = "  \n".join(
-                                f"{s['site_code']} {s['shop_name']} **+{s['net_change']:,} 件**（{s['changed_skus']} SKU）"
+                            _up_lines = "<br>".join(
+                                f"{html.escape(str(s['site_code']))} {html.escape(str(s['shop_name']))} "
+                                f"<b style='color:{_ss_pos_hex}'>+{s['net_change']:,} 件</b>"
+                                f"（{s['changed_skus']} SKU）"
                                 for s in _ps["top_up_shops"]
                             )
-                            st.caption(f"**增幅最大店舖**  \n{_up_lines}")
+                            _up_body = _up_lines
                         else:
-                            st.caption("**增幅最大店舖**  \n本次無淨增店舖")
+                            _up_body = "本次無淨增店舖"
+                        st.markdown(
+                            f"""
+                            <div class="ss-shop-block">
+                                <div class="ss-shop-title">增幅最大店舖</div>
+                                {_up_body}
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
                     with _sh_c3:
                         if _ps["top_down_shops"]:
-                            _dn_lines = "  \n".join(
-                                f"{s['site_code']} {s['shop_name']} **{s['net_change']:,} 件**（{s['changed_skus']} SKU）"
+                            _dn_lines = "<br>".join(
+                                f"{html.escape(str(s['site_code']))} {html.escape(str(s['shop_name']))} "
+                                f"<b style='color:{_ss_neg_hex}'>{s['net_change']:,} 件</b>"
+                                f"（{s['changed_skus']} SKU）"
                                 for s in _ps["top_down_shops"]
                             )
-                            st.caption(f"**減幅最大店舖**  \n{_dn_lines}")
+                            _dn_body = _dn_lines
                         else:
-                            st.caption("**減幅最大店舖**  \n本次無淨減店舖")
+                            _dn_body = "本次無淨減店舖"
+                        st.markdown(
+                            f"""
+                            <div class="ss-shop-block">
+                                <div class="ss-shop-title">減幅最大店舖</div>
+                                {_dn_body}
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
 
                 if _ps["capped_rows"] > 0:
                     st.warning(
