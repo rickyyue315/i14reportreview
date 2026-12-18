@@ -1,9 +1,14 @@
+from pathlib import Path
+
 import streamlit as st
+
+# 主要圖示（RP Team 標誌）；以本檔位置解析路徑，任何工作目錄啟動均載入到；檔案缺失時退回 emoji
+_APP_ICON = Path(__file__).resolve().parent / "assets" / "rp_icon.png"
 
 # 1. 設定網頁基本資訊（多頁架構：本檔為導航入口，所有頁面共用頁面設定與 CSS）
 st.set_page_config(
     page_title="I14 報表轉換與分析系統",
-    page_icon="📊",
+    page_icon=str(_APP_ICON) if _APP_ICON.exists() else "📊",
     layout="wide",
     initial_sidebar_state="expanded"
 )
