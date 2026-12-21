@@ -569,3 +569,7 @@ from modes.shop_simplify import *  # noqa: F401,F403
 
 # ─── 公司級SKU理想數量分析：實作位於 modes/sku_assortment.py（墊片 re-export）───
 from modes.sku_assortment import *  # noqa: F401,F403
+
+
+# ─── GMROI Safety Review：實作位於 modes/gmroi_safety.py（墊片 re-export）───
+from modes.gmroi_safety import *  # noqa: F401,F403

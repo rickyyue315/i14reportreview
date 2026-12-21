@@ -11,7 +11,7 @@ CATEGORY_HEALTH = "📦 庫存健康與零銷售"
 CATEGORY_TOOLS = "📊 月份對比與 RAW 工具"
 
 CATEGORY_OPTIONS = [
-    "全部模式（23）",
+    "全部模式（25）",
     CATEGORY_TRANSFER,
     CATEGORY_SAFETY,
     CATEGORY_SIMPLIFY,
@@ -128,6 +128,18 @@ MODE_QUICK_INFO = {
         "input_tip": "可直接套用情景預設，或調整「只可增加／可加可減」與三類店舖目標周轉天數即可執行。",
         "first_sheet": "店務同事先看「店舖問題 SKU」；管理層／採購先看「SUMMARY」",
         "required_cols": "共用必要欄位：`Buyer`、`Brand`、`SKU`、`Shop Stock Status`（建議含 `Adj. Safety Stock`、`Shop Nature`、`Launch Date`）。",
+    },
+    "💰 GMROI Safety Review": {
+        "mode_name": "GMROI Safety Review",
+        "category": CATEGORY_SAFETY,
+        "accent": "accent-emerald",
+        "pill_class": "pill-emerald",
+        "tag": "GMROI DOS 封頂 × 4 大紅燈監察",
+        "when": "支援以約 500 隻 SKU × 95 間店舖分批檢視：反推估算 GP% 與全線 GMROI，對超過目標 DOS 上限的店舖 Safety 封頂，並自動列出 4 大風險警示 Top 30。",
+        "diff": "比「Safety Stock Review」多出 GMROI 財務紅線封頂、D001 緩衝池比率檢查及 RP／Buyer／店舖三方行動清單；只要完整 SKU 帶齊全線店舖，分批與全盤結果 100% 一致。",
+        "input_tip": "推薦按 Buyer／Brand／MCH2 匯出約 300–600 隻 SKU（含全線約 95 店）上傳，速度極快。",
+        "first_sheet": "說明與工作表指引 → 紅燈異常總覽 Top 30 → SKU級 GMROI與D001摘要",
+        "required_cols": "共用必要欄位 + 建議含 `Shop Stock Value (CM)/(LM)/(LLM)`、`D001 Stock Qty`、三個月 `Net Sales`、`Adj. Safety Stock`、`RP Type`、`Shop Nature`。",
     },
     "📦 Stock Impact Analysis": {
         "mode_name": "Stock Impact Analysis",
@@ -379,6 +391,7 @@ _CMP_SAFETY_3 = """
 <tr>
 <th>比較項目</th>
 <th class="cmp-push">Safety Stock Review<span class="cmp-tag">日常全面檢討首選</span></th>
+<th class="cmp-push">GMROI Safety Review<span class="cmp-tag">GMROI 封頂＋4 大紅燈</span></th>
 <th class="cmp-pull">Safety Stock x NetStock Review<span class="cmp-tag">調貨＋Safety 聯動審查</span></th>
 <th class="cmp-push">Safety Stock 月度變化分析<span class="cmp-tag">跨月成效回顧</span></th>
 </tr>
@@ -387,24 +400,28 @@ _CMP_SAFETY_3 = """
 <tr>
 <td class="cmp-dim">核心目的</td>
 <td>全面計算全線各店舖×SKU 的新 Safety 建議值</td>
+<td>疊加 GMROI DOS 上限封頂與 4 大風險警示，分批／全線監察並分拆 RP／Buyer／店舖行動</td>
 <td>先找出調貨事件，再追查缺貨／過剩是否源於 Safety 設定</td>
 <td>追蹤過往多個月 Safety 原始值與 RF↔ND 轉變對生意的影響</td>
 </tr>
 <tr>
 <td class="cmp-dim">會否算新建議值</td>
 <td>會（支援 5 種情景預設、4 種計算方式、Target Safety 分配）</td>
+<td>會（沿用 Safety 引擎＋GMROI DOS 上限封頂＋可選高 GP 慢流收緊）</td>
 <td>會（依三類店舖基準天數，附全列預防性建議）</td>
 <td>不會（只比較歷史月份原始值增減）</td>
 </tr>
 <tr>
 <td class="cmp-dim">會否出調貨單</td>
 <td>不會</td>
+<td>不會（紅燈 1A／4 標出需補派／調撥警示，並附店舖行動清單）</td>
 <td>會（同時輸出「不限 OM」與「同 OM」兩套簡易調貨明細）</td>
 <td>不會</td>
 </tr>
 <tr>
 <td class="cmp-dim">輸入檔要求</td>
 <td>單月 By SKUxShop</td>
+<td>單月 By SKUxShop（支援 500 SKU × 95 店分批，建議含 Value 與 Net Sales）</td>
 <td>單月 By SKUxShop（不要求 Shop Stock Status）</td>
 <td>多月份合併檔（必須含 MONTH 與 YEAR 欄）</td>
 </tr>
@@ -538,14 +555,15 @@ TASK_GROUPS = [
     },
     {
         "key": "🔒 檢討／調整 Safety",
-        "heading": "🔒 我要檢討／調整 Safety Stock（3 個模式）",
-        "subtitle": "日常調 Safety 用「Safety Stock Review」；連同調貨事件一併看用「Safety Stock x NetStock Review」；回顧跨月成效用「月度變化分析」。",
+        "heading": "🔒 我要檢討／調整 Safety Stock（4 個模式）",
+        "subtitle": "日常調 Safety 用「Safety Stock Review」；要疊加 GMROI DOS 封頂與 4 大紅燈監察（支援 500 SKU × 95 店分批）用「GMROI Safety Review」；連同調貨事件一併看用「Safety Stock x NetStock Review」；回顧跨月成效用「月度變化分析」。",
         "mode_labels": [
             "🔒 Safety Stock Review",
+            "💰 GMROI Safety Review",
             "🔀 Safety Stock x NetStock Review",
             "📅 Safety Stock 月度變化分析",
         ],
-        "compare_title": "📊 一眼分清：3 個 Safety 相關模式怎樣選？",
+        "compare_title": "📊 一眼分清：4 個 Safety 相關模式怎樣選？",
         "compare_html": _CMP_SAFETY_3,
     },
     {

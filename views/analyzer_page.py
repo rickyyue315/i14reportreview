@@ -112,6 +112,9 @@ from transformer import (
     _ASSORT_TIER_ORDER,
     transform_sku_assortment, generate_excel_sku_assortment,
     render_gmroi_guide_streamlit,
+    GMROI_SAFETY_MODE_NAME,
+    GMROI_ROLE_ORDER,
+    transform_gmroi_safety, generate_excel_gmroi_safety,
 )
 import time
 import traceback
@@ -358,7 +361,7 @@ st.markdown(f"""
 _stepper_ph = st.empty()
 
 # 3. 模式清單與 5 款轉貨模式視覺主題
-mode_options = [SMART_TRANSFER_MODE_NAME, "Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "Shop Nature SKU結構分析", "NDRF 月份對比", "Safety Stock Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM) (轉貨模式)", "強制清貨（全 SKU） (轉貨模式)", "Stock Checking", "Safety Stock x NetStock Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
+mode_options = [SMART_TRANSFER_MODE_NAME, "Overstock Review", "OOS Review", "Carry SKU Review", "SKU 精簡 Review", "店舖精簡SKU模式", "店舖精簡SKU模式(指定店舖)", "Shop Nature SKU結構分析", "NDRF 月份對比", "Safety Stock Review", "GMROI Safety Review", "Stock Impact Analysis", "Stock Impact Analysis (簡化)", "Past 90 Days 0 Sales", "P90D 0 Sales Review(Shop回覆)", "P90D 0 Sales Review(個別店舖)", "P90D 0 Sales Review(轉貨模式)", "ND SKU with Stock Review(轉貨模式)", "ND 清貨轉貨(同 OM) (轉貨模式)", "強制清貨（全 SKU） (轉貨模式)", "Stock Checking", "Safety Stock x NetStock Review", "Safety Stock 月度變化分析", "RAW 明細轉化", "RAW 明細轉化 (不含 Value)"]
 
 _TRANSFER_MODE_THEME = {
     "P90D 0 Sales Review(轉貨模式)": {
@@ -566,6 +569,7 @@ _RAW_CONVERT_MODES = (_RAW_CONVERT_MODE, _RAW_CONVERT_NO_VALUE_MODE)
 _SHOP_SIMPLIFY_MODE = "店舖精簡SKU模式"
 _SHOP_SIMPLIFY_SITE_MODE = "店舖精簡SKU模式(指定店舖)"
 _SKU_ASSORTMENT_MODE = SKU_ASSORTMENT_MODE_NAME
+_GMROI_SAFETY_MODE = GMROI_SAFETY_MODE_NAME
 # 指定店舖變體的兩種指定方式：單一店舖（原有）／多店舖群組（合併為同一區域計算）
 _SHOP_SIMPLIFY_SITE_SINGLE = "單一店舖"
 _SHOP_SIMPLIFY_SITE_GROUP = "多店舖群組（視為同一區域）"
@@ -1357,6 +1361,7 @@ MODE_KEYS = {
     SKU_ASSORTMENT_MODE_NAME: {"prefix": "assort_", "processed": False, "bundle": None, "excel_data": None, "warnings": []},
     "NDRF 月份對比": {"prefix": "ndrf_comp_", "processed": False, "comparison_by_shop": None, "adj_sst_pivot": None, "mch2_pivot": None, "raw_df": None, "excel_data": None, "warnings": []},
     "Safety Stock Review": {"prefix": "combined_", "processed": False, "summary_df": None, "raw_df": None, "categories": None, "excel_data": None, "warnings": [], "dimension": "nature", "sales_oos_days": _HYBRID_SALES_OOS_DAYS_DEFAULT, "sales_overstock_days": _HYBRID_SALES_OVERSTOCK_DAYS_DEFAULT, "sales_overstock_min_units": _HYBRID_SALES_OVERSTOCK_MIN_UNITS_DEFAULT},
+    GMROI_SAFETY_MODE_NAME: {"prefix": "gmroi_ss_", "processed": False, "bundle": None, "excel_data": None, "warnings": []},
 	    "Stock Impact Analysis": {"prefix": "stock_impact_", "processed": False, "summary_brand": None, "summary_buyer": None, "summary_category": None, "sku_diagnosis": None, "inv_distribution": None, "raw_slim": None, "excel_data": None, "warnings": []},
     "Stock Impact Analysis (簡化)": {"prefix": "stock_impact_simp_", "processed": False, "raw_df": None, "sku_monthly_analysis": None, "sku_soh_summary": None, "excel_data": None, "warnings": []},
     "Past 90 Days 0 Sales": {"prefix": "p90ds_", "processed": False, "summary_df": None, "raw_df": None, "excel_data": None, "warnings": []},
@@ -1395,6 +1400,7 @@ if prev_mode is not None and prev_mode != current_mode:
             key = f"{cfg['prefix']}{attr}"
             st.session_state[key] = [] if isinstance(default, list) else default
     st.session_state.pop("last_uploaded_key", None)
+    st.session_state.pop("ss_preview_cache", None)
     _release_os_memory()
 st.session_state.mode = current_mode
 mode = current_mode
@@ -1458,6 +1464,9 @@ if uploaded_file is not None:
         st.session_state.pop("df_input", None)
         st.session_state.pop("op90dt_sites", None)
         st.session_state.pop("ndtr_sites", None)
+        st.session_state.pop("ndclr_sites", None)
+        st.session_state.pop("fclr_sites", None)
+        st.session_state.pop("ss_preview_cache", None)
         _release_os_memory()
 
     # 若尚未載入資料，則執行讀取
@@ -1931,8 +1940,8 @@ if uploaded_file is not None:
 
             st.markdown("**方法一：上載 Target 清單（每個 SKU 一列）**")
             _ss_target_file = st.file_uploader(
-                "📄 上載 Target 清單（.xlsx／.csv）",
-                type=["xlsx", "csv"],
+                "📄 上載 Target 清單（.xlsx／.xls／.csv）",
+                type=["xlsx", "xls", "csv"],
                 key="ss_target_file",
                 help=(
                     "欄位：Brand、SKU、SKU Desc、Vendor MC、Buyer、現時Safety、我想輸入的Safety Qty。"
@@ -1942,6 +1951,7 @@ if uploaded_file is not None:
             )
             _ss_target_file_df = None
             _ss_target_file_src = ""
+            _ss_target_upload_invalid = False
             if _ss_target_file is not None:
                 try:
                     _ss_target_file_df, _ss_tf_warnings = _ssr_read_target_file(
@@ -1950,72 +1960,78 @@ if uploaded_file is not None:
                 except Exception as _ss_tf_err:
                     st.error(f"❌ Target 清單讀取失敗：{_ss_tf_err}")
                     _ss_target_file_df = None
+                    _ss_target_upload_invalid = True
                 else:
                     for _w in _ss_tf_warnings:
                         st.warning(_w)
-                    _ss_tf_total = int(_ss_target_file_df["Target Safety (全線合計)"].sum())
-                    st.caption(
-                        f"已讀取 **{len(_ss_target_file_df):,} 個 SKU**，目標合計 **{_ss_tf_total:,} 件**；"
-                        f"識別欄位：{'、'.join(str(c) for c in _ss_target_file_df.columns)}。"
-                    )
-                    st.dataframe(_ss_target_file_df.head(20), hide_index=True, width="stretch")
-                    if len(_ss_target_file_df) > 20:
-                        st.caption(f"（只預覽前 20 列，實際讀取 {len(_ss_target_file_df):,} 列）")
-
-                    try:
-                        _cur_key = f"{st.session_state.get('last_uploaded_key')}|{len(df_input)}"
-                        if st.session_state.get("ss_target_cur_key") != _cur_key:
-                            _sku_txt = (
-                                df_input["SKU"].astype(str).str.strip()
-                                .str.replace(r"\.0$", "", regex=True)
-                            )
-                            _adj_col = _resolve_column_name(
-                                "Adj. Safety Stock", set(df_input.columns)
-                            )
-                            _z_ser = (
-                                _safe_numeric(df_input[_adj_col]) if _adj_col
-                                else pd.Series(0, index=df_input.index)
-                            )
-                            _totals = _z_ser.groupby(_sku_txt).sum()
-                            st.session_state["ss_target_cur_key"] = _cur_key
-                            st.session_state["ss_target_cur_totals"] = _totals.to_dict()
-                            st.session_state["ss_target_cur_skus"] = set(_totals.index)
-                        _cur_totals = st.session_state.get("ss_target_cur_totals") or {}
-                        _cur_skus = st.session_state.get("ss_target_cur_skus") or set()
-
-                        _ss_file_skus = list(_ss_target_file_df["SKU"].astype(str))
-                        _ss_miss = sorted({s for s in _ss_file_skus if s not in _cur_skus})
+                    if _ss_target_file_df is None or _ss_target_file_df.empty:
+                        st.caption("⚠️ 上載清單沒有可用的 Target SKU；請修正後重新上載，或移除該檔案。")
+                        _ss_target_file_df = None
+                        _ss_target_upload_invalid = True
+                    else:
+                        _ss_tf_total = int(_ss_target_file_df["Target Safety (全線合計)"].sum())
                         st.caption(
-                            f"SKU 核對：**{len(_ss_file_skus) - len(_ss_miss)}／{len(_ss_file_skus)}** 個在本次資料找到"
-                            + (f"；**{len(_ss_miss)} 個找不到**（不會分配，見下）" if _ss_miss else "")
+                            f"已讀取 **{len(_ss_target_file_df):,} 個 SKU**，目標合計 **{_ss_tf_total:,} 件**；"
+                            f"識別欄位：{'、'.join(str(c) for c in _ss_target_file_df.columns)}。"
                         )
-                        if _ss_miss:
-                            with st.expander(f"⚠️ {len(_ss_miss)} 個 SKU 在本次資料找不到", expanded=False):
-                                st.write("、".join(_ss_miss[:100]) + ("…" if len(_ss_miss) > 100 else ""))
-                                st.caption("請核對 SKU 寫法；若該 SKU 全線為 ND 或已被 Shop Nature 篩選剔除，亦會找不到。")
+                        st.dataframe(_ss_target_file_df.head(20), hide_index=True, width="stretch")
+                        if len(_ss_target_file_df) > 20:
+                            st.caption(f"（只預覽前 20 列，實際讀取 {len(_ss_target_file_df):,} 列）")
 
-                        if _SSR_TARGET_FILE_CURRENT_COLUMN in _ss_target_file_df.columns:
-                            _cmp = _ss_target_file_df[["SKU", _SSR_TARGET_FILE_CURRENT_COLUMN]].copy()
-                            _cmp["本次資料合計"] = _cmp["SKU"].map(_cur_totals)
-                            _cmp["差異"] = _cmp[_SSR_TARGET_FILE_CURRENT_COLUMN] - _cmp["本次資料合計"]
-                            _diff = _cmp[_cmp["差異"].abs() >= 1]
+                        try:
+                            _cur_key = f"{st.session_state.get('last_uploaded_key')}|{len(df_input)}"
+                            if st.session_state.get("ss_target_cur_key") != _cur_key:
+                                _sku_txt = (
+                                    df_input["SKU"].astype(str).str.strip()
+                                    .str.replace(r"\.0$", "", regex=True)
+                                )
+                                _adj_col = _resolve_column_name(
+                                    "Adj. Safety Stock", set(df_input.columns)
+                                )
+                                _z_ser = (
+                                    _safe_numeric(df_input[_adj_col]) if _adj_col
+                                    else pd.Series(0, index=df_input.index)
+                                )
+                                _totals = _z_ser.groupby(_sku_txt).sum()
+                                st.session_state["ss_target_cur_key"] = _cur_key
+                                st.session_state["ss_target_cur_totals"] = _totals.to_dict()
+                                st.session_state["ss_target_cur_skus"] = set(_totals.index)
+                            _cur_totals = st.session_state.get("ss_target_cur_totals") or {}
+                            _cur_skus = st.session_state.get("ss_target_cur_skus") or set()
+
+                            _ss_file_skus = list(_ss_target_file_df["SKU"].astype(str))
+                            _ss_miss = sorted({s for s in _ss_file_skus if s not in _cur_skus})
                             st.caption(
-                                f"現時Safety 核對：檔案合計 **{int(_ss_target_file_df[_SSR_TARGET_FILE_CURRENT_COLUMN].sum()):,} 件**、"
-                                f"本次資料合計 **{int(_cmp['本次資料合計'].sum()):,} 件**；"
-                                f"**{len(_diff)} 個不同**"
-                                + ("（可能來自不同快照，建議先核對）" if len(_diff) else "（一致）")
+                                f"SKU 核對：**{len(_ss_file_skus) - len(_ss_miss)}／{len(_ss_file_skus)}** 個在本次資料找到"
+                                + (f"；**{len(_ss_miss)} 個找不到**（不會分配，見下）" if _ss_miss else "")
                             )
-                            if len(_diff):
-                                with st.expander(f"⚠️ {len(_diff)} 個 SKU 的現時Safety 與本次資料不同", expanded=False):
-                                    _diff_sorted = _diff.reindex(
-                                        _diff["差異"].abs().sort_values(ascending=False).index
-                                    )
-                                    st.dataframe(_diff_sorted.head(50), hide_index=True, width="stretch")
-                                    if len(_diff) > 50:
-                                        st.caption(f"（只列差異最大的 50 個，實際 {len(_diff)} 個）")
-                    except Exception:
-                        pass
-                    _ss_target_file_src = "上載清單"
+                            if _ss_miss:
+                                with st.expander(f"⚠️ {len(_ss_miss)} 個 SKU 在本次資料找不到", expanded=False):
+                                    st.write("、".join(_ss_miss[:100]) + ("…" if len(_ss_miss) > 100 else ""))
+                                    st.caption("請核對 SKU 寫法；若該 SKU 全線為 ND 或已被 Shop Nature 篩選剔除，亦會找不到。")
+
+                            if _SSR_TARGET_FILE_CURRENT_COLUMN in _ss_target_file_df.columns:
+                                _cmp = _ss_target_file_df[["SKU", _SSR_TARGET_FILE_CURRENT_COLUMN]].copy()
+                                _cmp["本次資料合計"] = _cmp["SKU"].map(_cur_totals)
+                                _cmp["差異"] = _cmp[_SSR_TARGET_FILE_CURRENT_COLUMN] - _cmp["本次資料合計"]
+                                _diff = _cmp[_cmp["差異"].abs() >= 1]
+                                st.caption(
+                                    f"現時Safety 核對：檔案合計 **{int(_ss_target_file_df[_SSR_TARGET_FILE_CURRENT_COLUMN].sum()):,} 件**、"
+                                    f"本次資料合計 **{int(_cmp['本次資料合計'].sum()):,} 件**；"
+                                    f"**{len(_diff)} 個不同**"
+                                    + ("（可能來自不同快照，建議先核對）" if len(_diff) else "（一致）")
+                                )
+                                if len(_diff):
+                                    with st.expander(f"⚠️ {len(_diff)} 個 SKU 的現時Safety 與本次資料不同", expanded=False):
+                                        _diff_sorted = _diff.reindex(
+                                            _diff["差異"].abs().sort_values(ascending=False).index
+                                        )
+                                        st.dataframe(_diff_sorted.head(50), hide_index=True, width="stretch")
+                                        if len(_diff) > 50:
+                                            st.caption(f"（只列差異最大的 50 個，實際 {len(_diff)} 個）")
+                        except Exception:
+                            pass
+                        _ss_target_file_src = "上載清單"
 
             st.markdown("**方法二：直接填寫（自動帶入來源檔的 SKU）**")
             _ss_target_df = None
@@ -2736,7 +2752,10 @@ if uploaded_file is not None:
 
         _all_site_codes = canonical_site_codes(df_input["Site Code"]) if "Site Code" in df_input.columns else []
 
-        if st.button("⚙️ 執行報表轉換與分析", type="primary", width='stretch'):
+        if _ss_target_upload_invalid:
+            st.error("🚫 已上載的「Target 清單」讀取失敗或沒有有效資料列：請修正後重新上載，或移除該檔案後再執行。")
+        if st.button("⚙️ 執行報表轉換與分析", type="primary", width='stretch',
+                     disabled=_ss_target_upload_invalid):
             _prog2 = st.progress(0, text="處理中... 0% | 開始處理...")
             _t0_2 = time.time()
 
@@ -5912,6 +5931,132 @@ if uploaded_file is not None:
                     min_gmroi=_assort_min_gmroi,
                 )
 
+        _gmroi_ss_data_date = None
+        _gmroi_ss_target_gmroi = 2.5
+        _gmroi_ss_enable_cap = True
+        _gmroi_ss_store_dos_share = 0.25
+        _gmroi_ss_store_min_days = 4.0
+        _gmroi_ss_safety_mode = "allow_both"
+        _gmroi_ss_safety_basis = "turnday"
+        _gmroi_ss_days = {"Tourist": 10, "Mix": 9, "Non Tourist": 7}
+        _gmroi_ss_service_level = 95.0
+        _gmroi_ss_momentum = False
+        _gmroi_ss_deadband = 1
+        _gmroi_ss_max_drop = 0.60
+        _gmroi_ss_low_gp = 0.20
+        _gmroi_ss_high_gp = 0.40
+        _gmroi_ss_fast_monthly = 3.0
+        _gmroi_ss_slow_dos = 90.0
+        _gmroi_ss_oos_rate = 0.15
+        _gmroi_ss_d001_min = 0.15
+        _gmroi_ss_tighten_slow = False
+        _gmroi_ss_min_display = 3
+        _gmroi_ss_top_n = 30
+        if mode == _GMROI_SAFETY_MODE:
+            st.markdown("#### 💰 GMROI 監察 × SKU × Shop Safety 檢討參數")
+            st.info(
+                "💡 **分批檢視指引（500 隻 SKU × 95 間店舖）**：本模式全部商品定位、GMROI DOS 上限封頂與 4 大風險警示均採絕對門檻與逐 SKU／逐列獨立計算。"
+                "請按 **Buyer／Brand／MCH2 拆批（每批每隻 SKU 須帶齊全線店舖，不可只抽部分店舖）**，分批與全盤結果 100% 一致。管理層頁面含反推成本，**「店舖行動清單」已自動隱藏成本與毛利**。"
+            )
+            _gc1, _gc2, _gc3, _gc4 = st.columns(4)
+            with _gc1:
+                _gmroi_ss_data_date = st.date_input(
+                    "📅 數據截止日（T-1）",
+                    value=date.today() - timedelta(days=1),
+                    max_value=date.today() - timedelta(days=1),
+                    key="gmroi_ss_data_date",
+                )
+            with _gc2:
+                _gmroi_ss_target_gmroi = float(st.number_input(
+                    "🎯 目標全線 GMROI",
+                    min_value=0.5, max_value=10.0, value=2.5, step=0.25,
+                    key="gmroi_ss_target_gmroi",
+                    help="用於反推每隻 SKU 的最高平均存貨天數（DOS 上限 ＝ 365 × GP% ÷ ((1−GP%) × 目標 GMROI)）。",
+                ))
+            with _gc3:
+                _gmroi_ss_enable_cap = st.checkbox(
+                    "🔒 啟用 GMROI DOS 上限封頂",
+                    value=True,
+                    key="gmroi_ss_enable_cap",
+                    help="開啟後，若基礎 Safety 建議件數高於 GMROI 容許的店舖上限，將自動封頂（保留 3 件 MOQ 保底）。",
+                )
+            with _gc4:
+                _gmroi_ss_store_dos_share = st.slider(
+                    "🏬 店舖 DOS 上限佔比（%）",
+                    min_value=10, max_value=60, value=25, step=5,
+                    disabled=not _gmroi_ss_enable_cap,
+                    key="gmroi_ss_store_dos_share",
+                    help="將全線目標 DOS 上限按比例分配給店舖（預設 25%，餘下留給 D001 緩衝池及 Cycle Stock；店舖最低保底 4 日）。",
+                ) / 100.0
+
+            _gb1, _gb2, _gb3, _gb4, _gb5 = st.columns(5)
+            with _gb1:
+                _gmroi_ss_dir_lbl = st.selectbox(
+                    "🔄 Safety 調整方向",
+                    options=["可加可減", "只可增加"],
+                    index=0,
+                    key="gmroi_ss_dir",
+                )
+                _gmroi_ss_safety_mode = "increase_only" if _gmroi_ss_dir_lbl == "只可增加" else "allow_both"
+            with _gb2:
+                _g_basis_map = {
+                    "周轉天數 (按 Nature)": "turnday",
+                    "服務水平 (統計)": "service",
+                    "月銷倍率 (X/Y)": "rate",
+                    "雙基準包絡 (取較嚴)": "envelope",
+                }
+                _g_basis_lbl = st.selectbox(
+                    "📐 基礎計算方式",
+                    options=list(_g_basis_map.keys()),
+                    index=0,
+                    key="gmroi_ss_basis",
+                )
+                _gmroi_ss_safety_basis = _g_basis_map[_g_basis_lbl]
+            with _gb3:
+                _g_t_days = int(st.number_input("Tourist 基準日", min_value=5, max_value=21, value=10, step=1, key="gmroi_ss_d_t"))
+            with _gb4:
+                _g_m_days = int(st.number_input("Mix 基準日", min_value=5, max_value=21, value=9, step=1, key="gmroi_ss_d_m"))
+            with _gb5:
+                _g_nt_days = int(st.number_input("Non Tourist 基準日", min_value=5, max_value=21, value=7, step=1, key="gmroi_ss_d_nt"))
+            _gmroi_ss_days = {"Tourist": _g_t_days, "Mix": _g_m_days, "Non Tourist": _g_nt_days}
+
+            with st.expander("⚙️ 進階設定：4 大紅燈門檻、高 GP 慢流收緊與安全保護", expanded=False):
+                _ga1, _ga2, _ga3, _ga4 = st.columns(4)
+                with _ga1:
+                    _gmroi_ss_low_gp = st.slider("低 GP 門檻 (%)", 5, 35, 20, 1, key="gmroi_ss_low_gp") / 100.0
+                with _ga2:
+                    _gmroi_ss_high_gp = st.slider("高 GP 門檻 (%)", 25, 70, 40, 1, key="gmroi_ss_high_gp") / 100.0
+                with _ga3:
+                    _gmroi_ss_fast_monthly = float(st.number_input("快流門檻（件／店／月）", min_value=0.5, max_value=30.0, value=3.0, step=0.5, key="gmroi_ss_fast_m"))
+                with _ga4:
+                    _gmroi_ss_slow_dos = float(st.number_input("慢流 DOS 門檻（日）", min_value=30, max_value=365, value=90, step=15, key="gmroi_ss_slow_dos"))
+
+                _ga5, _ga6, _ga7, _ga8 = st.columns(4)
+                with _ga5:
+                    _gmroi_ss_oos_rate = st.slider("警示 1 缺貨率門檻 (%)", 5, 50, 15, 5, key="gmroi_ss_oos_r") / 100.0
+                with _ga6:
+                    _gmroi_ss_d001_min = st.slider("警示 4 D001 最低佔比 (%)", 5, 40, 15, 5, key="gmroi_ss_d001_m") / 100.0
+                with _ga7:
+                    _gmroi_ss_top_n = int(st.selectbox("紅燈異常總覽筆數", options=[20, 30, 50], index=1, key="gmroi_ss_top_n"))
+                with _ga8:
+                    _gmroi_ss_store_min_days = float(st.number_input("店舖封頂最低天數（日）", min_value=1.0, max_value=10.0, value=4.0, step=0.5, key="gmroi_ss_min_days"))
+
+                _ga9, _ga10, _ga11, _ga12 = st.columns(4)
+                with _ga9:
+                    _gmroi_ss_tighten_slow = st.checkbox("高 GP 慢流收緊至 Min Display", value=False, key="gmroi_ss_tighten")
+                with _ga10:
+                    _gmroi_ss_min_display = int(st.number_input("Min Display 底量（件）", min_value=3, max_value=10, value=3, step=1, key="gmroi_ss_min_disp"))
+                with _ga11:
+                    _gmroi_ss_deadband = int(st.number_input("變動緩衝帶（±件）", min_value=0, max_value=5, value=1, step=1, key="gmroi_ss_deadband"))
+                with _ga12:
+                    _gmroi_ss_max_drop = st.slider("單次下調上限 (%)", 20, 100, 60, 10, key="gmroi_ss_max_drop") / 100.0
+
+                _ga13, _ga14 = st.columns(2)
+                with _ga13:
+                    _gmroi_ss_service_level = float(st.selectbox("服務水平（統計模式適用）", options=[90.0, 95.0, 97.5, 99.0], index=1, key="gmroi_ss_svc"))
+                with _ga14:
+                    _gmroi_ss_momentum = st.checkbox("啟用月銷動能趨勢微調（修正 P90D 滯後）", value=False, key="gmroi_ss_mom")
+
         _ndclr_receiver_floor = 0
         _ndclr_merge_lines = False
         if mode == _OP90DT_MODE:
@@ -6570,13 +6715,16 @@ if uploaded_file is not None:
                     "🔒 **資料不外洩設計**：系統會自動脫敏並轉成英文發問，**絕不傳送** SKU 編號、品牌、商品名稱、Buyer、店舖名、OM 或任何金額／成本；"
                     "AI 只負責為「D001 無貨」SKU 建議情景 2（平均）或情景 3（集中），所有算數與守衛 100% 由本機程式碼執行。"
                 )
+                _smart_ai_disabled = (_smart_run_mode != "auto") or (_smart_oos_strategy == "equal_qty")
                 _smart_ai_enabled = st.checkbox(
                     "啟用 OpenRouter AI Decision Model（僅於「全自動情景分流」對 D001 無貨 SKU 生效）",
                     value=False,
                     key="smart_ai_enabled",
-                    disabled=(_smart_run_mode != "auto"),
+                    disabled=_smart_ai_disabled,
                 )
-                if _smart_ai_enabled:
+                if _smart_run_mode == "auto" and _smart_oos_strategy == "equal_qty":
+                    st.caption("ℹ️ 目前已選用「情景 4：均分件數（不看銷量）」，AI 只用於分流情景 2 與情景 3，因此此選項已停用。")
+                if _smart_ai_enabled and not _smart_ai_disabled:
                     _has_env_key = has_openrouter_api_key()
                     if _has_env_key:
                         st.success("✅ 已自動偵測到系統設定之 `OPENROUTER_API_KEY`（Streamlit Secrets／Render 環境變數）。")
@@ -6696,7 +6844,7 @@ if uploaded_file is not None:
         _is_carry_mode = (mode == "Carry SKU Review")
         # Modes that don't use the Shop Nature Rate sliders (no Safety Qty calculation):
         # Carry SKU Review, SKU 精簡 Review, NDRF 月份對比 (pivot/comparison only).
-        _skip_rates_mode = _is_carry_mode or (mode == "SKU 精簡 Review") or (mode in (_SHOP_SIMPLIFY_MODE, _SHOP_SIMPLIFY_SITE_MODE, _SKU_ASSORTMENT_MODE)) or (mode == "NDRF 月份對比") or (mode == "Stock Checking") or (mode == "P90D 0 Sales Review(Shop回覆)") or (mode == "P90D 0 Sales Review(個別店舖)") or (mode == _OP90DT_MODE) or (mode == _NDTR_MODE) or (mode == _NDCLR_MODE) or (mode == _FCLR_MODE) or (mode == _SMART_TR_MODE) or (mode == "Safety Stock 月度變化分析") or (mode in _RAW_CONVERT_MODES)
+        _skip_rates_mode = _is_carry_mode or (mode == "SKU 精簡 Review") or (mode in (_SHOP_SIMPLIFY_MODE, _SHOP_SIMPLIFY_SITE_MODE, _SKU_ASSORTMENT_MODE, _GMROI_SAFETY_MODE)) or (mode == "NDRF 月份對比") or (mode == "Stock Checking") or (mode == "P90D 0 Sales Review(Shop回覆)") or (mode == "P90D 0 Sales Review(個別店舖)") or (mode == _OP90DT_MODE) or (mode == _NDTR_MODE) or (mode == _NDCLR_MODE) or (mode == _FCLR_MODE) or (mode == _SMART_TR_MODE) or (mode == "Safety Stock 月度變化分析") or (mode in _RAW_CONVERT_MODES)
 
         if not _skip_rates_mode:
             _tourist_default = 30 if _is_overstock_mode else 50
@@ -7056,7 +7204,7 @@ if uploaded_file is not None:
                         macau_to_hk_skus=_smart_macau_hk_skus,
                         shop_natures=selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
                         mch1_filter=_smart_mch1_filter,
-                        ai_enabled=_smart_ai_enabled,
+                        ai_enabled=(_smart_ai_enabled and not _smart_ai_disabled),
                         ai_model=_smart_ai_model,
                         ai_fallback_model=_smart_ai_fallback_model,
                         ai_confidence_threshold=_smart_ai_conf,
@@ -7202,6 +7350,38 @@ if uploaded_file is not None:
                     st.session_state.assort_bundle = _bundle
                     st.session_state.assort_excel_data = buf
                     st.session_state.assort_warnings = _warnings
+                elif mode == _GMROI_SAFETY_MODE:
+                    _bundle, _warnings = transform_gmroi_safety(
+                        df_input,
+                        progress_callback=_cb_transform,
+                        shop_natures=selected_shop_natures if set(selected_shop_natures) != set(SHOP_NATURE_OPTIONS) else None,
+                        data_date=_gmroi_ss_data_date,
+                        target_gmroi=_gmroi_ss_target_gmroi,
+                        enable_gmroi_cap=_gmroi_ss_enable_cap,
+                        store_dos_share=_gmroi_ss_store_dos_share,
+                        store_cap_min_days=_gmroi_ss_store_min_days,
+                        low_gp_threshold=_gmroi_ss_low_gp,
+                        high_gp_threshold=_gmroi_ss_high_gp,
+                        fast_mover_monthly_per_shop=_gmroi_ss_fast_monthly,
+                        slow_mover_dos=_gmroi_ss_slow_dos,
+                        oos_rate_threshold=_gmroi_ss_oos_rate,
+                        d001_min_share=_gmroi_ss_d001_min,
+                        tighten_high_gp_slow=_gmroi_ss_tighten_slow,
+                        min_display_qty=_gmroi_ss_min_display,
+                        top_red_flags_n=_gmroi_ss_top_n,
+                        safety_mode=_gmroi_ss_safety_mode,
+                        safety_basis=_gmroi_ss_safety_basis,
+                        safety_days=_gmroi_ss_days,
+                        service_level=_gmroi_ss_service_level,
+                        demand_momentum=_gmroi_ss_momentum,
+                        deadband_units=_gmroi_ss_deadband,
+                        max_drop_pct=_gmroi_ss_max_drop,
+                    )
+                    buf = generate_excel_gmroi_safety(_bundle, include_raw=_include_raw, progress_callback=_cb_excel)
+                    st.session_state.gmroi_ss_processed = True
+                    st.session_state.gmroi_ss_bundle = _bundle
+                    st.session_state.gmroi_ss_excel_data = buf
+                    st.session_state.gmroi_ss_warnings = _warnings
             except Exception as e:
                 _prog2.empty()
                 _tb = traceback.format_exc()
@@ -9975,6 +10155,193 @@ if uploaded_file is not None:
                 type="primary",
                 width="stretch",
                 key="dl_bottom_assort",
+            )
+
+        if mode == _GMROI_SAFETY_MODE and st.session_state.gmroi_ss_processed:
+            _gb = st.session_state.gmroi_ss_bundle or {}
+            _gst = _gb.get("stats") or {}
+            excel_data = st.session_state.gmroi_ss_excel_data
+            _gw_lbl = str(_gst.get("window_label") or "")
+            _g_dl_prefix = f"I14 GMROI Safety Review_{_gw_lbl}" if _gw_lbl else "I14 GMROI Safety Review"
+
+            st.markdown(
+                f'<div class="section-banner"><h3>💰 GMROI Safety Review 分析摘要（視窗 {_gw_lbl}）</h3></div>',
+                unsafe_allow_html=True,
+            )
+            render_result_context_bar(
+                mode_name=_GMROI_SAFETY_MODE,
+                file_name=st.session_state.get("_ui_file_name"),
+                valid_rows=st.session_state.get("_ui_valid_rows"),
+                param_chips=[
+                    f"規模：{int(_gst.get('total_skus', 0)):,} SKU × {int(_gst.get('total_shops', 0)):,} 店",
+                    f"目標 GMROI：{float(_gst.get('target_gmroi', 2.5)):.2f}x",
+                    "GMROI DOS 封頂：開啟" if _gst.get("enable_gmroi_cap", True) else "GMROI DOS 封頂：關閉",
+                    "管理層／RP／Buyer 專用（店舖清單已隱藏成本）",
+                ],
+                blocked_qty=st.session_state.get("_ui_blocked_qty", 0),
+            )
+            _top_download_button(excel_data, _g_dl_prefix, "dl_top_gmroi_ss")
+
+            def _g_fmt_num(v, fmt="{:.2f}", empty="—"):
+                return fmt.format(v) if (v is not None and not pd.isna(v)) else empty
+
+            def _g_fmt_pct(v):
+                return f"{v * 100:.1f}%" if (v is not None and not pd.isna(v)) else "—"
+
+            _g_cards_1 = [
+                ("全線估算 GMROI (含D001)", _g_fmt_num(_gst.get("gmroi_full")), f"綜合毛利率 {_g_fmt_pct(_gst.get('blended_gp_pct'))}｜店舖對照 {_g_fmt_num(_gst.get('gmroi_shop'))}", "#0ea5e9"),
+                ("觸發紅燈 SKU 數", f"{int(_gst.get('red_flag_skus', 0)):,}", f"共 {int(_gst.get('total_skus', 0)):,} 隻 SKU（1A: {_gst.get('alert_1a_skus', 0)}｜1B: {_gst.get('alert_1b_skus', 0)}）", "#ef4444"),
+                ("GMROI 封頂觸發列數", f"{int(_gst.get('cap_hit_rows', 0)):,}", f"封頂節省 {int(_gst.get('cap_saved_units', 0)):,} 件 Safety", "#8b5cf6"),
+                ("預估 Safety 調整資金", f"${float(_gst.get('net_fund_change_hkd', 0.0)):+,.0f}", f"Safety 淨調整 {int(_gst.get('net_safety_change', 0)):+,} 件（負數代表釋放資金）", "#10b981"),
+            ]
+            _gcols_1 = st.columns(4)
+            for _col, (_title, _val, _desc, _color) in zip(_gcols_1, _g_cards_1):
+                _c_hex = harmonize_metric_color(_color)
+                with _col:
+                    st.markdown(f"""
+                    <div class="metric-card" style="border-left-color: {_c_hex};">
+                        <div class="metric-title">{_title}</div>
+                        <div class="metric-value" style="color: {_c_hex};">{_val}</div>
+                        <div class="metric-desc">{_desc}</div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+            _g_cards_2 = [
+                ("警示 1A / 1B（快流缺貨）", f"{int(_gst.get('alert_1a_skus', 0)) + int(_gst.get('alert_1b_skus', 0)):,}", f"1A D001有貨(RP)：{_gst.get('alert_1a_skus', 0)}｜1B 見底(Buyer)：{_gst.get('alert_1b_skus', 0)}", "#dc2626"),
+                ("警示 2（低 GP 超 DOS）", f"{int(_gst.get('alert_2_skus', 0)):,}", "低毛利快流實際 DOS 超出目標 GMROI 上限", "#f97316"),
+                ("警示 3（高 GP 慢流高 Safety）", f"{int(_gst.get('alert_3_skus', 0)):,}", "高毛利慢流高 Safety 低周轉，建議收緊", "#d97706"),
+                ("警示 4（店舖積壓但倉見底）", f"{int(_gst.get('alert_4_skus', 0)):,}", f"D001 緩衝池不足且店舖兩極錯配｜Buyer 需跟進 {_gst.get('buyer_action_skus', 0)} 隻", "#6366f1"),
+            ]
+            _gcols_2 = st.columns(4)
+            for _col, (_title, _val, _desc, _color) in zip(_gcols_2, _g_cards_2):
+                _c_hex = harmonize_metric_color(_color)
+                with _col:
+                    st.markdown(f"""
+                    <div class="metric-card" style="border-left-color: {_c_hex};">
+                        <div class="metric-title">{_title}</div>
+                        <div class="metric-value" style="color: {_c_hex};">{_val}</div>
+                        <div class="metric-desc">{_desc}</div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+            _g_om_df = _gb.get("om_consult_summary_df")
+            if _g_om_df is not None and not _g_om_df.empty:
+                _render_ssr_om_consult_notice(_g_om_df)
+
+            _g_top_n = int(_gst.get("top_red_flags_n", 30))
+            _gt1, _gt2, _gt3, _gt4, _gt5, _gt6, _gt7 = st.tabs([
+                f"🚨 紅燈異常總覽 Top {_g_top_n}",
+                "📊 SKU級 GMROI 與 D001",
+                "👥 Buyer 與類別彙總",
+                "🛒 Buyer 行動清單",
+                "🏬 店舖行動清單（不含成本）",
+                "📋 SKU×Shop Safety 明細",
+                "📘 工作表用途與規則說明",
+            ])
+
+            with _gt1:
+                _rf_df = _gb.get("red_flag_top_df", pd.DataFrame())
+                render_table_guide_card(
+                    f"紅燈異常總覽 Top {_g_top_n}",
+                    sheet_name=f"紅燈異常總覽 Top {_g_top_n}",
+                    granularity="每行 ＝ 1 隻觸發風險警示的高影響 SKU",
+                    audience="RP Team ＋ Buyer 月初聯合對數拍板",
+                    scope_text=f"顯示前 {len(_rf_df):,} 隻（全批共 {int(_gst.get('red_flag_skus', 0)):,} 隻紅燈 SKU）",
+                )
+                st.dataframe(_rf_df, width="stretch", hide_index=True)
+
+            with _gt2:
+                _sk_df = _gb.get("sku_summary_df", pd.DataFrame())
+                render_table_guide_card(
+                    "SKU 級 GMROI、目標 DOS 上限與 D001 緩衝池摘要",
+                    sheet_name="SKU級 GMROI與D001摘要",
+                    granularity="每行 ＝ 1 隻 SKU（匯總全線店舖與 D001 倉庫）",
+                    audience="管理層／採購／RP（含成本與毛利，勿轉發店舖）",
+                    scope_text=f"共 {len(_sk_df):,} 隻 SKU",
+                )
+                _gf1, _gf2 = st.columns(2)
+                with _gf1:
+                    _g_role_pick = st.multiselect("篩選商品定位", options=GMROI_ROLE_ORDER, default=GMROI_ROLE_ORDER, key="gmroi_ss_role_f")
+                with _gf2:
+                    _g_red_only = st.checkbox("只看觸發紅燈警示 SKU", value=False, key="gmroi_ss_red_only")
+                _sk_view = _sk_df
+                if not _sk_view.empty:
+                    if _g_role_pick:
+                        _sk_view = _sk_view[_sk_view["商品定位"].isin(_g_role_pick)]
+                    if _g_red_only:
+                        _sk_view = _sk_view[_sk_view["觸發警示數"] > 0]
+                st.dataframe(_sk_view.head(300), width="stretch", hide_index=True)
+                st.caption(f"篩選後共 {len(_sk_view):,} 隻 SKU（預覽前 300 筆；完整見匯出 Excel）。")
+
+            with _gt3:
+                render_table_guide_card(
+                    "Buyer、商品定位與類別（Adj. MCH1 × MCH2）加權彙總",
+                    sheet_name="Buyer與類別彙總",
+                    granularity="各分組彙總列（Blended GP% 與 GMROI 均採加權口徑）",
+                    audience="管理層與採購主管檢視毛利組合與資金效率",
+                )
+                st.markdown("##### ① 按 Buyer 彙總")
+                st.dataframe(_gb.get("buyer_summary_df", pd.DataFrame()), width="stretch", hide_index=True)
+                st.markdown("##### ② 按商品定位彙總")
+                st.dataframe(_gb.get("role_summary_df", pd.DataFrame()), width="stretch", hide_index=True)
+                st.markdown("##### ③ 按 Adj. MCH1 × MCH2 彙總")
+                st.dataframe(_gb.get("category_summary_df", pd.DataFrame()).head(300), width="stretch", hide_index=True)
+
+            with _gt4:
+                _ba_df = _gb.get("buyer_action_df", pd.DataFrame())
+                render_table_guide_card(
+                    "Buyer 行動清單",
+                    sheet_name="Buyer行動清單",
+                    granularity="每行 ＝ 1 隻需 Buyer 介入的紅燈 SKU",
+                    audience="採購部 Buyer 跟進追貨（1B）、煞停 PO（2）或促銷清貨（3）",
+                    scope_text=f"共 {len(_ba_df):,} 隻 SKU",
+                )
+                st.dataframe(_ba_df.head(300), width="stretch", hide_index=True)
+
+            with _gt5:
+                _sa_df = _gb.get("shop_action_df", pd.DataFrame())
+                render_table_guide_card(
+                    "店舖行動清單（已隱藏單位成本與毛利敏感欄位）",
+                    sheet_name="店舖行動清單",
+                    granularity="每行 ＝ 1 間店舖 × 1 隻需調整 Safety 或補派／調撥的 SKU",
+                    audience="營運／店舖／OM（可直接派發，不含成本）",
+                    scope_text=f"共 {len(_sa_df):,} 列（預覽前 300 筆）",
+                )
+                st.dataframe(_sa_df.head(300), width="stretch", hide_index=True)
+
+            with _gt6:
+                _dt_df = _gb.get("detail_df", pd.DataFrame())
+                render_table_guide_card(
+                    "SKU × Shop Safety 調整完整明細",
+                    sheet_name="SKU×Shop Safety明細",
+                    granularity="每行 ＝ 1 間店舖 × 1 隻 SKU",
+                    audience="RP Team 進階核數與系統匯入對帳",
+                    scope_text=f"共 {len(_dt_df):,} 列（預覽前 200 筆）",
+                )
+                st.dataframe(_dt_df.head(200).rename(columns=_display_safety_header), width="stretch", hide_index=True)
+
+            with _gt7:
+                st.markdown("""
+### 📑 Excel 7 張工作表用途說明
+1. **`說明與工作表指引`**：列出本次執行參數、GMROI DOS 反推公式、4 大紅燈門檻、RP / Buyer / 店舖三方月度分工與所有工作表用途導讀。
+2. **`紅燈異常總覽 Top N`**：聚焦最急迫的 Top 20–30 紅燈 SKU，明確區分 **1A (D001有貨-RP補派)** 與 **1B (D001見底-Buyer追貨)**、**2 (低GP超DOS上限)**、**3 (高GP慢流高Safety)**、**4 (店舖積壓倉見底)**。
+3. **`SKU級 GMROI與D001摘要`**：逐隻 SKU 呈現反推單位成本、估算 GP%、全線／店舖估算 GMROI、實際 vs 目標 DOS、D001 緩衝池佔比及封頂節省件數。
+4. **`Buyer與類別彙總`**：以加權口徑彙總各 Buyer、商品定位及 `Adj. MCH1 × MCH2` 的綜合毛利率（Blended GP%）與全線 GMROI。
+5. **`Buyer行動清單`**：只列需採購部介入的紅燈 SKU（附「Buyer 回覆／決定」與「預計完成日」空白欄）。
+6. **`店舖行動清單`**：只列需調整 Safety 或補派／調撥的店舖明細，**已自動隱藏單位成本、GP% 與毛利欄位**（`HB87／HC72／HB41` 加大 Safety 會提示先向 OM 查詢）。
+7. **`SKU×Shop Safety明細`**：完整逐店 Safety 計算明細，並列原 Safety 建議、GMROI 店舖上限（件）、最終建議 Safety 與銷量存貨分類。
+                """)
+
+            st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
+            _hk_gmroi_ss = datetime.now(ZoneInfo("Asia/Hong_Kong")).strftime("%Y%m%d_%H%M")
+            st.download_button(
+                label="📥 下載 GMROI Safety Review 報表 (.xlsx)",
+                data=excel_data,
+                file_name=f"{_g_dl_prefix}_{_hk_gmroi_ss}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                type="primary",
+                width="stretch",
+                key="dl_bottom_gmroi_ss",
             )
 else:
     st.markdown("""

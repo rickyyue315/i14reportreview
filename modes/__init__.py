@@ -138,3 +138,9 @@ MODE_REGISTRY["Shop Nature SKU結構分析"] = {
     "transform": "transform_sku_assortment",
     "generate_excel": "generate_excel_sku_assortment",
 }
+
+MODE_REGISTRY["GMROI Safety Review"] = {
+    "module": "modes.gmroi_safety",
+    "transform": "transform_gmroi_safety",
+    "generate_excel": "generate_excel_gmroi_safety",
+}

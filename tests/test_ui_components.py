@@ -50,7 +50,7 @@ def _extract_mode_options_from_analyzer_page() -> list[str]:
 
 def test_every_mode_option_has_complete_catalog_metadata():
     modes = _extract_mode_options_from_analyzer_page()
-    assert len(modes) == 24
+    assert len(modes) == 25
     valid_cats = {c["id"] for c in MODE_CATEGORIES if c["id"] != CAT_ALL}
     for m in modes:
         assert m in MODE_CATALOG, f"模式 {m!r} 缺少 MODE_CATALOG 設定"
@@ -69,7 +69,7 @@ def test_category_counts_sum_to_total_modes():
     subtotal = sum(counts[c] for c in (CAT_TRANSFER, CAT_SAFETY, CAT_SIMPLIFY, CAT_HEALTH, CAT_TOOLS))
     assert subtotal == len(modes)
     assert counts[CAT_TRANSFER] == 7
-    assert counts[CAT_SAFETY] == 2
+    assert counts[CAT_SAFETY] == 3
     assert counts[CAT_SIMPLIFY] == 4
     assert counts[CAT_HEALTH] == 8
     assert counts[CAT_TOOLS] == 3
@@ -78,11 +78,11 @@ def test_category_counts_sum_to_total_modes():
 def test_filter_modes_by_category_and_keyword():
     modes = _extract_mode_options_from_analyzer_page()
     safety_modes = filter_modes(modes, CAT_SAFETY)
-    assert safety_modes == ["Safety Stock Review", "Safety Stock 月度變化分析"]
+    assert safety_modes == ["Safety Stock Review", "GMROI Safety Review", "Safety Stock 月度變化分析"]
 
     # 關鍵字跨全部分類搜尋（不限目前分類）
     gmroi_hits = filter_modes(modes, CAT_SAFETY, query="gmroi")
-    assert gmroi_hits == ["Shop Nature SKU結構分析"]
+    assert gmroi_hits == ["Shop Nature SKU結構分析", "GMROI Safety Review"]
 
     om_hits = filter_modes(modes, CAT_HEALTH, query="OM")
     assert "智能情景調撥 (轉貨模式)" in om_hits
@@ -128,14 +128,15 @@ def test_analyzer_page_boots_cleanly_with_apptest():
     init_mode_radio = at.radio(key="mode_selector")
     assert "已引入 AI 協助" in init_mode_radio.options[0]
 
-    # 切換分類為「🔒 安全庫存 (2)」並確認模式清單只剩 2 個安全庫存模式
+    # 切換分類為「🔒 安全庫存 (3)」並確認模式清單只剩 3 個安全庫存模式
     cat_radio = at.radio(key="ui_mode_cat_radio")
     safety_opt = next(opt for opt in cat_radio.options if "安全庫存" in opt)
     cat_radio.set_value(safety_opt).run()
     assert not at.exception, f"切換分類異常：{at.exception}"
     mode_radio = at.radio(key="mode_selector")
-    assert len(mode_radio.options) == 2
+    assert len(mode_radio.options) == 3
     assert any("Safety Stock Review" in o for o in mode_radio.options)
+    assert any("GMROI Safety Review" in o for o in mode_radio.options)
     assert any("Safety Stock 月度變化分析" in o for o in mode_radio.options)
     assert at.session_state["mode"] == "Safety Stock Review"
 
@@ -143,9 +144,9 @@ def test_analyzer_page_boots_cleanly_with_apptest():
     at.text_input(key="ui_mode_search").set_value("GMROI").run()
     assert not at.exception, f"搜尋異常：{at.exception}"
     mode_radio = at.radio(key="mode_selector")
-    assert len(mode_radio.options) == 1
-    assert "Shop Nature SKU結構分析" in mode_radio.options[0]
-    assert at.session_state["mode"] == "Shop Nature SKU結構分析"
+    assert len(mode_radio.options) == 2
+    assert any("Shop Nature SKU結構分析" in o for o in mode_radio.options)
+    assert any("GMROI Safety Review" in o for o in mode_radio.options)
 
 
 def test_harmonize_metric_color_maps_low_contrast_palette():

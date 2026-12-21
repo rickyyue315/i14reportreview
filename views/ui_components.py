@@ -30,7 +30,7 @@ MODE_CATEGORIES: list[dict[str, str]] = [
     {"id": CAT_TOOLS, "label": "📊 月份對比與 RAW 工具"},
 ]
 
-# 24 個模式的分類、標語、差異提醒、先看工作表、必要欄位與搜尋關鍵字
+# 25 個模式的分類、標語、差異提醒、先看工作表、必要欄位與搜尋關鍵字
 MODE_CATALOG: dict[str, dict[str, str]] = {
     "Overstock Review": {
         "category": CAT_HEALTH,
@@ -121,6 +121,16 @@ MODE_CATALOG: dict[str, dict[str, str]] = {
         "req_cols": "共用必要欄位（Buyer、Brand、SKU、Shop Stock Status）；建議含 Adj. Safety Stock、Shop Nature、Launch Date。",
         "keywords": "safety stock 安全庫存 情景 推廣 旺季 調整 target",
         "accent": "#059669",
+    },
+    "GMROI Safety Review": {
+        "category": CAT_SAFETY,
+        "tag": "GMROI 監察 · 分批 Safety 檢討",
+        "desc": "支援按 500 隻 SKU × 95 店分批檢視：沿用 Safety Stock 引擎並疊加 GMROI DOS 上限封頂與 4 大風險警示（1A/1B/2/3/4），輸出 7 張工作表。",
+        "diff": "與「Safety Stock Review」相比，額外反推估算 GP%、計算全線 GMROI、對超過目標 DOS 上限的店舖 Safety 封頂，並分出 RP／Buyer／店舖行動清單；店舖行動清單已自動隱藏成本。",
+        "first_sheet": "說明與工作表指引 → 紅燈異常總覽 Top 30 → SKU級 GMROI與D001摘要",
+        "req_cols": "共用必要欄位（Buyer、Brand、SKU）＋ 建議含 Shop Stock Value (CM/LM/LLM)、D001 Stock Qty、三個月 Net Sales、Adj. Safety Stock、RP Type、Shop Nature。",
+        "keywords": "gmroi safety 安全庫存 dos 封頂 紅燈 警示 d001 監察 分批",
+        "accent": "#0f766e",
     },
     "Stock Impact Analysis": {
         "category": CAT_HEALTH,

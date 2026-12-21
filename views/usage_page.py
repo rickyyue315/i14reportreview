@@ -272,6 +272,20 @@ MODES = [
       {"path": "assets/safety_logic_guide.png", "inline": True,
        "caption": "🖼️ **圖二：舊版「月銷倍率」兩步計算圖解（進階參考）** — 詳解進階設定中舊版上限與底線公式的運算步驟；右下角綠框附日常預設「周轉天數」公式速覽。點擊圖片可放大檢視。"})),
 
+    ("💰 GMROI Safety Review",
+     """
+- **支援分批檢視（500 隻 SKU × 95 間店舖）**：只要每隻 SKU 帶齊全線店舖，全部商品定位、GMROI DOS 上限封頂與 4 大風險警示皆採絕對門檻與逐 SKU 獨立計算，分批與全盤結果 100% 一致
+- **反推估算 GP% 與全線 GMROI**：沿用 By SKUxShop 移動平均單位成本反推前台估算 GP%（未含後返 Back Margin）及含 D001 總倉的全線估算 GMROI
+- **疊加 GMROI DOS 上限封頂**：按「目標 GMROI」反推每隻 SKU 的最高平均存貨天數，並按佔比封頂店舖 Safety（保留 3 件 MOQ 保底及單次下調上限保護）
+- **4 大風險警示例外管理**：自動區分 `1A 快流缺貨 (D001有貨-RP補派)`、`1B 快流缺貨 (D001見底-Buyer追貨)`、`2 低 GP 超 DOS 上限`、`3 高 GP 慢流高 Safety 低周轉`、`4 店舖積壓但 D001 見底`
+- **輸出 7 張工作表（附清晰用途說明）**：`說明與工作表指引` → `紅燈異常總覽 Top 30` → `SKU級 GMROI與D001摘要` → `Buyer與類別彙總` → `Buyer行動清單` → `店舖行動清單`（已隱藏成本） → `SKU×Shop Safety明細`
+     """,
+     """
+1. **GMROI 反推 DOS 上限**：`最高平均 DOS ＝ 365 × GP% ÷ ((1 − GP%) × 目標 GMROI)`；例如 15% GP 在 2.5x 目標 GMROI 下全公司上限僅 25.8 日。店舖端按設定佔比（預設 25%，最低 4.0 日）計算 Safety 上限件數並封頂。
+2. **商品定位（絕對門檻，不隨批次改變）**：依估算 GP%（低 GP ≤ 20%／高 GP ≥ 40%）與動銷速度（快流 ≥ 3.0 件/店/月或全線 DOS ≤ 45 日；慢流 ≥ 90 日）劃分，確保任一 500 SKU 批次與全盤結果一致。
+3. **保密隔離**：管理層頁含反推成本與估算毛利；`店舖行動清單`已自動移除成本、GP% 與毛利欄位，可直接轉發店舖或 OM 執行（`HB87／HC72／HB41` 加大 Safety 標橙提示向 OM 查詢）。
+     """),
+
     ("📦 Stock Impact Analysis",
      """
 - 以 Shop Stock Qty = 0（缺貨）為核心，分析存貨對 Sold Qty 的因果影響（無貨就無銷售）
@@ -804,6 +818,7 @@ with st.expander("ℹ️ 共用資料處理規則（Shop Blocked Qty 扣減、LL
         <li>✅ <b>店舖精簡SKU模式</b> <span style="color:#0369a1;font-size:0.84em">(Sold Qty (P90D)／Shop Stock Qty (LLM)、(LM) 或 (CM) 至少一個；三者同時缺失才停止；金額口徑須 Net Sales (M-2)／(M-1)／(CM - MTD)，缺欄時只出件數判定並列 warning；Top 比例可選 70%／80%)</span></li>
         <li>✅ <b>店舖精簡SKU模式(指定店舖)</b> <span style="color:#0369a1;font-size:0.84em">(同上＋Site Code；Top 比例可選 70%／80%；金額口徑須 Net Sales (M-2)／(M-1)／(CM - MTD)，缺欄時只出件數兩欄並列 warning；Shop Nature 缺失時 Nature 判定欄留空，不停止；Top N% 分組可選 MCH2（預設）／MC／Adj. SST，所選欄缺失時按 MCH2 → MC → Adj. SST 退回（再缺則單一分組）並列 warning)</span></li>
         <li>✅ <b>Shop Nature SKU結構分析</b> <span style="color:#0369a1;font-size:0.84em">(建議按 Cate／MCH 上傳含 Value 欄位之全線約 90 間店舖明細（約 10 萬行），或一次上傳全線 80 萬行：`Shop Nature`、`Shop Stock Value (CM)/(LM)/(LLM)`、`D001 Stock Qty`、`Net Sales (M-2)/(M-1)/(CM - MTD)`、`Adj. SST`、`Adj. MCH1`、`MCH2`、`Launch Date`)</span></li>
+        <li>✅ <b>GMROI Safety Review</b> <span style="color:#0369a1;font-size:0.84em">(支援按 Buyer／Brand／MCH2 分批上傳約 500 隻 SKU × 95 間店舖，每批須帶齊全線店舖；建議含 `Shop Stock Value (CM)/(LM)/(LLM)`、`D001 Stock Qty`、三個月 `Net Sales`、`Adj. Safety Stock`、`RP Type`、`Shop Nature`、`Launch Date`)</span></li>
         <li>✅ <b>RAW 明細轉化</b>／<b>RAW 明細轉化 (不含 Value)</b> <span style="color:#0369a1;font-size:0.84em">(無額外必要欄位，沿用共用必要欄位；Item_Shop 缺欄時 SKU Desc／Shop Name 留空並列 warning；兩變體只差在是否刪除欄名含「Value」的欄位)</span></li>
     </ul>
     <p style="font-weight: 600; color: #1e293b; margin-top: 1rem; margin-bottom: 0.4rem;">OOS Review 額外建議欄位（非必要，缺少時將顯示提示）：</p>
