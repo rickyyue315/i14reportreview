@@ -43,6 +43,9 @@ from modes.shop_simplify import _shop_simplify_net_sales_window
 __all__ = [
     "GMROI_SAFETY_MODE_NAME",
     "GMROI_ROLE_ORDER",
+    "build_gmroi_dos_reference_df",
+    "build_safety_decision_guide_df",
+    "render_gmroi_safety_quick_guide",
     "transform_gmroi_safety",
     "generate_excel_gmroi_safety",
 ]
@@ -59,6 +62,139 @@ GMROI_ROLE_ORDER = [
     "零銷量／滯銷待清",
     "未能推算 GP（缺成本）",
 ]
+
+
+def build_gmroi_dos_reference_df(
+    target_gmroi: float = 2.5,
+    store_dos_share: float = 0.25,
+    store_cap_min_days: float = 4.0,
+) -> pd.DataFrame:
+    """回傳不同 GP% 下的全線最高 DOS 上限與店舖 Safety 上限速查表。"""
+    tg = max(0.1, float(target_gmroi))
+    share = min(max(float(store_dos_share), 0.10), 0.80)
+    min_d = max(1.0, float(store_cap_min_days))
+    presets = [
+        ("名牌快流（引流款）", 0.15, "上限極緊，切忌在店舖囤貨；緩衝留於 D001，靠 2 日補貨周轉"),
+        ("品牌主力快流", 0.20, "維持高頻率補貨，店舖只留短期緩衝，避免壓貨拖低 GMROI"),
+        ("中低毛利常銷", 0.25, "約 7 週全線上限；須留意推廣前提前入貨會拉高平均存貨"),
+        ("均衡常銷主力", 0.30, "緩衝空間較充裕，保持穩定補貨節奏"),
+        ("中高 GP 利潤款", 0.40, "避免過度鋪貨至低人流分店，按實銷精準配置"),
+        ("高 GP 慢流 / 獨家", 0.45, "雖有近 4 個月上限，為防滯銷切忌用盡額度，建議採 Min Display"),
+    ]
+    rows: list[dict[str, Any]] = []
+    for label, gp, note in presets:
+        full_dos = round(365.0 * gp / ((1.0 - gp) * tg), 1)
+        store_dos = round(max(min_d, full_dos * share), 1)
+        rows.append({
+            "商品類型示例": label,
+            "估算 GP%": gp,
+            "全線最高 DOS 上限 (日)": full_dos,
+            "店舖 Safety 上限 (日)": store_dos,
+            "管理解讀": note,
+        })
+    return pd.DataFrame(rows)
+
+
+def build_safety_decision_guide_df() -> pd.DataFrame:
+    """回傳「如何決定調整 Safety」五大實戰情境速查決策表。"""
+    return pd.DataFrame([
+        {
+            "常見情境": "1A. 快流缺貨，但 D001 有貨",
+            "先看哪些指標": "RF 缺貨率、D001 現貨 > 0、店舖周轉天數",
+            "如何決定調整 Safety": "適度上調高銷缺貨店舖 Safety（以 GMROI 店舖上限為天花板，不盲目大加）",
+            "RP / Buyer / 店舖配合動作": "RP 主責由 D001 於 2 日內動態補派；店舖核查貨架陳列與實際客流",
+        },
+        {
+            "常見情境": "1B. 快流缺貨，且 D001 見底",
+            "先看哪些指標": "RF 缺貨率、D001 現貨 = 0",
+            "如何決定調整 Safety": "暫不盲目大幅上調店舖 Safety（倉無貨時調高亦無補），維持合理目標水位",
+            "RP / Buyer / 店舖配合動作": "Buyer 主責緊急追貨或提前 PO 補回 D001 緩衝池；RP 暫先調撥餘貨",
+        },
+        {
+            "常見情境": "2. 低 GP 快流 DOS 超出上限",
+            "先看哪些指標": "估算 GP%、全線實際 DOS ＞ 目標 DOS 上限",
+            "如何決定調整 Safety": "下調過高店舖 Safety（套用 GMROI 上限封頂，嚴守 3 件 MOQ 保底）",
+            "RP / Buyer / 店舖配合動作": "Buyer 煞停新 PO；RP 停止一次派清，將安全緩衝集中留於 D001",
+        },
+        {
+            "常見情境": "3. 高 GP 慢流「高 Safety ＋ 低周轉」",
+            "先看哪些指標": "估算 GP% ≥ 40%、全線 DOS ≥ 90 日、現時 Safety 偏高",
+            "如何決定調整 Safety": "下調 Safety 至 Min Display（保底 3 件），釋放被鎖死的現金與貨架",
+            "RP / Buyer / 店舖配合動作": "RP 抽紅燈調低 Safety 並安排跨店調撥／回倉；Buyer 評估捆綁促銷或清貨",
+        },
+        {
+            "常見情境": "4. 店舖兩極積壓，但 D001 見底",
+            "先看哪些指標": "D001 佔全線存貨 < 15%、同時有店缺貨與有店 DOS > 45 日",
+            "如何決定調整 Safety": "下調弱店與零銷店 Safety（零銷舊品歸零），把額度集中至核心旺店",
+            "RP / Buyer / 店舖配合動作": "RP 停止平均首派、將積壓店多餘存貨調往缺貨店或回倉重建 D001 緩衝池",
+        },
+    ])
+
+
+def render_gmroi_safety_quick_guide(
+    st_module,
+    *,
+    target_gmroi: float = 2.5,
+    store_dos_share: float = 0.25,
+    store_cap_min_days: float = 4.0,
+) -> None:
+    """在 Streamlit 介面渲染簡約版 GMROI、DOS 與 Safety 調整決策解讀。"""
+    tg = max(0.1, float(target_gmroi))
+    share_pct = int(round(min(max(float(store_dos_share), 0.10), 0.80) * 100))
+    min_d = max(1.0, float(store_cap_min_days))
+    ex_full_dos = round(365.0 * 0.15 / (0.85 * tg), 1)
+    ex_store_dos = round(max(min_d, ex_full_dos * (share_pct / 100.0)), 1)
+
+    st_module.markdown(
+        f"""
+### 1️⃣ 什麼是 GMROI？（毛利投資回報率）
+> **一句話理解：每投入 HK$1 存貨成本於 D001 總倉及全線店舖一年，可為公司賺取多少 HK$ 毛利？**
+
+- **公式**：`GMROI ＝ 年化毛利額 ÷ 平均全線存貨成本 ＝ GP% ÷ (1 − GP%) × 存貨周轉率`
+- **為何要看 GMROI 而不只看 GP%**：`GP%` 只反映單件貨品售出時的毛利比例；**低毛利名牌快流（如 15% GP、年轉 12 次 → GMROI 2.12x）**，資金回報可跑贏 **高毛利慢流（如 45% GP、年轉 2 次 → GMROI 1.64x）**，更遠勝高毛利滯銷貨（0.80x 虧蝕現金流）。
+
+---
+
+### 2️⃣ 什麼是 DOS 與 GMROI DOS 上限？
+- **DOS（Days of Supply，存貨可售天數）**：現有存貨（D001 ＋ 店舖）按現時日均銷量計算，足夠售賣多少日。
+- **反推公式**：`全線最高平均 DOS 上限 ＝ 365 × GP% ÷ ((1 − GP%) × 目標 GMROI)`
+- **倉店分工邏輯**：D001 總倉 → 店舖僅需 **2 日** 補貨，因此毋須將全部緩衝塞在店舖。系統按 **「店舖 DOS 上限佔比 {share_pct}%（最低 {min_d:.1f} 日）」** 封頂店舖 Safety，把其餘空間留於 D001 總倉作 Risk Pooling 動態補派（例：15% GP 在目標 **{tg:.2f}x** 下，全線上限 **{ex_full_dos:.1f} 日**，店舖 Safety 上限為 **{ex_store_dos:.1f} 日**）。
+        """
+    )
+
+    dos_df = build_gmroi_dos_reference_df(tg, store_dos_share, min_d)
+    dos_disp = dos_df.copy()
+    dos_disp["估算 GP%"] = dos_disp["估算 GP%"] * 100.0
+    st_module.dataframe(
+        dos_disp,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "估算 GP%": st_module.column_config.NumberColumn(format="%.1f%%"),
+            "全線最高 DOS 上限 (日)": st_module.column_config.NumberColumn(format="%.1f"),
+            "店舖 Safety 上限 (日)": st_module.column_config.NumberColumn(format="%.1f"),
+        },
+    )
+    st_module.caption(
+        f"📌 上表已按目前設定（目標 GMROI **{tg:.2f}x**、店舖佔比 **{share_pct}%**、最低 **{min_d:.1f} 日**）即時換算。"
+    )
+
+    st_module.markdown(
+        """
+---
+
+### 3️⃣ 如何決定調整 Safety？（三步決策法 ＋ 5 大情境速查）
+1. **第一步｜先守 GMROI 紅線（防過度囤貨）**：若基礎建議（周轉天數／服務水平）高於該商品 GP% 所容許的店舖 DOS 上限，系統自動封頂（同時嚴守貨倉補貨 MOQ **最低 3 件**保底，舊品零銷量則歸零）。
+2. **第二步｜再看 D001 有無貨（分清 RP 與 Buyer 責任）**：同為快流缺貨，**D001 有貨（警示 1A）** 才由 RP 上調急需店 Safety 並補派；**D001 見底（警示 1B）** 則由 Buyer 追貨補池，切忌盲目推高店舖 Safety。
+3. **第三步｜按毛利 × 周轉決定收放**：高 GP 慢流（DOS ≥ 90 日）不可靠高 Safety 掩蓋預測偏差，應收緊至 **Min Display（3 件）**；若遇店舖前線實測確需調整，可經「店舖自行申請 Safety 調整機制」提交實測由 RP 覆核。
+        """
+    )
+
+    st_module.dataframe(
+        build_safety_decision_guide_df(),
+        width="stretch",
+        hide_index=True,
+    )
 
 
 def _resolve_any(avail: set[str], *candidates: str) -> str | None:
@@ -1322,7 +1458,7 @@ def _fmt_for_col(col_name: str) -> str | None:
         return "0.0%"
     if "GMROI" in col_name or col_name in ("反推單位成本",):
         return "#,##0.00"
-    if "DOS" in col_name or "周轉天數" in col_name or "上限天數" in col_name or "Turnday" in col_name:
+    if "DOS" in col_name or "周轉天數" in col_name or "上限天數" in col_name or "Turnday" in col_name or col_name.endswith("(日)"):
         return "#,##0.0"
     if any(k in col_name for k in ("Net Sales", "估算 GP", "庫存成本", "影響金額", "調整資金")):
         return "#,##0"
@@ -1488,6 +1624,27 @@ def generate_excel_gmroi_safety(
         sheet_rows=sheet_rows,
         tips=tips,
     )
+    guide_next_r = ws_guide.max_row + 2
+    tg_val = float(stats.get("target_gmroi", 2.5))
+    dos_ref_df = build_gmroi_dos_reference_df(
+        target_gmroi=tg_val,
+        store_dos_share=float(stats.get("store_dos_share", 0.25)),
+        store_cap_min_days=float(stats.get("store_cap_min_days", 4.0)),
+    )
+    guide_next_r = _write_table_block(
+        ws_guide,
+        dos_ref_df,
+        start_row=guide_next_r,
+        section_title=f"⑤ DOS 上限速查表（按本次目標 GMROI {tg_val:.2f}x 計算：最高平均 DOS ＝ 365 × GP% ÷ ((1 − GP%) × 目標 GMROI)）",
+    )
+    _write_table_block(
+        ws_guide,
+        build_safety_decision_guide_df(),
+        start_row=guide_next_r + 1,
+        section_title="⑥ 如何決定調整 Safety：5 大實戰情境速查決策表",
+    )
+    ws_guide.column_dimensions["D"].width = 24
+    ws_guide.column_dimensions["E"].width = 48
 
     # 2. 紅燈異常總覽 Top N
     _prog(0.25, "產生「紅燈異常總覽」...")

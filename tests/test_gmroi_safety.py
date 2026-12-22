@@ -19,6 +19,8 @@ if str(_ROOT) not in sys.path:
 from modes import MODE_REGISTRY  # noqa: E402
 from modes.gmroi_safety import (  # noqa: E402
     GMROI_SAFETY_MODE_NAME,
+    build_gmroi_dos_reference_df,
+    build_safety_decision_guide_df,
     generate_excel_gmroi_safety,
     transform_gmroi_safety,
 )
@@ -298,3 +300,28 @@ def test_degraded_no_value_increase_only_privacy_and_om_consult_and_excel():
     wb_noraw = load_workbook(bio_noraw)
     assert wb_noraw.sheetnames == expected_sheets
     assert "已略過" in str(wb_noraw["SKU×Shop Safety明細"].cell(row=2, column=1).value)
+
+
+def test_quick_guide_tables_and_excel_guide_sections():
+    dos_df = build_gmroi_dos_reference_df(target_gmroi=2.5, store_dos_share=0.25, store_cap_min_days=4.0)
+    assert len(dos_df) == 6
+    row_15 = dos_df.loc[np.isclose(dos_df["估算 GP%"], 0.15)].iloc[0]
+    assert row_15["全線最高 DOS 上限 (日)"] == pytest.approx(25.8, abs=0.1)
+    assert row_15["店舖 Safety 上限 (日)"] == pytest.approx(6.4, abs=0.1)
+
+    guide_df = build_safety_decision_guide_df()
+    assert len(guide_df) == 5
+    joined_txt = " ".join(guide_df.astype(str).to_numpy().ravel())
+    assert "門市" not in joined_txt
+    assert "門店" not in joined_txt
+
+    df = pd.DataFrame([_make_row("SKU_G1", "S1")])
+    bundle, _ = transform_gmroi_safety(df, data_date=datetime.date(2026, 12, 15))
+    wb = load_workbook(generate_excel_gmroi_safety(bundle, include_raw=False))
+    guide_text = "\n".join(
+        str(cell.value or "")
+        for row in wb["說明與工作表指引"].iter_rows()
+        for cell in row
+    )
+    assert "DOS 上限速查表" in guide_text
+    assert "如何決定調整 Safety" in guide_text

@@ -114,6 +114,7 @@ from transformer import (
     render_gmroi_guide_streamlit,
     GMROI_SAFETY_MODE_NAME,
     GMROI_ROLE_ORDER,
+    render_gmroi_safety_quick_guide,
     transform_gmroi_safety, generate_excel_gmroi_safety,
 )
 import time
@@ -6057,6 +6058,17 @@ if uploaded_file is not None:
                 with _ga14:
                     _gmroi_ss_momentum = st.checkbox("啟用月銷動能趨勢微調（修正 P90D 滯後）", value=False, key="gmroi_ss_mom")
 
+            with st.expander(
+                "📘 簡約解讀：什麼是 GMROI、DOS 上限與如何決定調整 Safety？",
+                expanded=False,
+            ):
+                render_gmroi_safety_quick_guide(
+                    st,
+                    target_gmroi=_gmroi_ss_target_gmroi,
+                    store_dos_share=_gmroi_ss_store_dos_share,
+                    store_cap_min_days=_gmroi_ss_store_min_days,
+                )
+
         _ndclr_receiver_floor = 0
         _ndclr_merge_lines = False
         if mode == _OP90DT_MODE:
@@ -10321,6 +10333,13 @@ if uploaded_file is not None:
                 st.dataframe(_dt_df.head(200).rename(columns=_display_safety_header), width="stretch", hide_index=True)
 
             with _gt7:
+                render_gmroi_safety_quick_guide(
+                    st,
+                    target_gmroi=float(_gst.get("target_gmroi", 2.5)),
+                    store_dos_share=float(_gst.get("store_dos_share", 0.25)),
+                    store_cap_min_days=float(_gst.get("store_cap_min_days", 4.0)),
+                )
+                st.markdown("---")
                 st.markdown("""
 ### 📑 Excel 7 張工作表用途說明
 1. **`說明與工作表指引`**：列出本次執行參數、GMROI DOS 反推公式、4 大紅燈門檻、RP / Buyer / 店舖三方月度分工與所有工作表用途導讀。
