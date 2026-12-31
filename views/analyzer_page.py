@@ -5792,7 +5792,8 @@ if uploaded_file is not None:
         _smart_s4_max_qty = 10
         _smart_sales_basis = "p90d"
         _smart_protect_new = True
-        _smart_max_recv = None
+        _smart_max_recv = 2
+        _smart_consolidate_pairs = True
         _smart_avoid_single = True
         _smart_avoid_rem1 = True
         _smart_priority_sites_text = ""
@@ -6629,6 +6630,34 @@ if uploaded_file is not None:
                         )
                         _smart_macau_hk_skus = ""
 
+            with st.container(border=True):
+                _max_recv_col1, _max_recv_col2 = st.columns([1.5, 2])
+                with _max_recv_col1:
+                    st.markdown(
+                        '<div style="font-size:14px;font-weight:700;color:#7c2d12;margin-bottom:2px;">📦 轉出店舖出貨次數限制（避免單店成為搬運工，預設最多 2 間）</div>',
+                        unsafe_allow_html=True,
+                    )
+                    _max_recv_opts = {"最多 2 間（推薦）": 2, "最多 3 間": 3, "最多 5 間": 5, "不限": None}
+                    _max_recv_choice = st.selectbox(
+                        "每間轉出店舖每個 SKU 最多轉出至幾間接收店",
+                        options=list(_max_recv_opts.keys()),
+                        index=0,
+                        key="smart_max_recv",
+                        help="硬上限：同一 SKU 內（同 OM＋跨 OM 合計）每間轉出店舖最多只會寄往此數目的接收店；若來源店貨源未用盡，剩餘需求改由其他來源店或跨 OM 補足。",
+                    )
+                    _smart_max_recv = _max_recv_opts[_max_recv_choice]
+                with _max_recv_col2:
+                    _smart_consolidate_pairs = st.checkbox(
+                        "多 SKU 時優先併箱配對（優先複用已配對的「轉出店 → 接收店」路線）",
+                        value=True,
+                        key="smart_consolidate_pairs",
+                        help="開啟後，當檔案包含多個 SKU 時，在守住關注優先店與緊急 0 庫存店的前提下，優先沿用同批次先前 SKU 已建立的轉出→接收店路線，減少每間店的總打包對象數；單一 SKU 時不影響原排序。",
+                    )
+                    st.caption(
+                        "單一 SKU 時嚴格限制每間轉出店最多出貨至所選店數（預設最多 2 間）；"
+                        "多 SKU 時配合併箱配對偏好，優先讓同一轉出店對相同接收店集中出貨。"
+                    )
+
             with st.expander("⚙️ 步驟二：進階情景微調（已按所選情景自動填好，一般用家無須展開）", expanded=False):
                 st.caption("如需手動覆寫上述情景的個別細節（例如調整均衡天數、低銷最低保底件數或集中上限），可在此微調。")
                 _sc1, _sc2 = st.columns(2)
@@ -6820,14 +6849,7 @@ if uploaded_file is not None:
                         step=1,
                         key="smart_s2_zero_keep",
                     ))
-                    _max_recv_opts = {"不限": None, "最多 2 間": 2, "最多 3 間": 3, "最多 5 間": 5}
-                    _max_recv_choice = st.selectbox(
-                        "每間來源店每個 SKU 最多配對接收店數",
-                        options=list(_max_recv_opts.keys()),
-                        index=0,
-                        key="smart_max_recv",
-                    )
-                    _smart_max_recv = _max_recv_opts[_max_recv_choice]
+                    st.caption("ℹ️ 轉出店舖轉出次數上限與多 SKU 併箱配對已移至上方顯眼設定區。")
                 with _adv2:
                     _smart_priority_sites_text = st.text_area(
                         "⭐ 關注優先店舖（選填，不作轉出且優先接收）",
@@ -7209,6 +7231,7 @@ if uploaded_file is not None:
                         sales_basis=_smart_sales_basis,
                         protect_new_product=_smart_protect_new,
                         max_receive_sites_per_source=_smart_max_recv,
+                        consolidate_multi_sku_pairs=_smart_consolidate_pairs,
                         avoid_single_piece=_smart_avoid_single,
                         avoid_one_remainder=_smart_avoid_rem1,
                         priority_sites=_smart_priority_sites_text,
@@ -8748,6 +8771,10 @@ if uploaded_file is not None:
                     f"運行方式：{smart_run_mode_label(_sst.get('run_mode'))}",
                     f"D001 門檻：> {int(_sst.get('d001_threshold', 0)):,} 件有貨",
                     f"情景分佈：S1({int(_sst.get('s1_skus', 0)):,}) · S2({int(_sst.get('s2_skus', 0)):,}) · S3({int(_sst.get('s3_skus', 0)):,}) · S4({int(_sst.get('s4_skus', 0)):,})",
+                    (
+                        (f"轉出上限：每 SKU 最多 {int(_sst['max_receive_sites_per_source'])} 間" if _sst.get("max_receive_sites_per_source") else "轉出上限：不限")
+                        + (" · 多 SKU 併箱" if _sst.get("consolidate_multi_sku_pairs", True) else "")
+                    ),
                     (
                         "已開啟澳門→香港" + ("（指定 SKU）" if _sst.get("macau_to_hk_skus") else "（全部 SKU）")
                         if _sst.get("allow_macau_to_hk") else "澳門 HD／Windy 不跨港"

@@ -279,10 +279,12 @@ _SMART_SHOP_SUMMARY_COLUMNS = [
     "OM",
     "同OM轉出SKU數",
     "同OM轉出件數",
+    "同OM轉出目標店數",
     "同OM接收SKU數",
     "同OM接收件數",
     "跨OM總轉出SKU數",
     "跨OM總轉出件數",
+    "跨OM總轉出目標店數",
     "跨OM總接收SKU數",
     "跨OM總接收件數",
     "情景1低於Safety違規數",
@@ -1540,6 +1542,7 @@ def _match_phase(
     max_receive_sites_per_source: int | None,
     avoid_single_piece: bool,
     allow_macau_to_hk: bool = False,
+    batch_pair_counts: dict[tuple[str, str], int] | None = None,
 ) -> list[dict[str, Any]]:
     """執行單一階段配對（Phase 1 同 OM 或 Phase 2 跨 OM），回傳本階段產生的轉貨行。"""
     phase_label = _PHASE_SAME_OM if same_om_only else _PHASE_CROSS_OM
@@ -1549,6 +1552,23 @@ def _match_phase(
     active_receivers = [d for d in receivers if d["needed_qty"] > 0]
     if not active_sources or not active_receivers:
         return lines
+
+    def _receivers_for_source(src: dict[str, Any]) -> list[dict[str, Any]]:
+        if not batch_pair_counts:
+            return active_receivers
+        s_key = src["site_key"]
+        if not any(batch_pair_counts.get((s_key, d["site_key"]), 0) > 0 for d in active_receivers):
+            return active_receivers
+        indexed = sorted(
+            enumerate(active_receivers),
+            key=lambda item: (
+                0 if item[1].get("is_priority_site") else (1 if int(item[1].get("tier", 2)) <= 1 else 2),
+                0 if batch_pair_counts.get((s_key, item[1]["site_key"]), 0) > 0 else 1,
+                -batch_pair_counts.get((s_key, item[1]["site_key"]), 0),
+                item[0],
+            ),
+        )
+        return [item[1] for item in indexed]
 
     def _pair_allowed(src: dict[str, Any], dst: dict[str, Any]) -> bool:
         if src["site_key"] == dst["site_key"]:
@@ -1662,8 +1682,13 @@ def _match_phase(
                     if src["transferable_qty"] <= 0:
                         continue
                     sent_dests_this_turn = 0
-                    for dst in active_receivers:
-                        if src["transferable_qty"] <= 0 or sent_dests_this_turn >= max_dests_per_turn:
+                    turn_cap = (
+                        min(max_dests_per_turn, max_receive_sites_per_source)
+                        if max_receive_sites_per_source is not None
+                        else max_dests_per_turn
+                    )
+                    for dst in _receivers_for_source(src):
+                        if src["transferable_qty"] <= 0 or sent_dests_this_turn >= turn_cap:
                             break
                         if dst["needed_qty"] <= 0:
                             continue
@@ -1694,7 +1719,7 @@ def _match_phase(
     for src in active_sources:
         if src["transferable_qty"] <= 0:
             continue
-        for dst in active_receivers:
+        for dst in _receivers_for_source(src):
             if src["transferable_qty"] <= 0:
                 break
             q_rem = remaining_quota.get(dst["site"], 0)
@@ -1713,7 +1738,7 @@ def _match_phase(
     for src in active_sources:
         if src["transferable_qty"] <= 0:
             continue
-        for dst in active_receivers:
+        for dst in _receivers_for_source(src):
             if src["transferable_qty"] <= 0:
                 break
             if dst["needed_qty"] <= 0 or not _pair_allowed(src, dst):
@@ -1976,6 +2001,7 @@ def transform_smart_transfer(
     sales_basis: str = SMART_SALES_P90D,
     protect_new_product: bool = True,
     max_receive_sites_per_source: int | None = None,
+    consolidate_multi_sku_pairs: bool = True,
     avoid_single_piece: bool = True,
     avoid_one_remainder: bool = True,
     priority_sites=None,
@@ -2071,6 +2097,11 @@ def transform_smart_transfer(
             sales_days=meta["sales_days"],
             protect_new_product=bool(protect_new_product),
             max_receive_sites_per_source=max_recv,
+            consolidate_multi_sku_pairs=bool(consolidate_multi_sku_pairs),
+            same_om_max_dests_per_source_sku=0,
+            cross_om_max_dests_per_source_sku=0,
+            same_om_max_dests_per_source_total=0,
+            cross_om_max_dests_per_source_total=0,
             avoid_single_piece=bool(avoid_single_piece),
             avoid_one_remainder=bool(avoid_one_remainder),
             priority_sites=sorted(prio_set),
@@ -2200,7 +2231,7 @@ def transform_smart_transfer(
         "estimated_cost_usd": 0.0,
         "models_used": {},
     }
-    if ai_enabled and norm_run == SMART_RUN_AUTO:
+    if ai_enabled and norm_run == SMART_RUN_AUTO and norm_oos != SMART_OOS_EQUAL_QTY:
         candidates_for_ai: list[tuple[int, str, dict[str, Any]]] = []
         for idx_i, item in enumerate(prepared_skus, start=1):
             if item["d001_net"] > d001_thr:
@@ -2246,6 +2277,11 @@ def transform_smart_transfer(
                 progress_callback=_ai_cb,
             )
             warnings.extend(ai_warns)
+    elif ai_enabled and norm_run == SMART_RUN_AUTO and norm_oos == SMART_OOS_EQUAL_QTY:
+        ai_stats["enabled"] = False
+        warnings.append(
+            "已選用情景 4（均分件數，不看銷量）：AI Decision Model 只協助分流情景 2（平均）與情景 3（集中），本次未呼叫 AI，維持按情景 4 計算。"
+        )
     elif ai_enabled and norm_run != SMART_RUN_AUTO:
         warnings.append("已鎖定單一情景運行：AI Decision Model 只於「全自動情景分流」時為 D001 無貨 SKU 判定策略，本次未呼叫 AI。")
 
@@ -2270,6 +2306,10 @@ def transform_smart_transfer(
     ):
         if s_key not in site_meta_map:
             site_meta_map[s_key] = (s_code, s_name, s_nat, s_om)
+
+    # 批次路線計數表（保持雙軌獨立，用於多 SKU 併箱配對偏好）
+    batch_same_om_pairs: dict[tuple[str, str], int] = {}
+    batch_cross_om_pairs: dict[tuple[str, str], int] = {}
 
     for idx, item in enumerate(prepared_skus):
         if progress_callback and (idx % 200 == 0 or idx == total_skus - 1):
@@ -2368,12 +2408,24 @@ def transform_smart_transfer(
             max_receive_sites_per_source=max_recv,
             avoid_single_piece=bool(avoid_single_piece),
             allow_macau_to_hk=sku_allow_macau_hk,
+            batch_pair_counts=(batch_same_om_pairs if consolidate_multi_sku_pairs else None),
         )
         p1_lines = _post_process_phase_lines(
             p1_lines,
             avoid_single_piece=bool(avoid_single_piece),
             avoid_one_remainder=bool(avoid_one_remainder),
         )
+
+        # 以存活的 Phase 1 行重建已用店舖與來源配對名額，避免被後處理合併的 1 件行殘留佔用
+        transfer_sites = {ln["_src"]["site_key"] for ln in p1_lines if ln["qty"] > 0}
+        receive_sites = {ln["_dst"]["site_key"] for ln in p1_lines if ln["qty"] > 0}
+        source_to_dests = {}
+        for ln in p1_lines:
+            if ln["qty"] > 0:
+                s_k = ln["_src"]["site_key"]
+                d_k = ln["_dst"]["site_key"]
+                source_to_dests.setdefault(s_k, set()).add(d_k)
+                batch_same_om_pairs[(s_k, d_k)] = batch_same_om_pairs.get((s_k, d_k), 0) + 1
 
         # 記錄 Phase 1 完成後的快照統計
         p1_qty = sum(ln["qty"] for ln in p1_lines)
@@ -2395,12 +2447,18 @@ def transform_smart_transfer(
             max_receive_sites_per_source=max_recv,
             avoid_single_piece=bool(avoid_single_piece),
             allow_macau_to_hk=sku_allow_macau_hk,
+            batch_pair_counts=(batch_cross_om_pairs if consolidate_multi_sku_pairs else None),
         )
         p2_lines = _post_process_phase_lines(
             p2_lines,
             avoid_single_piece=bool(avoid_single_piece),
             avoid_one_remainder=bool(avoid_one_remainder),
         )
+        for ln in (p1_lines + p2_lines):
+            if ln["qty"] > 0:
+                s_k = ln["_src"]["site_key"]
+                d_k = ln["_dst"]["site_key"]
+                batch_cross_om_pairs[(s_k, d_k)] = batch_cross_om_pairs.get((s_k, d_k), 0) + 1
 
         p2_qty = sum(ln["qty"] for ln in p2_lines)
         p12_qty = p1_qty + p2_qty
@@ -2522,6 +2580,8 @@ def transform_smart_transfer(
     cross_in_sites = int(plan_cross_om_df["接收 Site Code"].nunique()) if not plan_cross_om_df.empty else 0
 
     s1_violations_total = int(sum(s1_violations_by_site.values()))
+    same_max_dests_sku, same_max_dests_batch = _max_dests_stats(plan_same_om_df)
+    cross_max_dests_sku, cross_max_dests_batch = _max_dests_stats(plan_cross_om_df)
 
     if allow_macau_hk:
         if macau_hk_sku_set:
@@ -2582,6 +2642,17 @@ def transform_smart_transfer(
                 "跨 OM 增量／變化": _macau_compare_note,
                 "說明": "情景 1 所有 RF 轉出店調後「淨庫存＋在途」嚴格不低於 Safety Stock",
             },
+            {
+                "指標": "轉出店最多寄往店數（防搬運工檢核）",
+                "方案 A：純同 OM": f"單 SKU 最多 {same_max_dests_sku} 間（整批最多 {same_max_dests_batch} 間）",
+                "方案 B：跨 OM（同 OM 優先）": f"單 SKU 最多 {cross_max_dests_sku} 間（整批最多 {cross_max_dests_batch} 間）",
+                "跨 OM 增量／變化": f"硬上限：每 SKU 最多 {max_recv} 間" if max_recv else "未設硬上限（不限）",
+                "說明": (
+                    "每間轉出店舖在同一 SKU 內嚴格不超過上限店數；多 SKU 時優先併箱複用已配對路線"
+                    if consolidate_multi_sku_pairs
+                    else "每間轉出店舖在同一 SKU 內嚴格不超過上限店數"
+                ),
+            },
         ],
         columns=_SMART_COMPARE_COLUMNS,
     )
@@ -2632,6 +2703,11 @@ def transform_smart_transfer(
         "sales_days": meta["sales_days"],
         "protect_new_product": bool(protect_new_product),
         "max_receive_sites_per_source": max_recv,
+        "consolidate_multi_sku_pairs": bool(consolidate_multi_sku_pairs),
+        "same_om_max_dests_per_source_sku": same_max_dests_sku,
+        "cross_om_max_dests_per_source_sku": cross_max_dests_sku,
+        "same_om_max_dests_per_source_total": same_max_dests_batch,
+        "cross_om_max_dests_per_source_total": cross_max_dests_batch,
         "avoid_single_piece": bool(avoid_single_piece),
         "avoid_one_remainder": bool(avoid_one_remainder),
         "priority_sites": sorted(prio_set),
@@ -2704,24 +2780,43 @@ def _empty_bundle(**params) -> dict[str, Any]:
     }
 
 
+def _max_dests_stats(plan_df: pd.DataFrame) -> tuple[int, int]:
+    """回傳 (單一 SKU 轉出店最多寄往店數, 整批單一轉出店最多寄往不同店數)。"""
+    if plan_df.empty:
+        return 0, 0
+    src_norm = plan_df["轉出 Site Code"].astype(str).str.upper()
+    dst_norm = plan_df["接收 Site Code"].astype(str).str.upper()
+    sku_norm = plan_df["SKU"].astype(str)
+    per_sku = dst_norm.groupby([sku_norm, src_norm], sort=False).nunique()
+    per_batch = dst_norm.groupby(src_norm, sort=False).nunique()
+    return int(per_sku.max()) if not per_sku.empty else 0, int(per_batch.max()) if not per_batch.empty else 0
+
+
 def _build_shop_summary(
     plan_same_df: pd.DataFrame,
     plan_cross_df: pd.DataFrame,
     site_meta_map: dict[str, tuple[str, str, str, str]],
     s1_violations: dict[str, int],
 ) -> pd.DataFrame:
-    def _agg(df: pd.DataFrame, site_col: str) -> dict[str, tuple[int, int]]:
+    def _agg(df: pd.DataFrame, site_col: str, dest_col: str | None = None) -> dict[str, tuple[int, int, int]]:
         if df.empty:
             return {}
-        g = df.groupby(df[site_col].str.upper(), sort=False).agg(
+        df_tmp = pd.DataFrame({
+            "_key": df[site_col].astype(str).str.upper(),
+            "SKU": df["SKU"],
+            "qty": df["轉貨數量 (件)"],
+            "_dst": df[dest_col].astype(str).str.upper() if dest_col else "",
+        })
+        g = df_tmp.groupby("_key", sort=False).agg(
             skus=("SKU", "nunique"),
-            qty=("轉貨數量 (件)", "sum"),
+            qty=("qty", "sum"),
+            dests=("_dst", "nunique"),
         )
-        return {k: (int(v.skus), int(v.qty)) for k, v in g.iterrows()}
+        return {k: (int(v.skus), int(v.qty), int(v.dests) if dest_col else 0) for k, v in g.iterrows()}
 
-    same_out = _agg(plan_same_df, "轉出 Site Code")
+    same_out = _agg(plan_same_df, "轉出 Site Code", "接收 Site Code")
     same_in = _agg(plan_same_df, "接收 Site Code")
-    cross_out = _agg(plan_cross_df, "轉出 Site Code")
+    cross_out = _agg(plan_cross_df, "轉出 Site Code", "接收 Site Code")
     cross_in = _agg(plan_cross_df, "接收 Site Code")
 
     involved = sorted(
@@ -2730,10 +2825,10 @@ def _build_shop_summary(
     rows = []
     for sk in involved:
         s_code, s_name, s_nat, s_om = site_meta_map.get(sk, (sk, "", "", ""))
-        so_sku, so_qty = same_out.get(sk, (0, 0))
-        si_sku, si_qty = same_in.get(sk, (0, 0))
-        co_sku, co_qty = cross_out.get(sk, (0, 0))
-        ci_sku, ci_qty = cross_in.get(sk, (0, 0))
+        so_sku, so_qty, so_dests = same_out.get(sk, (0, 0, 0))
+        si_sku, si_qty, _ = same_in.get(sk, (0, 0, 0))
+        co_sku, co_qty, co_dests = cross_out.get(sk, (0, 0, 0))
+        ci_sku, ci_qty, _ = cross_in.get(sk, (0, 0, 0))
         rows.append({
             "Site Code": s_code,
             "Shop Name": s_name,
@@ -2741,10 +2836,12 @@ def _build_shop_summary(
             "OM": s_om,
             "同OM轉出SKU數": so_sku,
             "同OM轉出件數": so_qty,
+            "同OM轉出目標店數": so_dests,
             "同OM接收SKU數": si_sku,
             "同OM接收件數": si_qty,
             "跨OM總轉出SKU數": co_sku,
             "跨OM總轉出件數": co_qty,
+            "跨OM總轉出目標店數": co_dests,
             "跨OM總接收SKU數": ci_sku,
             "跨OM總接收件數": ci_qty,
             "情景1低於Safety違規數": int(s1_violations.get(sk, 0)),
@@ -2916,6 +3013,7 @@ def generate_excel_smart_transfer(
             _macau_desc = "已開啟「允許澳門調貨至香港」選項：全部 SKU 可由澳門 HD／Windy 來源調往香港 HA／HB／HC"
     else:
         _macau_desc = "已啟用（HD 店舖禁止調往香港 HA／HB／HC；Windy 來源只限 Windy 內部流轉）"
+    _max_recv_val = stats.get("max_receive_sites_per_source")
     _params = [
         ("運行模式", smart_run_mode_label(stats.get("run_mode"))),
         ("AI Decision Model 情景路由", _ai_summary),
@@ -2925,6 +3023,8 @@ def generate_excel_smart_transfer(
         ("情景 2 破 Safety 保底", f"有銷量低銷 RF 店最低保留 {int(stats.get('s2_min_keep', _DEFAULT_S2_MIN_KEEP))} 件；均衡水位上限 {int(stats.get('balance_cap_days', _DEFAULT_BALANCE_CAP_DAYS))} 日；零銷 RF 留 {int(stats.get('s2_zero_sales_keep', 0))} 件"),
         ("情景 3 集中強度", smart_s3_intensity_label(stats.get("s3_intensity"))),
         ("情景 4 均分件數上限", f"{int(stats.get('s4_max_qty', _DEFAULT_S4_MAX_QTY))} 件（D001 無貨不看銷量按件數拉平；總可用 ≥ 此值不接收；未開業新店不參與）"),
+        ("轉出店轉出上限（每 SKU）", f"最多 {int(_max_recv_val)} 間接收店（硬上限，同 OM＋跨 OM 合計）" if _max_recv_val else "不限（可自由配對多間接收店）"),
+        ("多 SKU 併箱配對偏好", "已開啟（多 SKU 時優先複用已配對的轉出店→接收店路線）" if stats.get("consolidate_multi_sku_pairs", True) else "未開啟"),
         ("銷量計算口徑", f"{smart_sales_basis_label(stats.get('sales_basis'))}（分母 {int(stats.get('sales_days', 90))} 日）"),
         ("澳門／香港區域限制", _macau_desc),
         ("關注優先店舖", "、".join(prio_list) if prio_list else "未指定"),
@@ -2936,8 +3036,8 @@ def generate_excel_smart_transfer(
         "【情景 1：D001 有貨 — 嚴守 Safety 均衡調撥】ND 店全數優先轉出；RF 來源店以「總可用庫存（淨庫存＋在途）」計入底線，調出後總可用庫存嚴格不低於 Adj. Safety Stock，杜絕調出後又觸發自動返貨。接收端以水位拉平法平均分配。",
         "【情景 2：D001 無貨 — 破 Safety 均衡調撥】倉庫無返貨來源，打破 Safety 限制，改以全線 RF 池均衡周轉天數作水位拉平；有銷量低銷店舖預設保留最低 2 件陳列保底，零銷售 RF 店（非 90 天內新品）預設全數轉出。",
         "【情景 3：D001 無貨 — 集中銷售調撥】ND 與無銷售 RF 店全數轉出（新品保護可開關）；低銷售 RF 店依「標準集中」（極低銷全出、一般低銷取 Safety×50% 與 7 日銷量較小值保留）或「極致集中」盡量轉出，按 transfer_rules 階梯集中配給高銷量 RF 店舖。",
-        "【情景 4：D001 無貨 — 均分件數（不看銷量）】以件數拉平全線存貨（目標＝min(上限件數, 全線店均件數)，預設上限 10 件）：已達上限件數的店舖不論銷量高低一律不接收；只抽調高於目標件數的店舖（低於上限絕不抽貨）；同層級轉出店按周轉天數（Turnday）由高至低排序出貨，並輪流出貨（每間店每輪最多出給 2 間接收店便輪到下一間）；0 銷量 RF 店不接收（超過上限才轉出）；ND 維持正常限制（只出不進）；未開業新店不參與調撥。",
-        "【安全守衛與後處理】同 SKU 最高銷量 RF 店不作轉出；ND 永不接收；0 銷量店不接收；同一店舖不兼任轉出與接收；Shop Blocked Qty (CM) 已預先扣減；後處理消除 1 件零碎轉貨並避免來源剩 1 件（情景 1 帶 Cap Guard，零違規）。",
+        "【情景 4：D001 無貨 — 均分件數（不看銷量）】以件數拉平全線存貨（目標＝min(上限件數, 全線店均件數)，預設上限 10 件）：已達上限件數的店舖不論銷量高低一律不接收；有銷量 RF 店只抽高於目標件數部分（低於或等於目標件數不抽貨）；同層級轉出店按周轉天數（Turnday）由高至低排序出貨，並輪流出貨（每間店每輪最多出給 2 間接收店便輪到下一間）；0 銷量 RF 店不接收（低於或等於上限不抽貨，超過上限才轉出）；ND 維持正常限制（只出不進）；未開業新店不參與調撥。",
+        "【安全守衛與後處理】同 SKU 最高銷量 RF 店不作轉出；ND 永不接收；0 銷量店不接收；同一店舖不兼任轉出與接收；Shop Blocked Qty (CM) 已預先扣減；可設每間轉出店舖每個 SKU 最多轉出至幾間接收店（預設最多 2 間硬上限，同 OM＋跨 OM 合計，避免單店做搬運工），多 SKU 時優先併箱複用已配對路線；後處理消除 1 件零碎轉貨並避免來源剩 1 件（情景 1 帶 Cap Guard，零違規）。",
     ]
     if stats.get("allow_macau_to_hk"):
         _logic.append(

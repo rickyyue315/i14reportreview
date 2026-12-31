@@ -932,3 +932,231 @@ def test_s4_round_robin_wraps_back_for_second_round():
     ]
     recv_qty = plan.groupby("接收 Site Code")["轉貨數量 (件)"].sum().to_dict()
     assert recv_qty == {"HA04": 5, "HA05": 5, "HA06": 5, "HA07": 5, "HA08": 5}
+
+
+def test_s4_auto_skips_openrouter_ai_and_keeps_scenario_4():
+    """全自動分流 + oos_strategy='equal_qty' 時不可被 OpenRouter AI 靜默覆寫為情景 2／3，並更新說明頁文字。"""
+    df = _make_df([
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 20, "Sold Qty (P90D)": 10},
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 0,
+         "Shop Stock Qty (CM)": 0, "Sold Qty (P90D)": 80},
+    ])
+    calls = []
+
+    def _mock_ai(**kwargs):
+        calls.append(kwargs)
+        return {
+            "model": kwargs.get("model", "mock"),
+            "usage": {"prompt_tokens": 100},
+            "answers": {
+                "oos_strategy": {"choice": "concentrate", "confidence": 0.99},
+                "concentrate_intensity": {"choice": "aggressive", "confidence": 0.99},
+                "recommend_cross_om": {"noul": 0.99, "confidence": 0.99},
+            },
+        }
+
+    bundle, warns = transform_smart_transfer(
+        df,
+        run_mode="auto",
+        oos_strategy="equal_qty",
+        s4_max_qty=10,
+        ai_enabled=True,
+        ai_api_key="sk-test",
+        ai_request_fn=_mock_ai,
+    )
+    assert len(calls) == 0
+    assert bundle["stats"]["ai"]["enabled"] is False
+    assert bundle["stats"]["s4_skus"] == 1
+    assert bundle["sku_compare_df"].iloc[0]["套用情景"] == SMART_SCENARIO_S4
+    assert any("情景 4" in w and "未呼叫 AI" in w for w in warns)
+
+    buf = generate_excel_smart_transfer(bundle)
+    wb = openpyxl.load_workbook(buf, read_only=True, data_only=True)
+    try:
+        guide_texts = []
+        ws = wb["說明"]
+        for row in ws.iter_rows(values_only=True):
+            for val in row:
+                if isinstance(val, str):
+                    guide_texts.append(val)
+    finally:
+        wb.close()
+    joined = "\n".join(guide_texts)
+    assert "有銷量 RF 店只抽高於目標件數部分" in joined
+    assert "低於上限絕不抽貨" not in joined
+
+
+# ─── 轉出店舖出貨次數硬上限（最多 N 間）＋ 多 SKU 併箱配對 ────────────────────
+
+def test_max_receive_sites_per_source_hard_cap_same_and_cross_om():
+    """max_receive_sites_per_source=2 在情景 1/2/3/4 皆為嚴格硬上限（同 OM＋跨 OM 合計 <= 2）。"""
+    # 場景 A：同 OM 內 1 間大來源店足夠應付 3 間接收店，但因硬上限=2，剩餘由第 2 間來源店接手，達 100% 滿足
+    df_two_src = _make_df([
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "ND", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 20, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "ND", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"Site Code": "HA03", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 30},
+        {"Site Code": "HA04", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 30},
+        {"Site Code": "HA05", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 30},
+    ])
+    for rm in ("s1", "s2", "s3", "s4"):
+        bundle, _ = transform_smart_transfer(
+            df_two_src,
+            run_mode=rm,
+            max_receive_sites_per_source=2,
+            avoid_one_remainder=False,
+        )
+        cross = bundle["plan_cross_om_df"]
+        assert not cross.empty
+        out_counts = cross.groupby("轉出 Site Code")["接收 Site Code"].nunique()
+        assert int(out_counts.max()) <= 2
+        assert bundle["stats"]["cross_om_max_dests_per_source_sku"] <= 2
+
+    # 場景 B：單一來源店同時參與 Phase 1 (1 間) 與 Phase 2 (2 間缺口)，合計仍嚴格 <= 2 間
+    df_cross = _make_df([
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "ND", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 30, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 30},
+        {"Site Code": "HB01", "OM": "EVA", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 30},
+        {"Site Code": "HB02", "OM": "EVA", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 5, "Sold Qty (P90D)": 30},
+    ])
+    b_cross, _ = transform_smart_transfer(
+        df_cross,
+        run_mode="s1",
+        max_receive_sites_per_source=2,
+        avoid_one_remainder=False,
+    )
+    cross_df = b_cross["plan_cross_om_df"]
+    assert cross_df[cross_df["轉出 Site Code"] == "HA01"]["接收 Site Code"].nunique() == 2
+    assert len(b_cross["plan_same_om_df"]) == 1
+    assert len(b_cross["plan_cross_delta_df"]) == 1
+
+
+def test_post_process_removed_line_frees_source_dest_slot_for_phase2():
+    """Phase 1 後處理合併移除 1 件行後，應同步釋放該來源店的配對名額，不殘留佔用上限。"""
+    from modes.transfer_smart import _match_phase, _post_process_phase_lines
+
+    src = {
+        "sku": "100000000001", "brand": "B", "buyer": "U", "sku_desc": "D", "mch1": "M", "mch2": "M2",
+        "supply_source": "Warehouse", "site": "HA01", "site_key": "HA01", "name": "店1",
+        "nature": "Tourist", "nature_key": "tourist", "om": "IVY", "om_key": "IVY", "rp": "ND",
+        "net_stock": 12, "in_transit": 0, "total_avail": 12, "safety": 0, "p90d": 0, "sales": 0.0,
+        "daily_sales": 0.0, "d001_net": 0, "d001_po": 0, "is_true_zero": False, "is_new": False,
+        "is_unopened": False, "tier": 0, "source_type": "ND零銷轉出", "initial_transferable": 12,
+        "transferable_qty": 2, "safety_floor_strict": False, "floor_avail": 0, "transferred_out": 10,
+    }
+    dst_main = {
+        "site": "HA02", "site_key": "HA02", "om": "IVY", "om_key": "IVY", "sales": 90.0,
+        "received_in": 9, "needed_qty": 2, "is_priority_site": False,
+    }
+    dst_single = {
+        "site": "HA03", "site_key": "HA03", "om": "IVY", "om_key": "IVY", "sales": 3.0,
+        "received_in": 1, "needed_qty": 0, "is_priority_site": False,
+    }
+    dst_cross = {
+        "sku": "100000000001", "brand": "B", "buyer": "U", "sku_desc": "D", "mch1": "M", "mch2": "M2",
+        "supply_source": "Warehouse", "site": "HB01", "site_key": "HB01", "name": "店B1",
+        "nature": "Tourist", "nature_key": "tourist", "om": "EVA", "om_key": "EVA", "rp": "RF",
+        "net_stock": 0, "in_transit": 0, "total_avail": 0, "safety": 4, "p90d": 30, "sales": 30.0,
+        "daily_sales": 30.0 / 90.0, "d001_net": 0, "d001_po": 0, "is_true_zero": False, "is_new": False,
+        "is_unopened": False, "tier": 1, "dest_type": "緊急缺貨(0庫存)", "is_priority_site": False,
+        "initial_needed": 2, "needed_qty": 2, "target_qty": 2, "received_in": 0,
+    }
+    p1_lines = [
+        {"_src": src, "_dst": dst_main, "scenario_code": "s2", "scenario_label": SMART_SCENARIO_S2, "phase": "同OM優先", "qty": 9},
+        {"_src": src, "_dst": dst_single, "scenario_code": "s2", "scenario_label": SMART_SCENARIO_S2, "phase": "同OM優先", "qty": 1},
+    ]
+    p1_lines = _post_process_phase_lines(p1_lines, avoid_single_piece=True, avoid_one_remainder=False)
+    assert len(p1_lines) == 1
+    assert p1_lines[0]["_dst"]["site"] == "HA02"
+
+    # 重建 source_to_dests 後，HA01 僅佔用 1 個名額（HA02），Phase 2 應可再配給 HB01（合計 2 間 <= 上限 2）
+    transfer_sites = {ln["_src"]["site_key"] for ln in p1_lines if ln["qty"] > 0}
+    receive_sites = {ln["_dst"]["site_key"] for ln in p1_lines if ln["qty"] > 0}
+    source_to_dests: dict[str, set[str]] = {}
+    for ln in p1_lines:
+        if ln["qty"] > 0:
+            source_to_dests.setdefault(ln["_src"]["site_key"], set()).add(ln["_dst"]["site_key"])
+
+    p2_lines = _match_phase(
+        [src],
+        [dst_cross],
+        scenario_code="s2",
+        scenario_label=SMART_SCENARIO_S2,
+        same_om_only=False,
+        transfer_sites=transfer_sites,
+        receive_sites=receive_sites,
+        source_to_dests=source_to_dests,
+        max_receive_sites_per_source=2,
+        avoid_single_piece=True,
+    )
+    assert len(p2_lines) == 1
+    assert p2_lines[0]["_dst"]["site"] == "HB01"
+    assert len(source_to_dests["HA01"]) == 2
+
+
+def test_multi_sku_pair_consolidation_reuses_established_routes():
+    """多 SKU 併箱配對：第 2 個 SKU 優先沿用第 1 個 SKU 的 (轉出店, 接收店) 路線，降低整批打包對象數。"""
+    # 兩個 SKU 結構相同：2 間來源店（HA01, HA02）各可轉出 4 件；4 間同級接收店（HA03..HA06）各缺 2 件。
+    # SKU 1（P90D=40..10）會建立 HA01->{HA03, HA04}、HA02->{HA05, HA06}；
+    # SKU 2 若不併箱（把 HA05, HA06 銷量設高於 HA03, HA04），會改成 HA01->{HA05, HA06}、HA02->{HA03, HA04}（整批每店 4 間）；
+    # 開啟併箱（consolidate_multi_sku_pairs=True）後，SKU 2 應優先複用 HA01->{HA03, HA04} 與 HA02->{HA05, HA06}（整批每店僅 2 間）。
+    rows = [
+        # SKU 1
+        {"SKU": "200000000001", "Site Code": "HA01", "OM": "IVY", "RP Type": "ND", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 4, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"SKU": "200000000001", "Site Code": "HA02", "OM": "IVY", "RP Type": "ND", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 4, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"SKU": "200000000001", "Site Code": "HA03", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 12, "Sold Qty (P90D)": 45},
+        {"SKU": "200000000001", "Site Code": "HA04", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 12, "Sold Qty (P90D)": 40},
+        {"SKU": "200000000001", "Site Code": "HA05", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 12, "Sold Qty (P90D)": 35},
+        {"SKU": "200000000001", "Site Code": "HA06", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 12, "Sold Qty (P90D)": 30},
+        # SKU 2（接收店銷量順序反轉：HA05, HA06 較高，但均屬非緊急一般補貨同層級）
+        {"SKU": "200000000002", "Site Code": "HA01", "OM": "IVY", "RP Type": "ND", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 4, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"SKU": "200000000002", "Site Code": "HA02", "OM": "IVY", "RP Type": "ND", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 4, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"SKU": "200000000002", "Site Code": "HA03", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 12, "Sold Qty (P90D)": 30},
+        {"SKU": "200000000002", "Site Code": "HA04", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 12, "Sold Qty (P90D)": 35},
+        {"SKU": "200000000002", "Site Code": "HA05", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 12, "Sold Qty (P90D)": 45},
+        {"SKU": "200000000002", "Site Code": "HA06", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 12, "Sold Qty (P90D)": 40},
+    ]
+    df = _make_df(rows)
+
+    b_off, _ = transform_smart_transfer(
+        df, run_mode="s1", max_receive_sites_per_source=2, consolidate_multi_sku_pairs=False,
+    )
+    b_on, _ = transform_smart_transfer(
+        df, run_mode="s1", max_receive_sites_per_source=2, consolidate_multi_sku_pairs=True,
+    )
+    assert b_off["stats"]["same_om_max_dests_per_source_total"] == 4
+    assert b_on["stats"]["same_om_max_dests_per_source_total"] == 2
+    assert b_on["stats"]["same_om_qty"] == b_off["stats"]["same_om_qty"] == 16
+
+
+def test_excel_guide_compare_and_shop_summary_show_max_dests_info():
+    """報表「說明」、「方案對比摘要」與「店舖彙總」須顯示轉出上限與實際目標店數。"""
+    df = _make_df([
+        {"Site Code": "HA01", "OM": "IVY", "RP Type": "ND", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 10, "Adj. Safety Stock": 0, "Sold Qty (P90D)": 0},
+        {"Site Code": "HA02", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 4, "Sold Qty (P90D)": 40},
+        {"Site Code": "HA03", "OM": "IVY", "RP Type": "RF", "D001 Net Stock Qty (CM)": 30, "Shop Stock Qty (CM)": 0, "Adj. Safety Stock": 4, "Sold Qty (P90D)": 30},
+    ])
+    bundle, _ = transform_smart_transfer(
+        df, run_mode="s1", max_receive_sites_per_source=2, consolidate_multi_sku_pairs=True,
+    )
+    shop_df = bundle["shop_summary_df"]
+    assert "同OM轉出目標店數" in shop_df.columns
+    assert "跨OM總轉出目標店數" in shop_df.columns
+    ha01_row = shop_df[shop_df["Site Code"] == "HA01"].iloc[0]
+    assert int(ha01_row["同OM轉出目標店數"]) == 2
+    assert int(ha01_row["跨OM總轉出目標店數"]) == 2
+
+    cmp_df = bundle["compare_df"]
+    assert "轉出店最多寄往店數（防搬運工檢核）" in set(cmp_df["指標"])
+
+    buf = generate_excel_smart_transfer(bundle)
+    wb = openpyxl.load_workbook(buf, read_only=True, data_only=True)
+    try:
+        guide_text = "\n".join(
+            str(c) for row in wb["說明"].iter_rows(values_only=True) for c in row if c is not None
+        )
+    finally:
+        wb.close()
+    assert "轉出店轉出上限（每 SKU）" in guide_text
+    assert "最多 2 間接收店" in guide_text
+    assert "多 SKU 併箱配對偏好" in guide_text
