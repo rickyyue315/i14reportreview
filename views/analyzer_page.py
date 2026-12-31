@@ -6785,8 +6785,8 @@ if uploaded_file is not None:
                         if _picked_id == DECISION_MODEL_CUSTOM:
                             _smart_ai_model = st.text_input(
                                 "輸入自訂 OpenRouter Decision Model ID",
-                                value="typesafe/jev-1.14",
-                                placeholder="例如：typesafe/jev-1.14 或 perplexity/pplx-decider-v1.3",
+                                value="typesafe/jev-1.16",
+                                placeholder="例如：typesafe/jev-1.16 或 perplexity/pplx-decider-v1.3",
                                 key="smart_ai_custom_model",
                             ).strip() or DECISION_MODEL_FREE_DEFAULT
                         else:

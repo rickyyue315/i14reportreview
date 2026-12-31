@@ -589,7 +589,7 @@ def test_openrouter_ai_high_and_low_confidence_routing_and_s1_skipped():
         run_mode="auto",
         oos_strategy="balance",
         ai_enabled=True,
-        ai_model="typesafe/jev-1.14",
+        ai_model="typesafe/jev-1.16",
         ai_confidence_threshold=0.70,
         ai_api_key="sk-or-test-key",
         ai_request_fn=_fake_openrouter,
