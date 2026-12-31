@@ -55,7 +55,7 @@ from transformer import (
     _HYBRID_SALES_OOS_DAYS_DEFAULT, _HYBRID_SALES_OOS_DAYS_MIN, _HYBRID_SALES_OOS_DAYS_MAX,
     _HYBRID_SALES_OVERSTOCK_DAYS_DEFAULT, _HYBRID_SALES_OVERSTOCK_DAYS_MIN, _HYBRID_SALES_OVERSTOCK_DAYS_MAX,
     _HYBRID_SALES_OVERSTOCK_MIN_UNITS_DEFAULT, _HYBRID_SALES_OVERSTOCK_MIN_UNITS_MIN, _HYBRID_SALES_OVERSTOCK_MIN_UNITS_MAX,
-    _optimize_input_dtypes, _clear_module_caches,
+    _optimize_input_dtypes, _clear_module_caches, _is_low_memory_mode,
     transform_overstock_p90d, generate_excel_overstock_p90d,
     transform_overstock_p90d_shop, generate_excel_overstock_p90d_shop,
     transform_p90d_transfer, generate_excel_p90d_transfer, build_transfer_candidates, build_mch_options,
@@ -126,18 +126,23 @@ from version import __version__
 from views.analyzer_helpers import (
     SSR_AUTO_PREVIEW_MAX_ROWS,
     SSR_OM_CONSULT_NOTE,
+    TempExcelRef,
     app_last_updated_hkt,
     build_hybrid_params,
     canonical_site_codes,
+    cleanup_excel_ref,
+    download_button_data,
     filter_by_site_code,
     hybrid_params_changed,
     pick_source_sheet,
+    preview_dataframe,
     read_source_excel,
     ssr_build_logic_and_expectation,
     ssr_om_consult_mask,
     ssr_om_consult_summary,
     ssr_resolve_scenario_status,
     ssr_summarize_preview_raw,
+    store_excel_result,
 )
 from views.ui_components import (
     harmonize_metric_color,
@@ -189,6 +194,12 @@ def _release_os_memory():
         pass
 
 
+def _store_excel(state_key: str, buf) -> None:
+    """存入 Excel 匯出結果：低記憶體模式寫入暫存檔，其餘維持 BytesIO；寫入前先清舊暫存檔。"""
+    cleanup_excel_ref(st.session_state.get(state_key))
+    st.session_state[state_key] = store_excel_result(buf, low_memory=_is_low_memory_mode())
+
+
 def _top_download_button(excel_data, prefix, key, *, disabled=False):
     """結果頁置頂下載按鈕（內容與底部下載按鈕相同，免捲動；計算邏輯不變）。"""
     if excel_data is None:
@@ -199,7 +210,7 @@ def _top_download_button(excel_data, prefix, key, *, disabled=False):
         _hk = datetime.now().strftime("%Y%m%d_%H%M")
     st.download_button(
         label=f"📥 下載{prefix}分析報表 (.xlsx)（置頂）",
-        data=excel_data,
+        data=(excel_data.read_bytes if hasattr(excel_data, "read_bytes") else excel_data),
         file_name=f"{prefix}_{_hk}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         type="primary",
@@ -317,6 +328,7 @@ with st.sidebar:
     if st.button("🧹 釋放記憶體", type="primary", width="stretch",
                  help="清除所有快取資料（含 st.cache_data 快取），並移除已上傳的 Excel 檔案，將記憶體歸還系統。清除後需重新上傳檔案。"):
         for _key in list(st.session_state.keys()):
+            cleanup_excel_ref(st.session_state.get(_key))
             del st.session_state[_key]
         st.cache_data.clear()
         _clear_module_caches()
@@ -1342,7 +1354,7 @@ def _render_transfer_results(mode_key: str) -> None:
     hk_time = datetime.now(ZoneInfo("Asia/Hong_Kong")).strftime("%Y%m%d_%H%M")
     st.download_button(
         label=_cfg["bottom_label"],
-        data=_excel_data,
+        data=download_button_data(_excel_data),
         file_name=f"{_cfg['file_prefix']}_{hk_time}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         type="primary",
@@ -1364,7 +1376,7 @@ MODE_KEYS = {
     "Safety Stock Review": {"prefix": "combined_", "processed": False, "summary_df": None, "raw_df": None, "categories": None, "excel_data": None, "warnings": [], "dimension": "nature", "sales_oos_days": _HYBRID_SALES_OOS_DAYS_DEFAULT, "sales_overstock_days": _HYBRID_SALES_OVERSTOCK_DAYS_DEFAULT, "sales_overstock_min_units": _HYBRID_SALES_OVERSTOCK_MIN_UNITS_DEFAULT},
     GMROI_SAFETY_MODE_NAME: {"prefix": "gmroi_ss_", "processed": False, "bundle": None, "excel_data": None, "warnings": []},
 	    "Stock Impact Analysis": {"prefix": "stock_impact_", "processed": False, "summary_brand": None, "summary_buyer": None, "summary_category": None, "sku_diagnosis": None, "inv_distribution": None, "raw_slim": None, "excel_data": None, "warnings": []},
-    "Stock Impact Analysis (簡化)": {"prefix": "stock_impact_simp_", "processed": False, "raw_df": None, "sku_monthly_analysis": None, "sku_soh_summary": None, "excel_data": None, "warnings": []},
+    "Stock Impact Analysis (簡化)": {"prefix": "stock_impact_simp_", "processed": False, "raw_df": None, "raw_slim": None, "sku_monthly_analysis": None, "sku_soh_summary": None, "excel_data": None, "warnings": []},
     "Past 90 Days 0 Sales": {"prefix": "p90ds_", "processed": False, "summary_df": None, "raw_df": None, "excel_data": None, "warnings": []},
     "P90D 0 Sales Review(Shop回覆)": {"prefix": "op90d_", "processed": False, "raw_df": None, "by_shop": None, "top10": None, "by_nature": None, "by_om": None, "by_sku": None, "top_no_sales_sku": None, "by_buyer": None, "blocked_by_sku": None, "excel_data": None, "warnings": [], "include_makeup": False, "breakdown_value": "makeup"},
     "P90D 0 Sales Review(個別店舖)": {"prefix": "op90ds_", "processed": False, "raw_df": None, "by_shop": None, "top10": None, "by_nature": None, "by_om": None, "by_sku": None, "by_buyer": None, "excel_data": None, "warnings": []},
@@ -1399,6 +1411,7 @@ if prev_mode is not None and prev_mode != current_mode:
             if attr == "prefix":
                 continue
             key = f"{cfg['prefix']}{attr}"
+            cleanup_excel_ref(st.session_state.get(key))
             st.session_state[key] = [] if isinstance(default, list) else default
     st.session_state.pop("last_uploaded_key", None)
     st.session_state.pop("ss_preview_cache", None)
@@ -1443,6 +1456,7 @@ def _sync_live_chrome() -> None:
             valid_rows=_vr,
             is_processed=_proc,
             rss_mb=_process_rss_mb(),
+            low_memory=_is_low_memory_mode(),
         )
     with _sb_req_ph.container():
         render_sidebar_required_cols(mode, _M2_SIDEBAR_NOTE)
@@ -1461,6 +1475,7 @@ if uploaded_file is not None:
                 if attr == "prefix":
                     continue
                 key = f"{cfg['prefix']}{attr}"
+                cleanup_excel_ref(st.session_state.get(key))
                 st.session_state[key] = [] if isinstance(default, list) else default
         st.session_state.pop("df_input", None)
         st.session_state.pop("op90dt_sites", None)
@@ -1552,16 +1567,24 @@ if uploaded_file is not None:
         or _counts_cache.get("key") != st.session_state.get("last_uploaded_key")
     ):
         _valid_rows, _excluded_rows = count_valid_source_rows(df_input)
+        _m2_cols = available_m2_stock_columns(df_input)
+        _blocked_info = shop_blocked_qty_summary(df_input)
         st.session_state.valid_row_counts = {
             "key": st.session_state.get("last_uploaded_key"),
             "valid": _valid_rows,
             "excluded": _excluded_rows,
+            "m2_cols": _m2_cols,
+            "blocked_info": _blocked_info,
         }
     else:
-        _valid_rows, _excluded_rows = _counts_cache["valid"], _counts_cache["excluded"]
-
-    _m2_cols = available_m2_stock_columns(df_input)
-    _blocked_info = shop_blocked_qty_summary(df_input)
+        _valid_rows = _counts_cache["valid"]
+        _excluded_rows = _counts_cache["excluded"]
+        _m2_cols = _counts_cache.get("m2_cols")
+        if _m2_cols is None:
+            _m2_cols = available_m2_stock_columns(df_input)
+        _blocked_info = _counts_cache.get("blocked_info")
+        if _blocked_info is None:
+            _blocked_info = shop_blocked_qty_summary(df_input)
 
     st.session_state["_ui_file_name"] = uploaded_file.name
     st.session_state["_ui_valid_rows"] = int(_valid_rows)
@@ -1591,7 +1614,7 @@ if uploaded_file is not None:
     else:
         _skip_raw = st.checkbox(
             "⚡ 略過 RAW 明細工作表（匯出較快、檔案較小）",
-            value=False,
+            value=_is_low_memory_mode(),
             key="perf_skip_raw",
             help="勾選後 Excel 仍保留 RAW 工作表名稱，但只寫入一行說明，不寫入逐列明細。摘要與主表不受影響。",
         )
@@ -2446,7 +2469,8 @@ if uploaded_file is not None:
 
         _p_cache = st.session_state.get("ss_preview_cache")
         _p_hit = isinstance(_p_cache, dict) and (_p_cache.get("key") == _ss_preview_key)
-        _is_auto_preview = len(df_input) <= SSR_AUTO_PREVIEW_MAX_ROWS
+        _low_mem = _is_low_memory_mode()
+        _is_auto_preview = (not _low_mem) and (len(df_input) <= SSR_AUTO_PREVIEW_MAX_ROWS)
 
         with st.container(border=True):
             st.markdown("**🔍 步驟 3：執行前本檔試算預計結果（與正式執行同一引擎）**")
@@ -2460,10 +2484,16 @@ if uploaded_file is not None:
                     except Exception as _pe:
                         st.warning(f"⚠️ 執行前試算暫時未能完成（{_pe}），仍可直接按下方按鈕執行完整分析。")
                 else:
-                    st.caption(
-                        f"本檔共 **{len(df_input):,} 列**（超過 {SSR_AUTO_PREVIEW_MAX_ROWS:,} 列自動試算門檻）；"
-                        "為免切換情境卡時延遲，可按下方按鈕快速試算預計結果，或直接執行完整報表。"
-                    )
+                    if _low_mem:
+                        st.caption(
+                            f"⚡ 低記憶體模式：本檔共 **{len(df_input):,} 列**，為節省記憶體不自動試算；"
+                            "可按下方按鈕試算預計結果，或直接執行完整報表。"
+                        )
+                    else:
+                        st.caption(
+                            f"本檔共 **{len(df_input):,} 列**（超過 {SSR_AUTO_PREVIEW_MAX_ROWS:,} 列自動試算門檻）；"
+                            "為免切換情境卡時延遲，可按下方按鈕快速試算預計結果，或直接執行完整報表。"
+                        )
                     if st.button("🔍 試算本檔預計結果", key="ss_btn_manual_preview", type="secondary"):
                         try:
                             with st.spinner("正在試算本檔預計結果（不產生 Excel）..."):
@@ -2838,8 +2868,10 @@ if uploaded_file is not None:
                 st.session_state.combined_summary_df = summary_df
                 st.session_state.combined_raw_df = raw_df
                 st.session_state.combined_categories = categories
-                st.session_state.combined_excel_data = buf
+                _store_excel("combined_excel_data", buf)
                 st.session_state.combined_warnings = _warnings
+                st.session_state.pop("ss_preview_cache", None)
+                _release_os_memory()
                 st.session_state.combined_dimension = _ss_dimension
                 st.session_state.combined_sales_oos_days = _ss_sales_oos
                 st.session_state.combined_sales_overstock_days = _ss_sales_over
@@ -3127,12 +3159,10 @@ if uploaded_file is not None:
                 _ss_show_pivot(_ss_shop_tab)
 
             with tab2:
-                by_shop_df = summary_df  # placeholder, real by_shop is built in excel gen
-                _raw_for_shop = raw_df.copy()
                 _by_shop_display = None
                 try:
                     from transformer import _build_combined_by_shop_summary
-                    _by_shop_display = _build_combined_by_shop_summary(_raw_for_shop)
+                    _by_shop_display = _build_combined_by_shop_summary(raw_df)
                 except Exception:
                     pass
                 render_table_guide_card(
@@ -3219,20 +3249,26 @@ if uploaded_file is not None:
                             f"⚠️ 本表涉及 {'、'.join(_om_hit_sites)} 建議加大 Safety："
                             "需要特別留意，最好先向相關 OM 查詢。"
                         )
-                    st.dataframe(_ss_issue_disp, width='stretch', hide_index=True)
+                    _ss_iss_view, _ss_iss_trunc = preview_dataframe(_ss_issue_disp, limit=500, low_memory=_is_low_memory_mode())
+                    st.dataframe(_ss_iss_view, width='stretch', hide_index=True)
+                    if _ss_iss_trunc:
+                        st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(_ss_issue_disp):,} 列；完整明細請下載 Excel 報表）")
                 else:
                     st.info("無符合資料")
 
             with tab4:
-                _filtered_raw = raw_df.copy()
-                if selected_site_code != "全部" and "Site Code" in _filtered_raw.columns:
-                    _filtered_raw = filter_by_site_code(_filtered_raw, selected_site_code)
-                # 隱藏內部欄（如保底偵測旗標），只顯示使用者可見欄位
-                _filtered_raw = _filtered_raw[[c for c in _filtered_raw.columns if not str(c).startswith("_")]]
+                _vis_raw_cols = [c for c in raw_df.columns if not str(c).startswith("_")]
+                if selected_site_code != "全部" and "Site Code" in raw_df.columns:
+                    _site_mask = raw_df["Site Code"].fillna("").astype(str).str.strip() == str(selected_site_code).strip()
+                    _filtered_raw_count = int(_site_mask.sum())
+                    _filtered_raw_head = raw_df.loc[_site_mask, _vis_raw_cols].head(50)
+                else:
+                    _filtered_raw_count = len(raw_df)
+                    _filtered_raw_head = raw_df[_vis_raw_cols].head(50)
                 _raw_scope = (
                     f"預覽前 50 筆／全線共 {len(raw_df):,} 筆（完整見 Excel）"
                     if selected_site_code == "全部"
-                    else f"已篩選 Site Code = {selected_site_code}（預覽前 50 筆／該店共 {len(_filtered_raw):,} 筆）"
+                    else f"已篩選 Site Code = {selected_site_code}（預覽前 50 筆／該店共 {_filtered_raw_count:,} 筆）"
                 )
                 render_table_guide_card(
                     "RAW 原始資料庫存明細",
@@ -3241,7 +3277,7 @@ if uploaded_file is not None:
                     audience="進階核對與樞紐分析",
                     scope_text=_raw_scope,
                 )
-                st.dataframe(_filtered_raw.head(50).rename(columns=_display_safety_header), width='stretch')
+                st.dataframe(_filtered_raw_head.rename(columns=_display_safety_header), width='stretch')
 
             st.markdown("<hr class='custom-divider'>", unsafe_allow_html=True)
 
@@ -3250,7 +3286,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載 Safety Stock Review 分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -3862,9 +3898,10 @@ if uploaded_file is not None:
                 st.session_state.hybrid_diagnosis_om = diagnosis_om
                 st.session_state.hybrid_diag_summary = diag_summary
                 st.session_state.hybrid_stats = _stats
-                st.session_state.hybrid_excel_data = buf
+                _store_excel("hybrid_excel_data", buf)
                 st.session_state.hybrid_params = _current_hybrid_params
                 st.session_state.hybrid_warnings = _warnings
+                _release_os_memory()
             except Exception as e:
                 _prog2.empty()
                 _tb = traceback.format_exc()
@@ -4001,7 +4038,10 @@ if uploaded_file is not None:
                     scope_text=f"共 {len(diagnosis):,} 列（Safety 基準 {_hybrid_safety_days_label(applied_hybrid_days)}）" if diagnosis is not None else "無資料",
                 )
                 if diagnosis is not None and not diagnosis.empty:
-                    st.dataframe(diagnosis.rename(columns=_display_safety_header), width='stretch', hide_index=True)
+                    _diag_view, _diag_trunc = preview_dataframe(diagnosis, limit=500, low_memory=_is_low_memory_mode())
+                    st.dataframe(_diag_view.rename(columns=_display_safety_header), width='stretch', hide_index=True)
+                    if _diag_trunc:
+                        st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(diagnosis):,} 列；完整明細請下載 Excel 報表）")
                 else:
                     st.info("無符合資料")
             with tab_diag_om:
@@ -4013,7 +4053,10 @@ if uploaded_file is not None:
                     scope_text=f"共 {len(diagnosis_om):,} 列（Safety 建議不受 OM 限制影響）" if diagnosis_om is not None else "無資料",
                 )
                 if diagnosis_om is not None and not diagnosis_om.empty:
-                    st.dataframe(diagnosis_om.rename(columns=_display_safety_header), width='stretch', hide_index=True)
+                    _diag_om_view, _diag_om_trunc = preview_dataframe(diagnosis_om, limit=500, low_memory=_is_low_memory_mode())
+                    st.dataframe(_diag_om_view.rename(columns=_display_safety_header), width='stretch', hide_index=True)
+                    if _diag_om_trunc:
+                        st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(diagnosis_om):,} 列；完整明細請下載 Excel 報表）")
                 else:
                     st.info("無符合資料")
             _dim_label_applied = _HYBRID_DIMENSION_LABELS.get(applied_hybrid_dimension, "Shop Nature")
@@ -4031,9 +4074,15 @@ if uploaded_file is not None:
                     _skewed = sc_summary[sc_summary["存貨偏重提示"].fillna("").astype(str) != ""] if "存貨偏重提示" in sc_summary.columns else sc_summary.iloc[0:0]
                     if not _skewed.empty:
                         st.markdown(f"**存貨偏重 SKU（{len(_skewed):,} 個）**")
-                        st.dataframe(_style_inventory_skew(_skewed, zero_sales=_hy_zero_on, dimension=applied_hybrid_dimension), width='stretch', hide_index=True)
+                        _skewed_view, _skewed_trunc = preview_dataframe(_skewed, limit=500, low_memory=_is_low_memory_mode())
+                        st.dataframe(_style_inventory_skew(_skewed_view, zero_sales=_hy_zero_on, dimension=applied_hybrid_dimension), width='stretch', hide_index=True)
+                        if _skewed_trunc:
+                            st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(_skewed):,} 列；完整明細請下載 Excel 報表）")
                     st.markdown("**全部 SKU Summary**")
-                    st.dataframe(_style_inventory_skew(sc_summary, zero_sales=_hy_zero_on, dimension=applied_hybrid_dimension), width='stretch', hide_index=True)
+                    _sc_view, _sc_trunc = preview_dataframe(sc_summary, limit=500, low_memory=_is_low_memory_mode())
+                    st.dataframe(_style_inventory_skew(_sc_view, zero_sales=_hy_zero_on, dimension=applied_hybrid_dimension), width='stretch', hide_index=True)
+                    if _sc_trunc:
+                        st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(sc_summary):,} 列；完整明細請下載 Excel 報表）")
                     _hy_zero_txt = "；零銷組庫存佔比大於 0% 以紅底標示（零銷售而仍有存貨，理論上全屬 Overstock）" if _hy_zero_on else ""
                     st.caption(f"共 {len(sc_summary):,} 個 SKU（按 Brand / SKU 排序）；存貨偏重提示 = {_hybrid_skew_hint_text(applied_hybrid_dimension)}；偏重數值以橘色底色加強顯示{_hy_zero_txt}；存貨偏低（{_hybrid_shortage_hint_text(applied_hybrid_dimension)}）以淺藍底標示庫存佔比欄（Excel 同步）。")
                 else:
@@ -4058,7 +4107,10 @@ if uploaded_file is not None:
                 )
                 if _hy_issues is not None and not _hy_issues.empty:
                     _hy_cols = [c for c in _HYBRID_SHOP_ISSUE_COLUMNS if c in _hy_issues.columns]
-                    st.dataframe(_hy_issues[_hy_cols].rename(columns=_display_safety_header), width='stretch', hide_index=True)
+                    _hy_iss_view, _hy_iss_trunc = preview_dataframe(_hy_issues[_hy_cols], limit=500, low_memory=_is_low_memory_mode())
+                    st.dataframe(_hy_iss_view.rename(columns=_display_safety_header), width='stretch', hide_index=True)
+                    if _hy_iss_trunc:
+                        st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(_hy_issues):,} 列；完整明細請下載 Excel 報表）")
                 else:
                     st.info("無符合資料")
             with tab_return:
@@ -4088,7 +4140,10 @@ if uploaded_file is not None:
                         _ret_df = None
                     if _ret_df is not None and not _ret_df.empty:
                         _ret_cols = [c for c in _HYBRID_RETURN_D001_COLUMNS if c in _ret_df.columns]
-                        st.dataframe(_ret_df[_ret_cols].rename(columns=_display_safety_header), width='stretch', hide_index=True)
+                        _ret_view, _ret_trunc = preview_dataframe(_ret_df[_ret_cols], limit=500, low_memory=_is_low_memory_mode())
+                        st.dataframe(_ret_view.rename(columns=_display_safety_header), width='stretch', hide_index=True)
+                        if _ret_trunc:
+                            st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(_ret_df):,} 列；完整明細請下載 Excel 報表）")
                         _ret_sku_n = _ret_df["SKU"].nunique() if "SKU" in _ret_df.columns else 0
                         _ret_total = int(_ret_df[_HYBRID_RETURN_D001_COLUMN].sum())
                         st.caption(
@@ -4196,7 +4251,10 @@ if uploaded_file is not None:
                            "ND 列不作上調，只可下調；以下只列出需要調整的列（設定正常列不佔版面）。")
                 _full_detail = _build_hybrid_full_safety_detail(raw_df)
                 if _full_detail is not None and not _full_detail.empty:
-                    st.dataframe(_full_detail.rename(columns=_display_safety_header), width='stretch', hide_index=True)
+                    _full_view, _full_trunc = preview_dataframe(_full_detail, limit=500, low_memory=_is_low_memory_mode())
+                    st.dataframe(_full_view.rename(columns=_display_safety_header), width='stretch', hide_index=True)
+                    if _full_trunc:
+                        st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(_full_detail):,} 列；完整明細請下載 Excel 報表）")
                     _full_inc = int((stats or {}).get("full_under_rows", 0))
                     _full_dec = int((stats or {}).get("full_over_rows", 0))
                     st.caption(f"共 {len(_full_detail):,} 列需調整（需增加 {_full_inc:,} 列／需減少 {_full_dec:,} 列；"
@@ -4218,7 +4276,10 @@ if uploaded_file is not None:
                     scope_text=f"目前方案：{_dv}（共 {len(_detail_df):,} 筆配對行）",
                 )
                 if not _detail_df.empty:
-                    st.dataframe(_detail_df, width='stretch', hide_index=True)
+                    _det_view, _det_trunc = preview_dataframe(_detail_df, limit=500, low_memory=_is_low_memory_mode())
+                    st.dataframe(_det_view, width='stretch', hide_index=True)
+                    if _det_trunc:
+                        st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(_detail_df):,} 列；完整明細請下載 Excel 報表）")
                 else:
                     st.info("無實際調貨資料")
             with tab_raw:
@@ -4240,7 +4301,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載 Safety Stock x NetStock Review 分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -4319,8 +4380,9 @@ if uploaded_file is not None:
                               "Adj. Safety Stock"]
                 _available = [c for c in _slim_cols if c in raw_df.columns]
                 st.session_state.stock_impact_raw_slim = raw_df[_available].copy() if _available else pd.DataFrame()
-                st.session_state.stock_impact_excel_data = buf
+                _store_excel("stock_impact_excel_data", buf)
                 st.session_state.stock_impact_warnings = _warnings
+                _release_os_memory()
             except Exception as e:
                 _prog2.empty()
                 _tb = traceback.format_exc()
@@ -4603,7 +4665,10 @@ if uploaded_file is not None:
                 if sku_monthly_analysis is not None and not sku_monthly_analysis.empty:
                     low_count = int(sku_monthly_analysis["低存貨"].sum()) if "低存貨" in sku_monthly_analysis.columns else 0
                     st.markdown(f"**共 {len(sku_monthly_analysis):,} 個 SKU** — 🔴 低存貨 SKU: {low_count:,} 個（D001 + Shop Stock < {stock_threshold} 件）")
-                    st.dataframe(sku_monthly_analysis, width='stretch', hide_index=True)
+                    _si_m_view, _si_m_trunc = preview_dataframe(sku_monthly_analysis, limit=500, low_memory=_is_low_memory_mode())
+                    st.dataframe(_si_m_view, width='stretch', hide_index=True)
+                    if _si_m_trunc:
+                        st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(sku_monthly_analysis):,} 列；完整明細請下載 Excel 報表）")
                 else:
                     st.info("無 SKU 月銷量/存量數據")
 
@@ -4639,7 +4704,10 @@ if uploaded_file is not None:
                     d001_restock = int((sku_diagnosis["D001 狀態"] == "倉庫有貨").sum())
                     d001_source = int((sku_diagnosis["D001 狀態"] == "源頭斷貨").sum())
                     st.markdown(f"**共 {len(sku_diagnosis):,} 個缺貨 SKU** — 🟧 補貨問題: {d001_restock:,} 個｜⬜ 源頭斷貨: {d001_source:,} 個")
-                    st.dataframe(sku_diagnosis, width='stretch', hide_index=True)
+                    _si_d_view, _si_d_trunc = preview_dataframe(sku_diagnosis, limit=500, low_memory=_is_low_memory_mode())
+                    st.dataframe(_si_d_view, width='stretch', hide_index=True)
+                    if _si_d_trunc:
+                        st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(sku_diagnosis):,} 列；完整明細請下載 Excel 報表）")
                 else:
                     st.info("無 Tourist / Mix / Non Tourist 缺貨 SKU")
 
@@ -4650,7 +4718,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載缺貨銷售影響分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -4719,13 +4787,13 @@ if uploaded_file is not None:
                 st.session_state.stock_impact_simp_raw_slim = raw_df[_available].copy() if _available else pd.DataFrame()
 
                 del raw_df
-                gc.collect()
 
                 st.session_state.stock_impact_simp_processed = True
                 st.session_state.stock_impact_simp_sku_monthly_analysis = sku_monthly_simp
                 st.session_state.stock_impact_simp_sku_soh_summary = sku_soh_summary
-                st.session_state.stock_impact_simp_excel_data = buf
+                _store_excel("stock_impact_simp_excel_data", buf)
                 st.session_state.stock_impact_simp_warnings = _warnings
+                _release_os_memory()
             except Exception as e:
                 _prog3.empty()
                 _tb = traceback.format_exc()
@@ -4918,7 +4986,10 @@ if uploaded_file is not None:
             if sku_monthly_simp is not None and not sku_monthly_simp.empty:
                 low_count = int(sku_monthly_simp["低存貨"].sum()) if "低存貨" in sku_monthly_simp.columns else 0
                 st.markdown(f"**共 {len(sku_monthly_simp):,} 個 SKU** — 🔴 低存貨 SKU: {low_count:,} 個")
-                st.dataframe(sku_monthly_simp, width='stretch', hide_index=True)
+                _si_s_view, _si_s_trunc = preview_dataframe(sku_monthly_simp, limit=500, low_memory=_is_low_memory_mode())
+                st.dataframe(_si_s_view, width='stretch', hide_index=True)
+                if _si_s_trunc:
+                    st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(sku_monthly_simp):,} 列；完整明細請下載 Excel 報表）")
             else:
                 st.info("無 SKU 月銷量/存量數據")
 
@@ -4929,7 +5000,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載簡化版缺貨銷售影響分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -6962,7 +7033,7 @@ if uploaded_file is not None:
                     st.session_state.summary_df = summary_df
                     st.session_state.raw_df = raw_df
                     st.session_state.categories = categories
-                    st.session_state.excel_data = buf
+                    _store_excel("excel_data", buf)
                     st.session_state.warnings = _warnings
                 elif mode == "Carry SKU Review":
                     summary_left, summary_right, dashboard_df, raw_df, _warnings = transform_carry(
@@ -6976,7 +7047,7 @@ if uploaded_file is not None:
                     st.session_state.carry_summary_right = summary_right
                     st.session_state.carry_dashboard_df = dashboard_df
                     st.session_state.carry_raw_df = raw_df
-                    st.session_state.carry_excel_data = buf
+                    _store_excel("carry_excel_data", buf)
                     st.session_state.carry_warnings = _warnings
                 elif mode == "SKU 精簡 Review":
                     summary_df, raw_df, categories, _warnings = transform_nd(
@@ -6989,7 +7060,7 @@ if uploaded_file is not None:
                     st.session_state.nd_summary_df = summary_df
                     st.session_state.nd_raw_df = raw_df
                     st.session_state.nd_categories = categories
-                    st.session_state.nd_excel_data = buf
+                    _store_excel("nd_excel_data", buf)
                     st.session_state.nd_warnings = _warnings
                 elif mode == "NDRF 月份對比":
                     comparison_by_shop, adj_sst_pivot, mch2_pivot, raw_df, _warnings = transform_ndrf_comparison(
@@ -7009,7 +7080,7 @@ if uploaded_file is not None:
                     st.session_state.ndrf_comp_adj_sst_pivot = adj_sst_pivot
                     st.session_state.ndrf_comp_mch2_pivot = mch2_pivot
                     st.session_state.ndrf_comp_raw_df = raw_df
-                    st.session_state.ndrf_comp_excel_data = buf
+                    _store_excel("ndrf_comp_excel_data", buf)
                     st.session_state.ndrf_comp_warnings = _warnings
                 elif mode == "OOS Review":  # OOS Review
                     summary_df, raw_df, categories, _warnings = transform_oos(
@@ -7028,7 +7099,7 @@ if uploaded_file is not None:
                     st.session_state.oos_summary_df = summary_df
                     st.session_state.oos_raw_df = raw_df
                     st.session_state.oos_categories = categories
-                    st.session_state.oos_excel_data = buf
+                    _store_excel("oos_excel_data", buf)
                     st.session_state.oos_warnings = _warnings
                 elif mode == "Past 90 Days 0 Sales":
                     raw_df, summary_df, _warnings = transform_p90d_zero_sales(
@@ -7040,7 +7111,7 @@ if uploaded_file is not None:
                     st.session_state.p90ds_processed = True
                     st.session_state.p90ds_summary_df = summary_df
                     st.session_state.p90ds_raw_df = raw_df
-                    st.session_state.p90ds_excel_data = buf
+                    _store_excel("p90ds_excel_data", buf)
                     st.session_state.p90ds_warnings = _warnings
                 elif mode == "P90D 0 Sales Review(Shop回覆)":
                     _op90d_breakdown = _op90d_bd_options.get(_op90d_bd_label, "makeup")
@@ -7068,7 +7139,7 @@ if uploaded_file is not None:
                     st.session_state.op90d_top_no_sales_sku = top_no_sales_df
                     st.session_state.op90d_by_buyer = by_buyer_df
                     st.session_state.op90d_blocked_by_sku = blocked_by_sku_df
-                    st.session_state.op90d_excel_data = buf
+                    _store_excel("op90d_excel_data", buf)
                     st.session_state.op90d_warnings = _warnings
                     st.session_state.op90d_breakdown_value = _op90d_breakdown
                 elif mode == "P90D 0 Sales Review(個別店舖)":
@@ -7088,7 +7159,7 @@ if uploaded_file is not None:
                     st.session_state.op90ds_by_om = by_om_df
                     st.session_state.op90ds_by_sku = by_sku_df
                     st.session_state.op90ds_by_buyer = by_buyer_df
-                    st.session_state.op90ds_excel_data = buf
+                    _store_excel("op90ds_excel_data", buf)
                     st.session_state.op90ds_warnings = _warnings
                 elif mode == _OP90DT_MODE:
                     _plan_df, _out_df, _in_df, _sku_df, _mch_df, _stats, _warnings = transform_p90d_transfer(
@@ -7115,7 +7186,7 @@ if uploaded_file is not None:
                     st.session_state.op90dt_sku_df = _sku_df
                     st.session_state.op90dt_mch_df = _mch_df
                     st.session_state.op90dt_stats = _stats
-                    st.session_state.op90dt_excel_data = buf
+                    _store_excel("op90dt_excel_data", buf)
                     st.session_state.op90dt_warnings = _warnings
                 elif mode == _NDTR_MODE:
                     _plan_df, _out_df, _in_df, _sku_df, _mch_df, _stats, _warnings = transform_nd_transfer(
@@ -7143,7 +7214,7 @@ if uploaded_file is not None:
                     st.session_state.ndtr_sku_df = _sku_df
                     st.session_state.ndtr_mch_df = _mch_df
                     st.session_state.ndtr_stats = _stats
-                    st.session_state.ndtr_excel_data = buf
+                    _store_excel("ndtr_excel_data", buf)
                     st.session_state.ndtr_warnings = _warnings
                 elif mode == _NDCLR_MODE:
                     _plan_df, _out_df, _in_df, _sku_df, _mch_df, _stats, _warnings = transform_nd_clear_transfer(
@@ -7184,7 +7255,7 @@ if uploaded_file is not None:
                     st.session_state.ndclr_sku_df = _sku_df
                     st.session_state.ndclr_mch_df = _mch_df
                     st.session_state.ndclr_stats = _stats
-                    st.session_state.ndclr_excel_data = buf
+                    _store_excel("ndclr_excel_data", buf)
                     st.session_state.ndclr_warnings = _warnings
                 elif mode == _FCLR_MODE:
                     _plan_df, _out_df, _in_df, _sku_df, _mch_df, _stats, _warnings = transform_force_clear_transfer(
@@ -7211,7 +7282,7 @@ if uploaded_file is not None:
                     st.session_state.fclr_sku_df = _sku_df
                     st.session_state.fclr_mch_df = _mch_df
                     st.session_state.fclr_stats = _stats
-                    st.session_state.fclr_excel_data = buf
+                    _store_excel("fclr_excel_data", buf)
                     st.session_state.fclr_warnings = _warnings
                 elif mode == _SMART_TR_MODE:
                     _smart_bundle, _warnings = transform_smart_transfer(
@@ -7255,7 +7326,7 @@ if uploaded_file is not None:
                     )
                     st.session_state.smarttr_processed = True
                     st.session_state.smarttr_bundle = _smart_bundle
-                    st.session_state.smarttr_excel_data = buf
+                    _store_excel("smarttr_excel_data", buf)
                     st.session_state.smarttr_warnings = _warnings
                 elif mode == "Stock Checking":
                     raw_df, summary_df, _stats, _warnings = transform_stock_checking(
@@ -7273,7 +7344,7 @@ if uploaded_file is not None:
                     st.session_state.stock_chk_summary_df = summary_df
                     st.session_state.stock_chk_raw_df = raw_df
                     st.session_state.stock_chk_stats = _stats
-                    st.session_state.stock_chk_excel_data = buf
+                    _store_excel("stock_chk_excel_data", buf)
                     st.session_state.stock_chk_warnings = _warnings
                 elif mode == "Safety Stock 月度變化分析":
                     _safm_change, _safm_mch1, _safm_sst, _safm_cross, _safm_shop, _safm_raw, _safm_stats, _warnings = transform_safety_monthly(
@@ -7295,7 +7366,7 @@ if uploaded_file is not None:
                     st.session_state.safm_shop_df = _safm_shop
                     st.session_state.safm_raw_df = _safm_raw
                     st.session_state.safm_stats = _safm_stats
-                    st.session_state.safm_excel_data = buf
+                    _store_excel("safm_excel_data", buf)
                     st.session_state.safm_warnings = _warnings
                 elif mode in _RAW_CONVERT_MODES:
                     raw_df, _warnings = transform_raw_convert(
@@ -7308,7 +7379,7 @@ if uploaded_file is not None:
                     st.session_state.rawc_processed = True
                     st.session_state.rawc_output_mode = mode
                     st.session_state.rawc_raw_df = raw_df
-                    st.session_state.rawc_excel_data = buf
+                    _store_excel("rawc_excel_data", buf)
                     st.session_state.rawc_warnings = _warnings
                 elif mode == _SHOP_SIMPLIFY_MODE:
                     raw_df, _warnings = transform_shop_simplify(
@@ -7324,7 +7395,7 @@ if uploaded_file is not None:
                     st.session_state.shopslim_processed = True
                     st.session_state.shopslim_raw_df = raw_df
                     st.session_state.shopslim_stats = shop_simplify_stats(raw_df, _shopslim_group)
-                    st.session_state.shopslim_excel_data = buf
+                    _store_excel("shopslim_excel_data", buf)
                     st.session_state.shopslim_warnings = _warnings
                 elif mode == _SHOP_SIMPLIFY_SITE_MODE:
                     raw_df, _warnings = transform_shop_simplify_site(
@@ -7362,7 +7433,7 @@ if uploaded_file is not None:
                         primary_site=_primary_actual,
                     )
                     st.session_state.shopslimsite_output_ratio = _shopslimsite_ratio
-                    st.session_state.shopslimsite_excel_data = buf
+                    _store_excel("shopslimsite_excel_data", buf)
                     st.session_state.shopslimsite_warnings = _warnings
                 elif mode == _SKU_ASSORTMENT_MODE:
                     _bundle, _warnings = transform_sku_assortment(
@@ -7383,7 +7454,7 @@ if uploaded_file is not None:
                     buf = generate_excel_sku_assortment(_bundle, progress_callback=_cb_excel)
                     st.session_state.assort_processed = True
                     st.session_state.assort_bundle = _bundle
-                    st.session_state.assort_excel_data = buf
+                    _store_excel("assort_excel_data", buf)
                     st.session_state.assort_warnings = _warnings
                 elif mode == _GMROI_SAFETY_MODE:
                     _bundle, _warnings = transform_gmroi_safety(
@@ -7415,7 +7486,7 @@ if uploaded_file is not None:
                     buf = generate_excel_gmroi_safety(_bundle, include_raw=_include_raw, progress_callback=_cb_excel)
                     st.session_state.gmroi_ss_processed = True
                     st.session_state.gmroi_ss_bundle = _bundle
-                    st.session_state.gmroi_ss_excel_data = buf
+                    _store_excel("gmroi_ss_excel_data", buf)
                     st.session_state.gmroi_ss_warnings = _warnings
             except Exception as e:
                 _prog2.empty()
@@ -7431,7 +7502,7 @@ if uploaded_file is not None:
             _raw_txt = "（已略過 RAW）" if not _include_raw else ""
             st.success(f"🎉 報表產生成功！數據彙總已完成。耗時 {_total_s:.1f} 秒{_raw_txt}{_rss_txt}")
             st.session_state.last_run_seconds = round(_total_s, 2)
-            gc.collect()
+            _release_os_memory()
             if _warnings:
                 for _w in _warnings:
                     st.warning(f"⚠️ {_w}")
@@ -7567,7 +7638,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載完整分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -7704,7 +7775,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載 OOS 分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -7881,7 +7952,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載 SKU 精簡 Review 分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -8018,7 +8089,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載 NDRF 月份對比分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -8185,7 +8256,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載 Carry SKU 分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -8289,7 +8360,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載 Past 90 Days 0 Sales 分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -8580,7 +8651,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載 P90D 0 Sales 分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -8738,7 +8809,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載 P90D 0 Sales 分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -8996,7 +9067,7 @@ if uploaded_file is not None:
             _hk_smart = datetime.now(ZoneInfo("Asia/Hong_Kong")).strftime("%Y%m%d_%H%M")
             st.download_button(
                 label="📥 下載智能情景調撥完整對比報表 (.xlsx)",
-                data=_sexcel,
+                data=download_button_data(_sexcel),
                 file_name=f"I14 智能情景調撥_{_hk_smart}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -9159,7 +9230,10 @@ if uploaded_file is not None:
                 )
                 if _sc_issues is not None and not _sc_issues.empty:
                     _sc_cols = [c for c in _STOCK_CHECKING_SHOP_ISSUE_COLUMNS if c in _sc_issues.columns]
-                    st.dataframe(_sc_issues[_sc_cols], width='stretch', hide_index=True)
+                    _sc_iss_view, _sc_iss_trunc = preview_dataframe(_sc_issues[_sc_cols], limit=500, low_memory=_is_low_memory_mode())
+                    st.dataframe(_sc_iss_view, width='stretch', hide_index=True)
+                    if _sc_iss_trunc:
+                        st.caption(f"⚡ 低記憶體模式：僅預覽前 500 列（共 {len(_sc_issues):,} 列；完整明細請下載 Excel 報表）")
                 else:
                     st.info("無符合資料")
             with tab_raw:
@@ -9181,7 +9255,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載 Stock Checking 分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -9443,7 +9517,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label="📥 下載 Safety Stock 月度變化分析報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -9649,7 +9723,7 @@ if uploaded_file is not None:
             _hk_time_slim = datetime.now(ZoneInfo("Asia/Hong_Kong")).strftime("%Y%m%d_%H%M")
             st.download_button(
                 label=f"📥 下載店舖精簡SKU報表（Top {_pct_used}%{('、' + _window_used) if _value_ok and _window_used else ''}）(.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=f"{_dl_prefix}_{_hk_time_slim}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -9936,7 +10010,7 @@ if uploaded_file is not None:
             _dl_suffix = f"_Top{_pct_used}" + (f"_{_window_used}" if _value_ok and _window_used else "")
             st.download_button(
                 label=f"📥 下載店舖精簡SKU報表（{_scope}、Top {_pct_used}%{('、' + _window_used) if _value_ok and _window_used else ''}）(.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=(
                     f"I14 店舖精簡SKU模式_{_site_tag}{_dl_suffix}"
                     f"{'_多店群組' if _is_group else '_指定店舖'}"
@@ -9999,7 +10073,7 @@ if uploaded_file is not None:
 
             st.download_button(
                 label=f"📥 下載{mode}報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=download_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -10188,7 +10262,7 @@ if uploaded_file is not None:
             _hk_assort = datetime.now(ZoneInfo("Asia/Hong_Kong")).strftime("%Y%m%d_%H%M")
             st.download_button(
                 label="📥 下載 Shop Nature SKU 結構與估算 GMROI 報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=f"{_dl_prefix}_{_hk_assort}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",
@@ -10382,7 +10456,7 @@ if uploaded_file is not None:
             _hk_gmroi_ss = datetime.now(ZoneInfo("Asia/Hong_Kong")).strftime("%Y%m%d_%H%M")
             st.download_button(
                 label="📥 下載 GMROI Safety Review 報表 (.xlsx)",
-                data=excel_data,
+                data=download_button_data(excel_data),
                 file_name=f"{_g_dl_prefix}_{_hk_gmroi_ss}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary",

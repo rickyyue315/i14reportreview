@@ -22,6 +22,7 @@ from modes.common import (
     _auto_width,
     _clean_dataframe,
     _compute_raw_extra_columns,
+    _is_low_memory_mode,
     _iter_header_rows,
     _parse_launch_dates,
     _safe_default_series,
@@ -1178,12 +1179,18 @@ def transform_stock_impact(
         warnings.append("缺少「Item Class」欄位，無法產出 By Item Class 分析")
 
     if _summary_tasks:
-        with ThreadPoolExecutor(max_workers=min(4, len(_summary_tasks))) as _executor:
-            _futures = {
-                _key: _executor.submit(_build_summary_safe, raw, _cols)
+        if _is_low_memory_mode():
+            _results = {
+                _key: _build_summary_safe(raw, _cols)
                 for _key, _cols in _summary_tasks.items()
             }
-            _results = {key: fut.result() for key, fut in _futures.items()}
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(_summary_tasks))) as _executor:
+                _futures = {
+                    _key: _executor.submit(_build_summary_safe, raw, _cols)
+                    for _key, _cols in _summary_tasks.items()
+                }
+                _results = {key: fut.result() for key, fut in _futures.items()}
     else:
         _results = {}
 
@@ -1201,15 +1208,21 @@ def transform_stock_impact(
     # 平行化：同時計算 3 個 SKU-level 分析（彼此獨立，共用 _sku_lookup）。
     # sku_allocation 自 v1.7.1 起取消輸出，不再計算（回傳空表維持解包相容）；
     # 若日後重新啟用，須先補 RF 過濾（其 Tourist 缺貨篩選與 Is Stock Impacted 口徑不一）。
-    with ThreadPoolExecutor(max_workers=3) as _sku_executor:
-        f_diag = _sku_executor.submit(_build_sku_stock_diagnosis, raw, _sku_lookup)
-        f_inv = _sku_executor.submit(_build_inventory_distribution_summary, raw, stock_threshold)
-        f_monthly = _sku_executor.submit(_build_sku_monthly_analysis, raw, stock_threshold, _sku_lookup)
+    if _is_low_memory_mode():
+        sku_diagnosis = _build_sku_stock_diagnosis(raw, _sku_lookup)
+        inv_distribution = _build_inventory_distribution_summary(raw, stock_threshold)
+        sku_monthly_analysis = _build_sku_monthly_analysis(raw, stock_threshold, _sku_lookup)
+    else:
+        with ThreadPoolExecutor(max_workers=3) as _sku_executor:
+            f_diag = _sku_executor.submit(_build_sku_stock_diagnosis, raw, _sku_lookup)
+            f_inv = _sku_executor.submit(_build_inventory_distribution_summary, raw, stock_threshold)
+            f_monthly = _sku_executor.submit(_build_sku_monthly_analysis, raw, stock_threshold, _sku_lookup)
+
+        sku_diagnosis = f_diag.result()
+        inv_distribution = f_inv.result()
+        sku_monthly_analysis = f_monthly.result()
 
     sku_allocation = pd.DataFrame()
-    sku_diagnosis = f_diag.result()
-    inv_distribution = f_inv.result()
-    sku_monthly_analysis = f_monthly.result()
 
     if progress_callback:
         progress_callback(0.75, "轉換完成")

@@ -23,6 +23,7 @@ from modes.common import (
     _cached_shop_names,
     _clean_dataframe,
     _extract_shop_name,
+    _is_low_memory_mode,
     _iter_header_rows,
     _safe_default_series,
     _safe_numeric,
@@ -316,15 +317,20 @@ def transform_carry(
     # 建立 site_to_name 一次，供所有 carry 分析函數共用
     _carry_site_to_name = _build_site_to_name(df)
 
-    # 平行化：同時計算 pivot（Adj. MCH1 + Adj. SST）與 dashboard
-    with ThreadPoolExecutor(max_workers=3) as _executor:
-        f_left = _executor.submit(_build_carry_pivot, df, "Adj. MCH1", _carry_site_to_name) if "Adj. MCH1" in df.columns else None
-        f_right = _executor.submit(_build_carry_pivot, df, "Adj. SST", _carry_site_to_name) if "Adj. SST" in df.columns else None
-        f_dash = _executor.submit(_build_carry_dashboard, df, _carry_site_to_name)
+    # 平行化：同時計算 pivot（Adj. MCH1 + Adj. SST）與 dashboard；低記憶體模式下改為序列執行以壓低峰值 RAM
+    if _is_low_memory_mode():
+        summary_left = _build_carry_pivot(df, "Adj. MCH1", _carry_site_to_name) if "Adj. MCH1" in df.columns else pd.DataFrame()
+        summary_right = _build_carry_pivot(df, "Adj. SST", _carry_site_to_name) if "Adj. SST" in df.columns else pd.DataFrame()
+        dashboard_df = _build_carry_dashboard(df, _carry_site_to_name)
+    else:
+        with ThreadPoolExecutor(max_workers=3) as _executor:
+            f_left = _executor.submit(_build_carry_pivot, df, "Adj. MCH1", _carry_site_to_name) if "Adj. MCH1" in df.columns else None
+            f_right = _executor.submit(_build_carry_pivot, df, "Adj. SST", _carry_site_to_name) if "Adj. SST" in df.columns else None
+            f_dash = _executor.submit(_build_carry_dashboard, df, _carry_site_to_name)
 
-        summary_left = f_left.result() if f_left else pd.DataFrame()
-        summary_right = f_right.result() if f_right else pd.DataFrame()
-        dashboard_df = f_dash.result()
+            summary_left = f_left.result() if f_left else pd.DataFrame()
+            summary_right = f_right.result() if f_right else pd.DataFrame()
+            dashboard_df = f_dash.result()
 
     if progress_callback:
         progress_callback(0.6, "建構分析摘要...")

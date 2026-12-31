@@ -404,6 +404,7 @@ def render_sidebar_workspace_card(
     valid_rows: int | None,
     is_processed: bool,
     rss_mb: float | None,
+    low_memory: bool = False,
 ) -> None:
     """側邊欄頂端：即時工作狀態卡（模式、檔案、行數、階段與記憶體用量）。"""
     if is_processed:
@@ -420,6 +421,11 @@ def render_sidebar_workspace_card(
     rows_disp = f"{int(valid_rows):,} 行" if valid_rows is not None else "—"
     mem_disp = f"{rss_mb:.0f} MB" if rss_mb is not None else "不支援"
     mode_disp = html.escape(current_mode)
+    low_mem_badge = (
+        ' · <span style="color:#0284c7;font-weight:600;">⚡ 低記憶體模式</span>'
+        if low_memory
+        else ""
+    )
 
     st.markdown(
         f'<div class="sidebar-ws-card">'
@@ -430,7 +436,7 @@ def render_sidebar_workspace_card(
         f'<div class="sidebar-ws-row"><span>分析模式</span><b title="{mode_disp}">{mode_disp}</b></div>'
         f'<div class="sidebar-ws-row"><span>來源檔案</span><b class="mono" title="{file_disp}">{file_disp}</b></div>'
         f'<div class="sidebar-ws-row"><span>有效行數</span><b class="mono">{rows_disp}</b></div>'
-        f'<div class="sidebar-ws-mem">記憶體用量 · <b style="color:#0369a1;">{mem_disp}</b></div>'
+        f'<div class="sidebar-ws-mem">記憶體用量 · <b style="color:#0369a1;">{mem_disp}</b>{low_mem_badge}</div>'
         f'</div>',
         unsafe_allow_html=True,
     )

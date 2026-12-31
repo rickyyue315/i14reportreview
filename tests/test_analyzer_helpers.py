@@ -244,10 +244,12 @@ def test_clear_module_caches_clears_safe_sku_lru_cache():
 
 
 def test_is_low_memory_mode_env_var(monkeypatch):
-    """LOW_MEMORY_MODE 未設時為 False（不影響 Railway／Streamlit Cloud），設為 1/true 時啟用。"""
+    """LOW_MEMORY_MODE 未設時按 RENDER / RENDER_SERVICE_ID 自動判斷；Railway／Streamlit Cloud 為 False。"""
     from modes.common import _is_low_memory_mode
 
     monkeypatch.delenv("LOW_MEMORY_MODE", raising=False)
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.delenv("RENDER_SERVICE_ID", raising=False)
     assert _is_low_memory_mode() is False
     for truthy in ("1", "true", "YES", " on "):
         monkeypatch.setenv("LOW_MEMORY_MODE", truthy)
@@ -255,6 +257,18 @@ def test_is_low_memory_mode_env_var(monkeypatch):
     for falsy in ("0", "false", "", "no"):
         monkeypatch.setenv("LOW_MEMORY_MODE", falsy)
         assert _is_low_memory_mode() is False
+
+    # Render 環境自動偵測（未設 LOW_MEMORY_MODE 時）
+    monkeypatch.delenv("LOW_MEMORY_MODE", raising=False)
+    monkeypatch.setenv("RENDER", "true")
+    assert _is_low_memory_mode() is True
+    # 明確設 LOW_MEMORY_MODE=0 可覆寫 Render 自動偵測
+    monkeypatch.setenv("LOW_MEMORY_MODE", "0")
+    assert _is_low_memory_mode() is False
+    monkeypatch.delenv("LOW_MEMORY_MODE", raising=False)
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-abc123")
+    assert _is_low_memory_mode() is True
 
 
 def test_ssr_om_consult_sites_constant():
@@ -360,3 +374,142 @@ def test_openrouter_parse_decision_response_malformed_probabilities():
     assert parsed["s3_intensity"] == "standard"
     assert parsed["s3_confidence"] == 0.0
     assert parsed["recommend_cross_om"] is None
+
+
+def test_ssr_preview_cache_and_target_upload_guards():
+    """回歸驗證：換模式／換檔清理快取與店舖鍵；SSR Target 上載支援 .xls 且錯誤阻擋執行；S4 停用 AI。"""
+    page = Path(__file__).resolve().parents[1] / "views" / "analyzer_page.py"
+    src = page.read_text(encoding="utf-8-sig")
+    assert src.count('st.session_state.pop("ss_preview_cache", None)') >= 2
+    assert 'st.session_state.pop("ndclr_sites", None)' in src
+    assert 'st.session_state.pop("fclr_sites", None)' in src
+    assert '"📄 上載 Target 清單（.xlsx／.xls／.csv）"' in src
+    target_idx = src.index('key="ss_target_file"')
+    assert 'type=["xlsx", "xls", "csv"]' in src[max(0, target_idx - 200):target_idx]
+    assert "disabled=_ss_target_upload_invalid" in src
+    assert '_smart_ai_disabled = (_smart_run_mode != "auto") or (_smart_oos_strategy == "equal_qty")' in src
+    assert "ai_enabled=(_smart_ai_enabled and not _smart_ai_disabled)" in src
+
+
+def test_intern_string_columns_skips_high_cardinality():
+    """高基數唯一欄（如 Item_Shop）在 >=500 列且唯一率 >85% 時略過 intern，低基數欄維持共用物件。"""
+    from modes.common import _intern_string_columns
+
+    n = 600
+    low_vals = ["".join(["Tour", "ist"]) if i % 2 == 0 else "".join(["M", "ix"]) for i in range(n)]
+    high_vals = [f"UNIQUE_ITEM_{i}_" + ("x" * 10) for i in range(n)]
+    df = pd.DataFrame({"Shop Nature": low_vals, "Item_Shop": high_vals})
+    out = _intern_string_columns(df)
+    assert out["Shop Nature"].iloc[0] is out["Shop Nature"].iloc[2]
+    assert list(out["Item_Shop"]) == high_vals
+
+
+def test_temp_excel_ref_store_download_and_cleanup(tmp_path):
+    """store_excel_result：一般模式原樣回傳 BytesIO；低記憶體模式寫暫存檔並支援延遲讀取與清理。"""
+    from views.analyzer_helpers import (
+        TempExcelRef,
+        cleanup_excel_ref,
+        download_button_data,
+        preview_dataframe,
+        store_excel_result,
+    )
+
+    payload = b"PK\x03\x04dummy-xlsx"
+    buf1 = BytesIO(payload)
+    kept = store_excel_result(buf1, low_memory=False, temp_dir=tmp_path)
+    assert kept is buf1
+    assert download_button_data(kept) is buf1
+
+    buf2 = BytesIO(payload)
+    ref = store_excel_result(buf2, low_memory=True, temp_dir=tmp_path)
+    assert isinstance(ref, TempExcelRef)
+    assert ref.path.exists()
+    assert buf2.closed
+    cb = download_button_data(ref)
+    assert callable(cb)
+    assert cb() == payload
+    cleanup_excel_ref(ref)
+    assert not ref.path.exists()
+
+    df = pd.DataFrame({"a": range(10)})
+    full_df, full_trunc = preview_dataframe(df, limit=5, low_memory=False)
+    assert len(full_df) == 10 and full_trunc is False
+    sub_df, sub_trunc = preview_dataframe(df, limit=5, low_memory=True)
+    assert len(sub_df) == 5 and sub_trunc is True
+
+
+def test_write_raw_sheet_rounding_and_skip_extra_cols(monkeypatch):
+    """_write_raw_sheet 維持 Python round(x, 1)、保留 bool/NaN，且已含 Shop Name／SKU Desc 時不重算。"""
+    from openpyxl import Workbook
+    import modes.common as common_mod
+
+    called = []
+    orig = common_mod._compute_raw_extra_columns
+
+    def _spy(df):
+        called.append(len(df))
+        return orig(df)
+
+    monkeypatch.setattr(common_mod, "_compute_raw_extra_columns", _spy)
+    df = pd.DataFrame({
+        "SKU": ["1001", "1002"],
+        "Shop Name": ["旺角", "尖沙咀"],
+        "SKU Desc": ["A", "B"],
+        "Qty": [43.85, float("nan")],
+        "Flag": [True, False],
+    })
+    wb = Workbook()
+    ws = wb.active
+    common_mod._write_raw_sheet(ws, df)
+    assert called == []
+    assert ws.cell(2, 4).value == 43.9
+    assert ws.cell(3, 4).value is None
+    assert ws.cell(2, 5).value is True
+    assert ws.cell(3, 5).value is False
+
+
+def test_low_memory_mode_serial_transforms_match_parallel(monkeypatch):
+    """LOW_MEMORY_MODE=1（序列執行）與 0（平行執行）對 carry／ndrf／stock_impact 產出完全一致。"""
+    from modes.carry import transform_carry
+    from modes.ndrf import transform_ndrf_comparison
+    from modes.stock_impact import transform_stock_impact
+
+    df_carry = pd.DataFrame({
+        "Buyer": ["B1", "B1"],
+        "Brand": ["BR1", "BR1"],
+        "SKU": ["1001", "1002"],
+        "Shop Stock Status": ["Normal", "OOS (0 Stock)"],
+        "Site Code": ["HA01", "HA02"],
+        "Item_Shop": ["Item1 HA01-旺角", "Item2 HA02-銅鑼灣"],
+        "Shop Nature": ["Tourist", "Mix"],
+        "RP Type": ["RF", "RF"],
+        "Adj. MCH1": ["M1", "M1"],
+        "Adj. SST": ["S1", "S1"],
+        "Shop Stock Qty (CM)": [5, 0],
+        "Sold Qty (P90D)": [10, 8],
+        "Sold Qty (CM - MTD)": [2, 1],
+        "Sold Qty (M-1)": [3, 2],
+        "Sold Qty (M-2)": [5, 5],
+        "Shop Stock Qty (LM)": [6, 2],
+        "D001 Net Stock Qty (CM)": [10, 10],
+        "D001 Stock Qty (LM)": [10, 10],
+        "D001 Stock Qty (LLM)": [10, 10],
+    })
+    df_ndrf = df_carry.copy()
+    df_ndrf["Month"] = ["2026 JAN", "2026 FEB"]
+
+    monkeypatch.setenv("LOW_MEMORY_MODE", "0")
+    c0 = transform_carry(df_carry)
+    n0 = transform_ndrf_comparison(df_ndrf, month_a="2026 JAN", month_b="2026 FEB")
+    s0 = transform_stock_impact(df_carry)
+
+    monkeypatch.setenv("LOW_MEMORY_MODE", "1")
+    c1 = transform_carry(df_carry)
+    n1 = transform_ndrf_comparison(df_ndrf, month_a="2026 JAN", month_b="2026 FEB")
+    s1 = transform_stock_impact(df_carry)
+
+    pd.testing.assert_frame_equal(c0[0], c1[0])
+    pd.testing.assert_frame_equal(c0[2], c1[2])
+    pd.testing.assert_frame_equal(n0[0], n1[0])
+    pd.testing.assert_frame_equal(s0[1], s1[1])
+    pd.testing.assert_frame_equal(s0[6], s1[6])

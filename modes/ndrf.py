@@ -24,6 +24,7 @@ from modes.common import (
     _clean_dataframe,
     _compute_raw_extra_columns,
     _extract_shop_name,
+    _is_low_memory_mode,
     _iter_header_rows,
     _safe_default_series,
     _safe_numeric,
@@ -174,23 +175,32 @@ def transform_ndrf_comparison(
     if progress_callback:
         progress_callback(0.2, "建構月份對比表...")
 
-    # 平行化：同時計算獨立對比表（Adj. MCH1 屬選用欄，缺欄時略過並列 warning）
-    with ThreadPoolExecutor(max_workers=3) as _executor:
-        f_shop = _executor.submit(_build_ndrf_shop_comparison, month_a_df, month_b_df, month_a, month_b)
-        f_sst = _executor.submit(_build_ndrf_adj_sst_combined_pivot, month_a_df, month_b_df, month_a, month_b)
-        f_mch1 = (
-            _executor.submit(_build_ndrf_adj_mch1_combined_pivot, month_a_df, month_b_df, month_a, month_b)
-            if "Adj. MCH1" in df.columns
-            else None
-        )
-
-    comparison_by_shop = f_shop.result()
-    adj_sst_pivot = f_sst.result()
-    if f_mch1 is not None:
-        mch2_pivot = f_mch1.result()
+    # 平行化：同時計算獨立對比表（Adj. MCH1 屬選用欄，缺欄時略過並列 warning）；低記憶體模式改為序列執行
+    if _is_low_memory_mode():
+        comparison_by_shop = _build_ndrf_shop_comparison(month_a_df, month_b_df, month_a, month_b)
+        adj_sst_pivot = _build_ndrf_adj_sst_combined_pivot(month_a_df, month_b_df, month_a, month_b)
+        if "Adj. MCH1" in df.columns:
+            mch2_pivot = _build_ndrf_adj_mch1_combined_pivot(month_a_df, month_b_df, month_a, month_b)
+        else:
+            mch2_pivot = pd.DataFrame()
+            warnings.append("來源檔案缺少「Adj. MCH1」欄位，Adj. MCH1 樞紐對比表將留空（其他表不受影響）。")
     else:
-        mch2_pivot = pd.DataFrame()
-        warnings.append("來源檔案缺少「Adj. MCH1」欄位，Adj. MCH1 樞紐對比表將留空（其他表不受影響）。")
+        with ThreadPoolExecutor(max_workers=3) as _executor:
+            f_shop = _executor.submit(_build_ndrf_shop_comparison, month_a_df, month_b_df, month_a, month_b)
+            f_sst = _executor.submit(_build_ndrf_adj_sst_combined_pivot, month_a_df, month_b_df, month_a, month_b)
+            f_mch1 = (
+                _executor.submit(_build_ndrf_adj_mch1_combined_pivot, month_a_df, month_b_df, month_a, month_b)
+                if "Adj. MCH1" in df.columns
+                else None
+            )
+
+        comparison_by_shop = f_shop.result()
+        adj_sst_pivot = f_sst.result()
+        if f_mch1 is not None:
+            mch2_pivot = f_mch1.result()
+        else:
+            mch2_pivot = pd.DataFrame()
+            warnings.append("來源檔案缺少「Adj. MCH1」欄位，Adj. MCH1 樞紐對比表將留空（其他表不受影響）。")
 
     if progress_callback:
         progress_callback(0.6, "合併 RAW 資料...")

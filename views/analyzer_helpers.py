@@ -4,6 +4,9 @@ from datetime import datetime
 from io import BytesIO
 import math
 from pathlib import Path
+import tempfile
+import time
+import uuid
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -688,3 +691,99 @@ def ssr_summarize_preview_raw(raw_df: pd.DataFrame, warnings: list[str] | None =
         "top_up_shops": top_up_shops,
         "warnings": list(warnings or []),
     }
+
+
+# ── 低記憶體模式輔助：Excel 暫存檔管理與表格預覽上限 ──
+
+_TEMP_EXCEL_SUBDIR = "i14_excel_cache"
+_TEMP_EXCEL_MAX_AGE_SECONDS = 7200  # 2 小時未清理之過期暫存檔自動清除
+
+
+class TempExcelRef:
+    """代表暫存於磁碟的 Excel 匯出結果（低記憶體模式用），避免數十 MB 留在 RAM。"""
+
+    def __init__(self, path: Path | str):
+        self.path = Path(path)
+
+    def read_bytes(self) -> bytes:
+        with open(self.path, "rb") as f:
+            return f.read()
+
+    def cleanup(self) -> None:
+        try:
+            self.path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _prune_stale_temp_excels(cache_dir: Path, max_age_seconds: int = _TEMP_EXCEL_MAX_AGE_SECONDS) -> None:
+    try:
+        cutoff = time.time() - max_age_seconds
+        for item in cache_dir.glob("*.xlsx"):
+            try:
+                if item.stat().st_mtime < cutoff:
+                    item.unlink(missing_ok=True)
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+
+def store_excel_result(buf, *, low_memory: bool, temp_dir: Path | str | None = None):
+    """依模式儲存 Excel 匯出結果：
+
+    - ``low_memory=False``（Streamlit Cloud／Railway／本機）：原樣回傳 ``buf``，行為不變；
+    - ``low_memory=True``（Render 低記憶體模式）：寫入暫存檔並關閉 ``buf``，回傳 ``TempExcelRef``；
+      寫檔失敗（OSError）時安全退回原 ``buf``。
+    """
+    if buf is None or not low_memory:
+        return buf
+    if isinstance(buf, TempExcelRef):
+        return buf
+    try:
+        base_dir = Path(temp_dir) if temp_dir is not None else Path(tempfile.gettempdir())
+        cache_dir = base_dir / _TEMP_EXCEL_SUBDIR
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        _prune_stale_temp_excels(cache_dir)
+        out_path = cache_dir / f"{uuid.uuid4().hex}.xlsx"
+        if isinstance(buf, (bytes, bytearray, memoryview)):
+            raw_bytes = bytes(buf)
+        else:
+            buf.seek(0)
+            raw_bytes = buf.read()
+        with open(out_path, "wb") as f:
+            f.write(raw_bytes)
+        if hasattr(buf, "close") and not isinstance(buf, (bytes, bytearray, memoryview)):
+            try:
+                buf.close()
+            except Exception:
+                pass
+        return TempExcelRef(out_path)
+    except OSError:
+        if hasattr(buf, "seek"):
+            try:
+                buf.seek(0)
+            except Exception:
+                pass
+        return buf
+
+
+def cleanup_excel_ref(obj) -> None:
+    """安全清除 ``TempExcelRef`` 對應的磁碟暫存檔；其他型別忽略。"""
+    if isinstance(obj, TempExcelRef):
+        obj.cleanup()
+
+
+def download_button_data(excel_data):
+    """回傳供 ``st.download_button(data=...)`` 使用的資料：
+    ``TempExcelRef`` 回傳延遲讀取函式 ``read_bytes``（按下載時才讀入），其餘原樣回傳。"""
+    if isinstance(excel_data, TempExcelRef):
+        return excel_data.read_bytes
+    return excel_data
+
+
+def preview_dataframe(df: pd.DataFrame | None, *, limit: int = 500, low_memory: bool = False):
+    """低記憶體模式下限制介面表格預覽列數（減少 PyArrow 緩衝），一般模式原樣回傳。"""
+    if not low_memory or df is None or len(df) <= limit:
+        return df, False
+    return df.head(limit), True

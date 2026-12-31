@@ -286,20 +286,36 @@ def _downcast_numeric_dtypes(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _is_low_memory_mode() -> bool:
-    """是否啟用低記憶體模式（如 Render 免費版 512 MB 環境於後台設定 LOW_MEMORY_MODE=1）。
-    未設定時為 False，維持 Railway／Streamlit Cloud／本機既有快取策略。"""
-    return os.environ.get("LOW_MEMORY_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+    """是否啟用低記憶體模式。
+
+    優先讀取環境變數 ``LOW_MEMORY_MODE``：明確設為 1/true/yes/on 時啟用，
+    設為 0/false/no/off 時停用。未設定或留空時，若偵測到 Render 容器環境
+    （``RENDER=true`` 或 ``RENDER_SERVICE_ID`` 非空）則自動啟用；
+    Railway、Streamlit Cloud 與本機開發環境未設定時維持 False。
+    """
+    explicit = os.environ.get("LOW_MEMORY_MODE", "").strip().lower()
+    if explicit in ("1", "true", "yes", "on"):
+        return True
+    if explicit in ("0", "false", "no", "off"):
+        return False
+    if os.environ.get("RENDER", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if os.environ.get("RENDER_SERVICE_ID", "").strip():
+        return True
+    return False
 
 
 def _intern_string_columns(df: pd.DataFrame) -> pd.DataFrame:
     """字串欄駐留（sys.intern）：讓重複字串共用同一 Python 物件以省記憶體。
 
     僅處理 dtype 為 object 且含字串的欄位，不改變 dtype、欄名與任何值（NaN／數字原樣保留），
-    對既有計算與輸出完全透明。
+    對既有計算與輸出完全透明。大表高基數唯一欄（如 Item_Shop）抽樣唯一率高於 85% 時略過，
+    避免把大量不重複字串塞進全域 intern 雜湊表。
     """
     if len(df) == 0:
         return df
     intern = sys.intern
+    n_rows = len(df)
     for col in df.columns:
         try:
             if df[col].dtype.kind != "O":
@@ -308,6 +324,10 @@ def _intern_string_columns(df: pd.DataFrame) -> pd.DataFrame:
             # 先抽樣前 50 筆：不含任何 str（例如純日期物件或全空）即略過
             if not any(type(v) is str for v in arr[:50]):
                 continue
+            if n_rows >= 500:
+                sample = [v for v in arr[:2000] if type(v) is str]
+                if len(sample) >= 200 and (len(set(sample)) / len(sample)) > 0.85:
+                    continue
             df[col] = pd.Series(
                 [intern(v) if type(v) is str else v for v in arr],
                 index=df.index,
@@ -841,13 +861,14 @@ def _clean_dataframe(
 
 
 def _write_raw_sheet(ws, raw_df, progress_callback=None, progress_start=0.0, progress_end=0.3, columns=None):
-    raw_df = _compute_raw_extra_columns(raw_df)
-    raw_df = _reorder_raw_columns(raw_df)
+    if "Shop Name" not in raw_df.columns or "SKU Desc" not in raw_df.columns:
+        raw_df = _compute_raw_extra_columns(raw_df)
 
-    # 選擇性只輸出指定欄位（節省記憶體）
     if columns is not None:
         avail = [c for c in columns if c in raw_df.columns]
         raw_df = raw_df[avail]
+    else:
+        raw_df = _reorder_raw_columns(raw_df)
 
     raw_cols = list(raw_df.columns)
     header_row = [_display_safety_header(c) for c in raw_cols]
@@ -858,33 +879,16 @@ def _write_raw_sheet(ws, raw_df, progress_callback=None, progress_start=0.0, pro
         ws.auto_filter.ref = ws.dimensions
         _auto_width(ws)
         return
-    # P0：數值欄預先四捨五入以減少逐格分支。
+
     # 註：必須用 Python 內建 round，不可改用 np.round／Series.round ——
     # numpy 採「縮放後 rint」法，於 .x5 進位邊界與 Python 的十進位正確捨入結果不同
     # （例 43.85、403.05），會使 RAW 輸出與拆分前不一致。
-    # P0：只預處理 float 欄——整數欄 round(x, 1) 為恆等變換，交由下方逐列
-    # append 迴圈統一處理即可，輸出完全不變。
-    _round_cols = [
-        c for c in raw_cols
-        if pd.api.types.is_float_dtype(raw_df[c])
-        and not pd.api.types.is_bool_dtype(raw_df[c])
-    ]
-    if _round_cols:
-        raw_df = raw_df.copy()
-        for c in _round_cols:
-            try:
-                raw_df[c] = pd.Series(
-                    [None if pd.isna(v) else round(float(v), 1) for v in raw_df[c]],
-                    index=raw_df.index, dtype="object",
-                )
-            except Exception:
-                pass
-    # P0：直接逐列 append，免除批次暫存串列的二次迴圈與峰值；
-    # 仍保留非數值欄的逐格 isinstance 捨入與 pd.isna 判定，確保與原行為一致
+    # 直接逐列 append 並以 isinstance(v, (str, bool, np.bool_)) 先過濾字串與布林，
+    # 免除整表 copy() 及 float 轉 object 的 4.5 倍記憶體膨脹，輸出完全一致。
     for i, row in enumerate(raw_df.itertuples(index=False, name=None)):
         ws.append([
             None if pd.isna(v)
-            else (v if isinstance(v, str) or isinstance(v, bool)
+            else (v if isinstance(v, (str, bool, np.bool_))
                   else (round(float(v), 1) if isinstance(v, (int, float)) else v))
             for v in row
         ])
@@ -1005,26 +1009,14 @@ def _auto_width(ws, min_width=8, max_width=50, sample_rows=200):
 
 try:
     import streamlit as st
-    # 必須限制快取大小與壽命 — 無 TTL/無 max_entries 時每次轉換都累積一份 DataFrame 拷貝，
-    # 長時間運作的容器記憶體會持續增長且「釋放記憶體」按鈕前的執行間隔內無法自動回收
-    # P0（單人使用）：由 4 份降為 1 份，TTL 縮短，減少常駐記憶體
-    # v1.106.4：撤銷 v1.106.3 的 scope="session"，回復全域快取（行為同 v1.106.2）。原因：
-    #   1) scope 由 Streamlit 1.53 起才提供，容器鎖在 1.52，import 時即以
-    #      TypeError（CacheDataAPI.__call__() got an unexpected keyword argument）中斷，全站起不來；
-    #   2) 即使版本支援，session-scoped 快取在 app 執行緒以外（單元測試、背景／非渲染流程）
-    #      讀取會拋 StreamlitAPIException，風險遠大於多人先後上傳時互換該份快取的成本。
-    # 多人同時使用如需減少重複計算，應改為調整 max_entries，而非改用 session scope。
-    # v1.106.5：max_entries 由 1 調為 2 —— 只有一份時，兩位使用者先後上傳不同檔案會互相擠掉
-    # 該份快取，令先後都要重算；兩份可讓最近兩個來源各自命中。代價是最多常駐兩份衍生欄位
-    # 副本（每份以 pickled 大小計），故不再往上加：README 已記載 80 萬行 2 人同時執行約 5GB，
-    # 三份以上容易觸發 OOM。大檔用完仍建議按「🧹 釋放記憶體」即時回收。
-    _cache_max_entries = 1 if _is_low_memory_mode() else 2
-    _cache_ttl = 300 if _is_low_memory_mode() else 1800
-    _compute_raw_extra_columns_impl = st.cache_data(
-        _compute_raw_extra_columns_impl,
-        max_entries=_cache_max_entries,
-        ttl=_cache_ttl,
-    )
+    # 低記憶體模式（如 Render）不將整份 DataFrame 放入全域 st.cache_data，避免常駐佔用 RAM；
+    # Streamlit Cloud 與 Railway 維持既有 max_entries=2 / ttl=1800 快取策略。
+    if not _is_low_memory_mode():
+        _compute_raw_extra_columns_impl = st.cache_data(
+            _compute_raw_extra_columns_impl,
+            max_entries=2,
+            ttl=1800,
+        )
 except ImportError:
     pass
 
